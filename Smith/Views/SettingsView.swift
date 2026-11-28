@@ -403,6 +403,8 @@ struct SettingsView: View {
                 TextField("", text: $newSample, prompt: Text("Paste a sample letter").foregroundStyle(Theme.faint), axis: .vertical).textFieldStyle(.plain)
                 Button("Add") { guard !newSample.isEmpty else { return }; store.updateSettings { $0.henry.samples.append(newSample) }; newSample = "" }.buttonStyle(.plain).foregroundStyle(Theme.violet)
             }
+            Text("Letter rules").font(Theme.rounded(13, .medium))
+            LetterRulesEditor()
             Toggle("Draw on my day (goals and the general journal summary only)", isOn: binding(\.henry.drawOnMyDay))
             Toggle(h.name.isEmpty ? "Use what \(store.settings.name) knows about me" : "Let \(store.settings.letterName) use what \(store.settings.name) knows about me", isOn: Binding(get: { store.aboutYou.shareWithHenry }, set: { store.aboutYou.shareWithHenry = $0 }))
             voicePicker("Letters voice", selection: Binding(get: { store.settings.henryVoiceID }, set: { v in store.updateLocalSettings { $0.henryVoiceID = v } }),

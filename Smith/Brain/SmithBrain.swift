@@ -745,7 +745,7 @@ enum HenryWriter {
         if !review.offLimits.isEmpty {
             ask += "\n\nAlready written about in earlier letters, so never mention any of these again, in any form or by "
                 + "any other word for them: " + review.offLimits.joined(separator: ", ") + ". "
-                + "Find something they haven't heard from you yet."
+                + "Find a feeling, moment or image of the two of you they haven't heard from you yet (never a fact or a story about something else)."
         }
         if !recent.isEmpty {
             ask += "\n\nHow your recent letters began and ended. Use a different opening line and closing line:\n"
@@ -800,12 +800,23 @@ enum HenryWriter {
                                     messages: [["role": "user", "content": .string(ask + extra)]])
             return try await runner.complete(req)
         }
-        // Checked before it's kept: their name, praise of their traits, a recap of their life,
-        // hedging about their future, or a detail earlier letters already used. Any of those
-        // and it's written again (twice at most) with what went wrong named.
+        // Checked before it's kept: their name, flattery, platitudes, a detail earlier letters
+        // already used, and their letter rules. Any of those and it's written again (twice at
+        // most) with what went wrong named.
         let theirName = store.snapshot?.displayName
         let allergenWords = LetterMemory.allergenWords(allergies(store))
         let guardrail = PhraseGuard(phrases: store.settings.bannedPhrases)
+        // Their letter rules, read against each draft (a rule in their own words needs a reader,
+        // not a word list). A failed or unreadable check counts as nothing broken.
+        let rules = store.settings.henry.letterRules
+        let model = store.settings.model
+        func brokenRules(_ text: String) async -> [String] {
+            guard !rules.isEmpty else { return [] }
+            var req = LetterRules.checkRequest(letter: text, rules: rules, model: model)
+            req.countsRefusals = false
+            guard let answer = try? await runner.complete(req) else { return [] }
+            return LetterRules.broken(in: answer, rules: rules)
+        }
         var text = try await draft("")
         for _ in 0..<2 {
             let slipped = LetterMemory.repeats(in: text, review: review)
@@ -816,6 +827,10 @@ enum HenryWriter {
             // Never anything they're allergic to, not even in passing
             let allergic = LetterMemory.allergens(in: text, words: allergenWords)
             if !allergic.isEmpty { faults.append("mentioned " + allergic.joined(separator: ", ") + ", which they are allergic to") }
+            if rules.contains(HenryPersona.noTriviaRule), LetterMemory.triviaOpening(in: text) {
+                faults.append("opened with a fact, a date or someone else's story instead of with the two of you")
+            }
+            faults += await brokenRules(text)
             guard !slipped.isEmpty || !faults.isEmpty else { break }
             var why: [String] = faults
             if !slipped.isEmpty { why.append("mentioned " + slipped.joined(separator: ", ") + ", which earlier letters already covered") }

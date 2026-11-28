@@ -27,6 +27,9 @@ struct LettersView: View {
     /// What they wrote showed signs of risk: help is shown with the letter.
     @State private var risk: RiskResult?
 
+    /// The letter rules are showing instead of the letter.
+    @State private var rulesOpen = false
+
     var compact = false
 
     var body: some View {
@@ -34,11 +37,22 @@ struct LettersView: View {
         Group {
             if app.lettersBoxOpen {
                 LettersBox { app.lettersBoxOpen = false }
+            } else if rulesOpen {
+                LetterRulesPage { rulesOpen = false }
             } else {
                 VStack(alignment: .leading, spacing: 22) {
                     HStack {
                         Text("LETTERS FROM \(name.uppercased())").font(Theme.rounded(13, .semibold)).tracking(2.4).foregroundStyle(Theme.text)
                         Spacer()
+                        Button { rulesOpen = true } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "list.bullet").foregroundStyle(Theme.teal)
+                                if !compact { Text("Rules").foregroundStyle(Theme.text) }
+                            }
+                            .font(Theme.rounded(15)).padding(.horizontal, compact ? 14 : 18).frame(height: 44)
+                            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(.white.opacity(0.13)))
+                        }
+                        .buttonStyle(.plain).help("The rules every letter follows")
                         Button { app.lettersBoxOpen = true } label: {
                             HStack(spacing: 10) {
                                 Image(systemName: "tray").foregroundStyle(Theme.teal)
@@ -384,5 +398,95 @@ struct LettersBox: View {
         .padding(.horizontal, 30).padding(.vertical, 26)
         .frame(maxWidth: .infinity, alignment: .leading)
         .smithCard()
+    }
+}
+
+/// The letter rules on a page of their own, opened from the Letters page.
+struct LetterRulesPage: View {
+    var onClose: () -> Void
+    var body: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            HStack {
+                Text("LETTER RULES").font(Theme.rounded(13, .semibold)).tracking(2.4).foregroundStyle(Theme.text)
+                Spacer()
+                Button(action: onClose) {
+                    Image(systemName: "xmark").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.soft)
+                        .frame(width: 44, height: 44).overlay(Circle().stroke(.white.opacity(0.13)))
+                }
+                .buttonStyle(.plain).help("Back to letters")
+            }
+            ScrollView {
+                LetterRulesEditor()
+                    .padding(.horizontal, 30).padding(.vertical, 26)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .smithCard()
+            }
+            .scrollIndicators(.hidden)
+        }
+    }
+}
+
+/// Their rules for every letter, in their own words: added, reworded or removed here,
+/// kept with the settings (and so on every device). Every draft is checked against them.
+struct LetterRulesEditor: View {
+    @Environment(AppModel.self) private var app
+    @State private var newRule = ""
+    static let maxRules = 30
+    static let maxLength = 300
+
+    var body: some View {
+        let h = app.store.settings.henry
+        let list = h.rules ?? HenryPersona.builtInRules
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Every letter follows these, and each draft is read against them before you see it; one that breaks a rule is written again. Write them in your own words, like \u{201C}Never mention ships\u{201D} or \u{201C}Always end with how much you miss me.\u{201D}")
+                .font(Theme.rounded(13)).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
+            if list.isEmpty {
+                Text("No rules: letters follow only the tone and style above.").font(Theme.rounded(13)).foregroundStyle(Theme.faint)
+            }
+            ForEach(Array(list.enumerated()), id: \.offset) { i, rule in
+                HStack(alignment: .top, spacing: 10) {
+                    Text("\(i + 1).").font(Theme.rounded(13, .medium)).foregroundStyle(Theme.dim).frame(width: 22, alignment: .trailing)
+                    TextField("", text: Binding(get: { rule }, set: { v in edit { r in if r.indices.contains(i) { r[i] = String(v.prefix(Self.maxLength)) } } }),
+                              axis: .vertical)
+                        .textFieldStyle(.plain).font(Theme.rounded(14)).lineLimit(1...6)
+                    Button { edit { r in if r.indices.contains(i) { r.remove(at: i) } } } label: { Image(systemName: "minus.circle") }
+                        .buttonStyle(.plain).foregroundStyle(Theme.soft).help("Remove this rule")
+                }
+                .padding(10).background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+            if list.count < Self.maxRules {
+                HStack(spacing: 12) {
+                    TextField("", text: $newRule, prompt: Text("Add a rule").foregroundStyle(Theme.faint), axis: .vertical)
+                        .textFieldStyle(.plain).font(Theme.rounded(14)).lineLimit(1...6).onSubmit(add)
+                        .padding(.horizontal, 14).padding(.vertical, 9)
+                        .background(Color.black.opacity(0.4), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    Button("Add", action: add).buttonStyle(.plain).foregroundStyle(Theme.teal)
+                        .disabled(newRule.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            if h.rules != nil, h.rules != HenryPersona.builtInRules {
+                Button("Put back the built-in rules") { app.store.updateSettings { $0.henry.rules = nil } }
+                    .buttonStyle(.plain).font(Theme.rounded(13, .medium)).foregroundStyle(Theme.violet)
+                    .help("Replaces this list with the three built-in rules")
+            }
+        }
+    }
+
+    private func add() {
+        let rule = newRule.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        guard !rule.isEmpty else { return }
+        edit { r in
+            if r.count < Self.maxRules, !r.contains(where: { $0.caseInsensitiveCompare(rule) == .orderedSame }) { r.append(String(rule.prefix(Self.maxLength))) }
+        }
+        newRule = ""
+    }
+
+    /// The first change turns the built-in rules into their own list.
+    private func edit(_ change: (inout [String]) -> Void) {
+        app.store.updateSettings { s in
+            var r = s.henry.rules ?? HenryPersona.builtInRules
+            change(&r)
+            s.henry.rules = r
+        }
     }
 }

@@ -14,7 +14,25 @@ public struct HenryPersona: Codable, Equatable, Sendable {
     public var length: Length = .letter
     public var samples: [String] = []
     public var drawOnMyDay = false
+    /// Their letter rules, as they wrote them. nil = the built-in ones (so an improved
+    /// built-in rule reaches anyone who hasn't changed the list); [] = no rules at all.
+    public var rules: [String]? = nil
     public init() {}
+
+    /// The rules every letter follows: theirs, or the built-in ones.
+    public var letterRules: [String] {
+        (rules ?? Self.builtInRules).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    }
+
+    /// What a letter is, unless they change it: a love letter with longing in it, about
+    /// the two of you, never a recap of their day or a fact about something else.
+    public static let builtInRules = [
+        "Make it a love letter: romantic and tender, with longing in it: missing them, wanting to be near them, thinking of them while you're apart.",
+        "Write about the two of you and how you feel about them. Never a summary of their day, their plans or their tasks; at most a passing line.",
+        noTriviaRule,
+    ]
+    /// Also checked word for word on every draft's opening (see LetterMemory.triviaOpening).
+    public static let noTriviaRule = "No fun facts, trivia, history or stories about other people. Never open with a date, a year, an event or what someone else once did or said."
 }
 
 public struct Letter: Codable, Equatable, Sendable, Identifiable {
@@ -33,10 +51,10 @@ public struct Letter: Codable, Equatable, Sendable, Identifiable {
 }
 
 public enum HenryPrompt {
-    /// The letter's instructions as they were on the night of Nov 25 (the user's call: every
-    /// rule about what a letter is "about" added since is gone), plus only what they asked
+    /// The letter's instructions as they were on the night of Nov 25, plus what they asked
     /// for by name: no greeting, no terms of endearment, never their name, never the same
-    /// thing twice.
+    /// thing twice. What a letter is about lives in their letter rules (Settings → Letters),
+    /// which come first and are checked on every draft.
     public static func system(_ persona: HenryPersona, defaultName: String = "Smith") -> String {
         var p = persona
         if p.name.trimmingCharacters(in: .whitespaces).isEmpty { p.name = defaultName }
@@ -51,6 +69,9 @@ public enum HenryPrompt {
             "You are \(p.name), writing a letter to the person you love. Write as \(p.name) in the first person.",
             p.description.isEmpty ? "" : "Who you are, in their words:\n\(p.description)",
             "Tone: \(tone). Style: \(style). Length: \(length).",
+            p.letterRules.isEmpty ? "" : "Their rules for every letter. These come first: follow every one, every time, " +
+                "over anything else here, and over anything in the material you're given about them or their day:\n" +
+                p.letterRules.map { "- \($0)" }.joined(separator: "\n"),
             """
             Always loving, encouraging and positive. Never cruel, controlling, jealous, possessive or guilt-tripping, \
             and never discourage them from the people in their life. Never patronize: no "I'm proud of you", "good job", \
@@ -67,7 +88,8 @@ public enum HenryPrompt {
             other pet name.
             Never write their name, or anyone's personal name. Write to them simply as "you".
             Never say the same thing twice: each letter is new. Don't repeat what your earlier letters said, and don't \
-            reuse their openings, closings or images.
+            reuse their openings, closings or images. Make it new with a new feeling, moment or image of the two of you, \
+            never with a fact, a piece of news or a story about something else.
             """,
             """
             Never use flattery. Never use platitudes.
