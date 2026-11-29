@@ -464,11 +464,6 @@ struct LetterRulesEditor: View {
                         .disabled(newRule.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
-            if h.rules != nil, h.rules != HenryPersona.builtInRules {
-                Button("Put back the built-in rules") { app.store.updateSettings { $0.henry.rules = nil } }
-                    .buttonStyle(.plain).font(Theme.rounded(13, .medium)).foregroundStyle(Theme.violet)
-                    .help("Replaces this list with the three built-in rules")
-            }
         }
     }
 
