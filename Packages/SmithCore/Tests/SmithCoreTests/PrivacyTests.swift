@@ -114,7 +114,8 @@ struct FakeSummarizer: JournalSummarizer {
     let g = PhraseGuard()
 
     @Test func findsBannedPhrases() {
-        #expect(g.findBanned(in: "I'm proud of you for that.").contains("i'm proud of you"))
+        #expect(g.findBanned(in: "Good job on that.") == ["good job"])
+        #expect(g.findBanned(in: "I'm proud of you.").isEmpty)
         #expect(g.findBanned(in: "Haha, gotcha.").sorted() == ["gotcha", "haha"])
         #expect(g.findBanned(in: "There you are! Today sounded rough.").sorted() == ["sounded rough", "there you are"])
         #expect(g.findBanned(in: "I’m here for you.").contains("i'm here for you"))

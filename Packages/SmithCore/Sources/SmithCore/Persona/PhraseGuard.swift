@@ -10,7 +10,7 @@ public enum BannedPhrases {
         "got it", "ha", "haha", "hahaha", "my bad", "gotcha", "I got it", "nah", "yeah", "noted",
         "understood", "I hear you", "still here", "I am available", "I am here", "I'm here",
         "fair enough", "okay, okay", "I know, I know", "ok, ok", "right back at you", "fair",
-        "you're right", "my apologies", "apologies", "I know", "that matters", "that is real",
+        "you're right", "my apologies", "apologies", "I know", "that is real", "that's real",
         "the loss is real", "sit with", "just be here", "I'm here for you", "lovely", "wonderful",
         "there it is", "there she is",
     ]
@@ -18,9 +18,9 @@ public enum BannedPhrases {
     /// Smith's own additions.
     public static let smith: [String] = [
         // Grading praise
-        "proud of you", "I'm proud of you", "I am proud of you", "so proud", "you should be proud",
+        "you should be proud",
         "good job", "great job", "well done", "you've got this", "you got this", "good for you",
-        "look at you", "that's a big step", "that is a big step", "I'm impressed you",
+        "look at you", "I'm impressed you",
         // Announcing presence
         "I'm right here", "here I am", "there you are", "look who's here", "welcome back",
         "I'm here whenever", "I am here for you",
@@ -29,6 +29,8 @@ public enum BannedPhrases {
         "it sounds like you're feeling", "it sounds like you are feeling", "it's okay to feel",
         "it is okay to feel", "your feelings are valid", "hold space", "be gentle with yourself",
         "I'm glad you're talking to me", "I'm glad you reached out",
+        // Putting it off instead of supporting
+        "we can talk about that", "we can talk about it",
         // Slang and filler
         "lol", "got you", "what's up", "drop it on me", "crushing it", "heads up",
         // Words they've asked never to hear
