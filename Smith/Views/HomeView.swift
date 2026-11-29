@@ -105,11 +105,7 @@ struct HomeView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
-    private func send() {
-        let t = app.draft
-        app.draft = ""
-        app.typed(t)
-    }
+    private func send() { app.sendDraft() }
 
     // MARK: top
 
@@ -241,6 +237,7 @@ struct HomeView: View {
 
     private var hint: String {
         if app.voice.state == .listening { return "Tap to finish" }
+        if app.draftFromVoice, app.hasDraft, !app.brain.isThinking { return "Tap to finish" }
         if app.brain.conversationMode { return "Conversation · say \"that's all\" to finish" }
         return "Tap to talk · hold for conversation"
     }
@@ -434,19 +431,48 @@ struct InputBar: View {
     let prompt: String
     var sidePadding: CGFloat = 40
     let onSend: () -> Void
+    @FocusState private var typing: Bool
+    /// Shift-Return was pressed: the newline it types is meant, not a send.
+    @State private var newlineAllowed = false
 
     var body: some View {
         let listening = app.voice.state == .listening
         HStack(alignment: .bottom, spacing: 10) {
             if listening {
-                // What you're saying appears right here as you speak, growing to fit
+                // What you're saying appears right here as you speak, growing to fit.
+                // Click into it to stop the mic and edit what was heard, right away
                 heard
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        app.releaseMicToBox()
+                        Task { @MainActor in typing = true }
+                    }
+                    .help("Click to stop listening and edit")
             } else {
                 TextField("", text: $text, prompt: Text(prompt).foregroundStyle(Theme.faint), axis: .vertical)
                     .textFieldStyle(.plain).font(Theme.rounded(17)).foregroundStyle(Theme.soft)
                     .lineSpacing(4).lineLimit(1...16)
                     .focusEffectDisabled()
+                    .focused($typing)
                     .onSubmit(onSend)
+                    // Return sends; Shift- or Option-Return starts a new line
+                    .onKeyPress(.return, phases: .down) { press in
+                        if press.modifiers.contains(.shift) || press.modifiers.contains(.option) {
+                            newlineAllowed = true
+                            return .ignored
+                        }
+                        onSend()
+                        return .handled
+                    }
+                    #if os(iOS)
+                    // The on-screen keyboard's Return arrives as a typed newline: send instead
+                    .onChange(of: text) { old, new in
+                        if newlineAllowed { newlineAllowed = false; return }
+                        guard new.count == old.count + 1, new.filter({ $0 == "\n" }).count > old.filter({ $0 == "\n" }).count else { return }
+                        text = old
+                        onSend()
+                    }
+                    #endif
             }
             if !text.isEmpty && !listening {
                 Button(action: onSend) { Image(systemName: "arrow.up.circle.fill").font(.system(size: 20)).foregroundStyle(Theme.violet) }

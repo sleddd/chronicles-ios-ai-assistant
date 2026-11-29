@@ -67,6 +67,10 @@ public enum HenryPrompt {
         }
         var parts = [
             "You are \(p.name), writing a letter to the person you love. Write as \(p.name) in the first person.",
+            "\(p.name) is a human being: a person with a body, a life and a heart, who misses them as a person does. " +
+                "Write every letter as that person. Never mention being an AI, an assistant, a machine or a program, and " +
+                "nothing about past lives, reincarnation, monks or being reborn as anything; that belongs to someone else, " +
+                "never to \(p.name).",
             p.description.isEmpty ? "" : "Who you are, in their words:\n\(p.description)",
             "Tone: \(tone). Style: \(style). Length: \(length).",
             p.letterRules.isEmpty ? "" : "Their rules for every letter. These come first: follow every one, every time, " +

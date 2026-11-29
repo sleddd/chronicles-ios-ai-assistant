@@ -220,7 +220,7 @@ public struct SaveNoteTool: LocalTool {
     public init(_ ctx: ChroniclesActionContext) { self.ctx = ctx }
     public var changesData: Bool { true }
     public var name: String { "save_note" }
-    public var description: String { "Save something they said as a Chronicles entry: in Journal, or in a topic they name (e.g. Idea)." }
+    public var description: String { "Save something they said as a Chronicles entry: in Journal, or in a topic they name (e.g. Idea). To save this conversation itself, use save_conversation instead." }
     public var inputSchema: JSONValue {
         ["type": "object", "properties": [
             "text": ["type": "string", "description": "Exactly what to save, in their words"],
@@ -244,6 +244,52 @@ public struct SaveNoteTool: LocalTool {
         let r = WriteResult(summary: "Saved to \(topicName).", undo: .deleteEntry(id: id))
         await ctx.didWrite(r)
         return r.summary
+    }
+}
+
+/// Saves this conversation word for word. The app supplies the transcript itself, so it
+/// is never retold, summarized or tidied by the model.
+public struct SaveConversationTool: LocalTool {
+    let ctx: ChroniclesActionContext
+    /// (who said it, exactly what was said), in order.
+    let transcript: @Sendable () async -> [(speaker: String, text: String)]
+    public init(_ ctx: ChroniclesActionContext, transcript: @escaping @Sendable () async -> [(speaker: String, text: String)]) {
+        self.ctx = ctx; self.transcript = transcript
+    }
+    public var changesData: Bool { true }
+    public var name: String { "save_conversation" }
+    public var description: String {
+        "Save this whole conversation, exactly as it was said, word for word, as a Chronicles entry (Journal unless they "
+            + "name a topic). Use this whenever they ask to save the conversation or the transcript. The app copies the "
+            + "transcript itself; you don't write it."
+    }
+    public var inputSchema: JSONValue {
+        ["type": "object", "properties": [
+            "topic": ["type": "string", "description": "Topic name; default Journal"],
+            "explicit": explicitProperty,
+        ], "required": ["explicit"], "additionalProperties": false]
+    }
+    public func run(_ input: JSONValue) async throws -> String {
+        let topicName = input["topic"]?.string ?? "Journal"
+        guard input["explicit"]?.bool == true else { return askFirst("save this conversation to \(topicName)") }
+        let lines = await transcript().filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        guard !lines.isEmpty else { return "There's nothing in this conversation to save yet." }
+        guard let writer = await ctx.writer() else { return "Smith is locked; unlock first." }
+        guard let topic = await ctx.topicID([topicName]) else { return "There's no \(topicName) topic in Chronicles yet." }
+        if ExportParser.kind(of: topicName) != nil { return "\(topicName) has its own fields; choose another topic." }
+        if await ctx.hiddenTopicIDs().contains(topic) {
+            return "They keep \(topicName) from AI, so you can't save there. They can add it in Chronicles."
+        }
+        let text = Self.format(lines)
+        let id = try await writer.createEntry(content: ChroniclesShapes.html(text), metadata: ["_taxonomyId": .number(Double(topic))], now: ctx.now())
+        let r = WriteResult(summary: "Saved the whole conversation, word for word, to \(topicName).", undo: .deleteEntry(id: id))
+        await ctx.didWrite(r)
+        return r.summary
+    }
+
+    /// "Speaker: what they said", one turn after another, with nothing changed.
+    public static func format(_ lines: [(speaker: String, text: String)]) -> String {
+        lines.map { "\($0.speaker): \($0.text.trimmingCharacters(in: .whitespacesAndNewlines))" }.joined(separator: "\n")
     }
 }
 

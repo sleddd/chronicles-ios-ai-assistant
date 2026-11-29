@@ -15,6 +15,14 @@ import Testing
         #expect(p.letterRules.isEmpty)
     }
 
+    /// Letters come from a person, whoever signs them; Smith's own story stays in chat.
+    @Test func lettersAreWrittenByAHuman() {
+        let system = HenryPrompt.system(HenryPersona(), defaultName: "Smith")
+        #expect(system.contains("Smith is a human being"))
+        #expect(!system.contains("Coke"))
+        #expect(!PersonaPrompt.system(spoken: false).contains("Smith is a human being"))
+    }
+
     @Test func rulesComeFirstInThePrompt() throws {
         var p = HenryPersona()
         p.rules = ["Never mention ships"]

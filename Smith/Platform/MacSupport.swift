@@ -223,7 +223,7 @@ final class WakeWordListener {
                         }
                     }
                 }
-                if failed && !self.fired {
+                if failed != nil && !self.fired {
                     // A real failure: start again after a breath, not in a tight loop
                     self.round += 1
                     try? await Task.sleep(for: .seconds(1))

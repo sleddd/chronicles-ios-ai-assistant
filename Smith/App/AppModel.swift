@@ -17,7 +17,7 @@ final class AppModel {
 
     var importMessage: String?
     /// The typing box (shared, so a stopped or edited message can come back to it).
-    var draft = ""
+    var draft = "" { didSet { if draftFromVoice, !hasDraft { draftFromVoice = false } } }
     var pendingOlderImport: URL?
     var showChat = false
     /// What fills the main window under the tabs.
@@ -141,8 +141,38 @@ final class AppModel {
         switch voice.state {
         case .speaking: voice.stopSpeaking(); listenOnce()
         case .listening: voice.finishListening()
-        case .idle: listenOnce()
+        case .idle:
+            // Words from the mic are waiting in the box (edited or not): the tap that
+            // finishes sends them, rather than starting to listen again
+            if draftFromVoice, hasDraft { sendDraft() } else { listenOnce() }
         }
+    }
+
+    /// The box holds words that came from the microphone and haven't been sent yet.
+    var draftFromVoice = false
+    var hasDraft: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    /// Clicked into the box while talking: the mic stops at once, and everything heard so far
+    /// lands in the box (after anything already typed) to edit, then send or tap to finish.
+    func releaseMicToBox() {
+        guard voice.state == .listening else { return }
+        let said = voice.partialTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+        dictateIntoBox = false
+        brain.conversationMode = false
+        voice.cancelListening()
+        guard !said.isEmpty else { return }
+        let typed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        draft = typed.isEmpty ? said : typed + " " + said
+        draftFromVoice = true
+    }
+
+    /// Sends what's in the box.
+    func sendDraft() {
+        let t = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        draftFromVoice = false
+        guard !t.isEmpty else { return }
+        draft = ""
+        typed(t)
     }
 
     func orbHeld() {
@@ -155,7 +185,15 @@ final class AppModel {
         Task {
             guard await voice.requestPermissions() else { dictateIntoBox = false; importMessage = voice.permissionProblem; return }
             voice.listen { [weak self] text in
-                Task { @MainActor in await self?.heard(text) }
+                Task { @MainActor in
+                    guard let self else { return }
+                    // Listening ended because something went wrong: say what, instead of going quiet
+                    if let problem = self.voice.permissionProblem {
+                        self.importMessage = problem
+                        self.brain.conversationMode = false
+                    }
+                    await self.heard(text)
+                }
             }
             // Didn't start (no microphone, no on-device recognition): say why, and don't
             // leave the next thing they say headed for the typing box
@@ -179,6 +217,7 @@ final class AppModel {
             dictateIntoBox = false
             guard !t.isEmpty else { return }
             draft = draft.trimmingCharacters(in: .whitespaces).isEmpty ? t : draft + " " + t
+            draftFromVoice = true
             return
         }
         guard !t.isEmpty else { brain.conversationMode = false; return }
@@ -223,6 +262,7 @@ final class AppModel {
         if !said.isEmpty {
             let typed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
             draft = typed.isEmpty ? said : typed + " " + said
+            draftFromVoice = true
             return
         }
         // Stopped while Smith was answering or speaking: the message comes back to the

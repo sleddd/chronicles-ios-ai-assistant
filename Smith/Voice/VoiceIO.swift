@@ -59,6 +59,11 @@ final class VoiceIO: NSObject {
     /// The current piece's text so far.
     private var pieceText = ""
     private var restarts = 0
+    /// Pieces in a row that failed before a single word: speech-to-text isn't working
+    /// (Dictation off, say), so after a few Smith stops and says why instead of going quiet.
+    private var failuresInARow = 0
+    /// The loudest the microphone got this turn, to tell "you didn't speak" from "no sound arrives".
+    private var peakLevel: Float = 0
 
     /// Listens until you pause (your pause setting) or tap the orb, however long
     /// you talk, then calls `done` with everything that was said.
@@ -75,7 +80,7 @@ final class VoiceIO: NSObject {
         cancelListening()
         onFinal = done
         partialTranscript = ""
-        committed = ""; pieceText = ""; restarts = 0
+        committed = ""; pieceText = ""; restarts = 0; failuresInARow = 0; peakLevel = 0
 
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
@@ -89,7 +94,9 @@ final class VoiceIO: NSObject {
         guard format.sampleRate > 0, format.channelCount > 0 else { permissionProblem = "Smith can't find a microphone."; return }
         input.removeTap(onBus: 0)
         input.installTap(onBus: 0, bufferSize: 1024, format: format,
-                         block: Self.tap(box) { @Sendable [weak self] lvl in Task { @MainActor in self?.level = lvl } })
+                         block: Self.tap(box) { @Sendable [weak self] lvl in
+                             Task { @MainActor in self?.level = lvl; if let s = self, lvl > s.peakLevel { s.peakLevel = lvl } }
+                         })
         engine.prepare()
         do { try engine.start() } catch { permissionProblem = "Couldn't start the microphone."; return }
         state = .listening
@@ -111,14 +118,28 @@ final class VoiceIO: NSObject {
         box.set(req)
         pieceText = ""
         let pieceID = ObjectIdentifier(req)
-        task = recognizer.recognitionTask(with: req, resultHandler: Self.results { @Sendable [weak self] text, isFinal, failed in
-            Task { @MainActor in self?.heard(text, isFinal: isFinal, failed: failed, piece: pieceID) }
+        task = recognizer.recognitionTask(with: req, resultHandler: Self.results { @Sendable [weak self] text, isFinal, failure in
+            Task { @MainActor in self?.heard(text, isFinal: isFinal, failure: failure, piece: pieceID) }
         })
     }
 
-    private func heard(_ text: String?, isFinal: Bool, failed: Bool, piece: ObjectIdentifier) {
+    private func heard(_ text: String?, isFinal: Bool, failure: Failure?, piece: ObjectIdentifier) {
         // Only the current piece counts (an older one finishing late is ignored)
         guard state == .listening, let request, ObjectIdentifier(request) == piece else { return }
+        let failed = failure != nil
+        if let failure, !failure.isNoSpeech, (text ?? "").isEmpty, pieceText.isEmpty {
+            failuresInARow += 1
+            if failuresInARow >= 3 {
+                let heardSoFar = committed
+                cancelListening()
+                permissionProblem = Self.explain(failure)
+                let callback = onFinal
+                onFinal = nil
+                callback?(heardSoFar)
+                return
+            }
+        }
+        if let text, !text.isEmpty { failuresInARow = 0 }
         if let text {
             // The recognizer sometimes starts its text over after a pause: keep what it had
             if !pieceText.isEmpty, text.count < pieceText.count / 2, !text.hasPrefix(String(pieceText.prefix(12))) {
@@ -159,7 +180,9 @@ final class VoiceIO: NSObject {
     func finishListening() {
         guard state == .listening else { return }
         let text = Self.join(committed, pieceText).trimmingCharacters(in: .whitespacesAndNewlines)
+        let silentMic = text.isEmpty && peakLevel < 0.002 && Date().timeIntervalSince(listenStarted) > 3
         cancelListening()
+        if silentMic { permissionProblem = Self.noSoundMessage }
         let callback = onFinal
         onFinal = nil
         callback?(text)
@@ -201,14 +224,42 @@ final class VoiceIO: NSObject {
         }
     }
 
-    /// (transcript or nil, is final, failed)
-    nonisolated static func results(_ handle: @escaping @Sendable (String?, Bool, Bool) -> Void)
+    /// Why a recognition piece failed, as Apple put it.
+    struct Failure: Sendable {
+        let domain: String
+        let code: Int
+        let text: String
+        /// "No speech detected": an ordinary pause, not a fault.
+        var isNoSpeech: Bool { domain == "kAFAssistantErrorDomain" && code == 1110 }
+    }
+
+    /// (transcript or nil, is final, the failure if it failed)
+    nonisolated static func results(_ handle: @escaping @Sendable (String?, Bool, Failure?) -> Void)
         -> @Sendable (SFSpeechRecognitionResult?, Error?) -> Void {
         { result, error in
-            if let result { handle(result.bestTranscription.formattedString, result.isFinal, false) }
-            else { handle(nil, false, error != nil) }
+            if let result { handle(result.bestTranscription.formattedString, result.isFinal, nil) }
+            else if let error {
+                let e = error as NSError
+                handle(nil, false, Failure(domain: e.domain, code: e.code, text: e.localizedDescription))
+            } else { handle(nil, false, nil) }
         }
     }
+
+    /// What to show when speech-to-text keeps failing: where to look, and Apple's own words.
+    static func explain(_ f: Failure) -> String {
+        #if os(iOS)
+        let where_ = "Check that Dictation is on (Settings → General → Keyboard → Enable Dictation) and that Smith is allowed Speech Recognition (Settings → Privacy & Security)."
+        #else
+        let where_ = "Check that Dictation is on (System Settings → Keyboard → Dictation) and that Smith is allowed Speech Recognition (System Settings → Privacy & Security)."
+        #endif
+        return "Smith couldn't turn your speech into text. \(where_) Apple said: \(f.text) (\(f.code))"
+    }
+
+    #if os(iOS)
+    static let noSoundMessage = "Smith didn't pick up any sound from the microphone. Check that Smith is allowed the Microphone (Settings → Privacy & Security) and that nothing is covering it."
+    #else
+    static let noSoundMessage = "Smith didn't pick up any sound from the microphone. Check that Smith is allowed the Microphone and the right input is chosen and not muted (System Settings → Sound → Input)."
+    #endif
 
     nonisolated static func rms(_ buffer: AVAudioPCMBuffer) -> Float {
         guard let data = buffer.floatChannelData?[0] else { return 0 }

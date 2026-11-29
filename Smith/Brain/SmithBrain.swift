@@ -119,7 +119,24 @@ final class SmithBrain {
             FindTagsTool { await MainActor.run { store.taggedEntries } }, FindMediaTool { snap },
             WeatherTool { try await weather.fetchLine() },
             MemoryTool { [weak self] action in await MainActor.run { self?.memory(action) ?? "Not saved." } },
-        ] + (actions && chronicles.isUnlocked ? ChroniclesActionTools.all(chronicles.actionContext(estimate: nutrientEstimator())) : [])
+        ] + (actions && chronicles.isUnlocked ? chroniclesTools() : [])
+    }
+
+    private func chroniclesTools() -> [LocalTool] {
+        let actx = chronicles.actionContext(estimate: nutrientEstimator())
+        let name = store.settings.name
+        let saveChat = SaveConversationTool(actx) { [weak self] in
+            await MainActor.run {
+                (self?.lines ?? []).compactMap { l -> (speaker: String, text: String)? in
+                    switch l.who {
+                    case .you: ("Me", l.text)
+                    case .smith: (name, l.text)
+                    case .note, .resources: nil
+                    }
+                }
+            }
+        }
+        return ChroniclesActionTools.all(actx) + [saveChat]
     }
 
     /// Nutrients for a meal, the way Chronicles' own estimator asks (same prompt and limits).
