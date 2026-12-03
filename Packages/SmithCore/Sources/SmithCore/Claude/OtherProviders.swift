@@ -1,0 +1,289 @@
+import Foundation
+
+// OpenAI and Gemini, alongside Claude. Smith keeps everything in the Messages API's shape
+// (requests, content blocks, streamed events); for these two, the request is translated to
+// the Chat Completions format on the way out and the streamed answer is translated back into
+// Messages API events on the way in, so the rest of Smith never knows the difference.
+// Gemini is reached through Google's OpenAI-compatible endpoint, so one translator serves both.
+
+/// Which AI writes Smith's replies.
+public enum AIProvider: String, CaseIterable, Codable, Sendable {
+    case anthropic, openai, gemini
+    /// Only through Chronicles' AI settings (its region, keys and model).
+    case bedrock
+
+    /// The ones Smith can be set up with on its own; Bedrock comes from Chronicles.
+    public static let ownChoices: [AIProvider] = [.anthropic, .openai, .gemini]
+
+    /// What the person sees: "Sent to Claude", "Sent to OpenAI", "Sent to Gemini".
+    public var name: String {
+        switch self { case .anthropic: "Claude"; case .openai: "OpenAI"; case .gemini: "Gemini"; case .bedrock: "Amazon Bedrock" }
+    }
+    /// Who receives what's sent.
+    public var company: String {
+        switch self { case .anthropic: "Anthropic"; case .openai: "OpenAI"; case .gemini: "Google"; case .bedrock: "Amazon Web Services" }
+    }
+    /// Only Claude has the built-in web search Smith uses.
+    public var hasWebSearch: Bool { self == .anthropic }
+
+    var chatURL: URL? {
+        switch self {
+        case .anthropic, .bedrock: nil
+        case .openai: URL(string: "https://api.openai.com/v1/chat/completions")
+        case .gemini: URL(string: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions")
+        }
+    }
+    var modelsURL: URL? {
+        switch self {
+        case .anthropic, .bedrock: nil
+        case .openai: URL(string: "https://api.openai.com/v1/models")
+        case .gemini: URL(string: "https://generativelanguage.googleapis.com/v1beta/openai/models")
+        }
+    }
+}
+
+// MARK: request
+
+public enum OpenAIFormat {
+    /// The Chat Completions body for a Messages API request.
+    public static func body(_ r: ClaudeRequest, model: String, provider: AIProvider) -> JSONValue {
+        var msgs: [JSONValue] = []
+        let system = r.system.map(\.text).filter { !$0.isEmpty }.joined(separator: "\n\n")
+        if !system.isEmpty { msgs.append(["role": "system", "content": .string(system)]) }
+        for m in r.messages { msgs += messages(from: m, provider: provider) }
+        if provider == .gemini { msgs = mergingUserTurns(msgs) }
+
+        var o: [String: JSONValue] = ["model": .string(model), "messages": .array(msgs), "stream": true]
+        let functions = r.tools.compactMap(function(from:))
+        if !functions.isEmpty { o["tools"] = .array(functions) }
+        if let schema = r.jsonSchema {
+            o["response_format"] = ["type": "json_schema", "json_schema": ["name": "reply", "schema": schema]]
+        }
+        // OpenAI's per-person id for its abuse checks: anonymized, never a name or email
+        if provider == .openai, let id = r.userID, !id.isEmpty { o["safety_identifier"] = .string(id) }
+        return .object(o)
+    }
+
+    /// One Messages API message as one or more Chat Completions messages.
+    static func messages(from m: JSONValue, provider: AIProvider) -> [JSONValue] {
+        let role = m["role"]?.string ?? "user"
+        let content = m["content"]
+        switch role {
+        case "system":
+            let text = plainText(content)
+            guard !text.isEmpty else { return [] }
+            // Gemini takes instructions only at the start: a note mid-conversation goes in as
+            // a user turn, marked as coming from the app
+            return provider == .gemini
+                ? [["role": "user", "content": .string("(A note from the Smith app, not from them:)\n" + text)]]
+                : [["role": "system", "content": .string(text)]]
+        case "assistant":
+            if let s = content?.string { return s.isEmpty ? [] : [["role": "assistant", "content": .string(s)]] }
+            let blocks = content?.array ?? []
+            let text = blocks.filter { $0["type"]?.string == "text" }.compactMap { $0["text"]?.string }.joined()
+            let calls: [JSONValue] = blocks.filter { $0["type"]?.string == "tool_use" }.map { b in
+                ["id": b["id"] ?? "", "type": "function",
+                 "function": ["name": b["name"] ?? "", "arguments": .string((b["input"] ?? [:]).jsonText)]]
+            }
+            if calls.isEmpty { return text.isEmpty ? [] : [["role": "assistant", "content": .string(text)]] }
+            return [["role": "assistant", "content": text.isEmpty ? .null : .string(text), "tool_calls": .array(calls)]]
+        default:
+            if let s = content?.string { return [["role": "user", "content": .string(s)]] }
+            let blocks = content?.array ?? []
+            // Tool answers come first: they must follow the assistant's tool calls directly
+            var out: [JSONValue] = blocks.filter { $0["type"]?.string == "tool_result" }.map { b in
+                ["role": "tool", "tool_call_id": b["tool_use_id"] ?? "", "content": .string(plainText(b["content"]))]
+            }
+            let text = blocks.filter { $0["type"]?.string == "text" }.compactMap { $0["text"]?.string }.joined(separator: "\n")
+            if !text.isEmpty { out.append(["role": "user", "content": .string(text)]) }
+            return out
+        }
+    }
+
+    /// A local tool as a function. Claude's own server tools (web search) have no equivalent and are left out.
+    static func function(from tool: JSONValue) -> JSONValue? {
+        guard let name = tool["name"]?.string, let schema = tool["input_schema"] else { return nil }
+        return ["type": "function",
+                "function": ["name": .string(name), "description": tool["description"] ?? "", "parameters": schema]]
+    }
+
+    /// Text from a string, or from text blocks.
+    static func plainText(_ v: JSONValue?) -> String {
+        if let s = v?.string { return s }
+        return (v?.array ?? []).compactMap { $0["text"]?.string }.joined(separator: "\n")
+    }
+
+    /// Back-to-back user turns joined into one (Gemini expects turns to alternate).
+    static func mergingUserTurns(_ msgs: [JSONValue]) -> [JSONValue] {
+        var out: [JSONValue] = []
+        for m in msgs {
+            if m["role"]?.string == "user", let prev = out.last, prev["role"]?.string == "user",
+               let a = prev["content"]?.string, let b = m["content"]?.string {
+                out[out.count - 1] = ["role": "user", "content": .string(a + "\n\n" + b)]
+            } else {
+                out.append(m)
+            }
+        }
+        return out
+    }
+}
+
+// MARK: streamed answer
+
+/// Turns Chat Completions stream chunks into the Messages API events Smith reads.
+public struct OpenAIStreamTranslator {
+    private var started = false
+    private var textIndex: Int?
+    private var nextIndex = 0
+    /// The provider's tool-call index → the content block it became.
+    private var toolBlocks: [Int: Int] = [:]
+    private var refused = false
+    private var finishReason: String?
+    public private(set) var finished = false
+
+    public init() {}
+
+    public mutating func translate(_ chunk: JSONValue) -> [SSEEvent] {
+        var out: [SSEEvent] = []
+        if let message = chunk["error"]?["message"]?.string ?? chunk["error"]?.string {
+            out.append(Self.event(["type": "error", "error": ["message": .string(message)]]))
+            return out
+        }
+        if !started {
+            started = true
+            out.append(Self.event(["type": "message_start", "message": ["model": chunk["model"] ?? ""]]))
+        }
+        guard let choice = chunk["choices"]?.array?.first else { return out }
+        let delta = choice["delta"] ?? [:]
+        if let text = delta["content"]?.string, !text.isEmpty {
+            if textIndex == nil {
+                textIndex = nextIndex; nextIndex += 1
+                out.append(Self.event(["type": "content_block_start", "index": .number(Double(textIndex!)),
+                                       "content_block": ["type": "text", "text": ""]]))
+            }
+            out.append(Self.event(["type": "content_block_delta", "index": .number(Double(textIndex!)),
+                                   "delta": ["type": "text_delta", "text": .string(text)]]))
+        }
+        if let r = delta["refusal"]?.string, !r.isEmpty { refused = true }
+        for (position, call) in (delta["tool_calls"]?.array ?? []).enumerated() {
+            let key = call["index"]?.int ?? position
+            if toolBlocks[key] == nil {
+                let i = nextIndex; nextIndex += 1
+                toolBlocks[key] = i
+                out.append(Self.event(["type": "content_block_start", "index": .number(Double(i)),
+                                       "content_block": ["type": "tool_use", "id": call["id"] ?? .string("call_\(i)"),
+                                                         "name": call["function"]?["name"] ?? "", "input": [:]]]))
+            }
+            if let args = call["function"]?["arguments"]?.string, !args.isEmpty, let i = toolBlocks[key] {
+                out.append(Self.event(["type": "content_block_delta", "index": .number(Double(i)),
+                                       "delta": ["type": "input_json_delta", "partial_json": .string(args)]]))
+            }
+        }
+        if let r = choice["finish_reason"]?.string { finishReason = r }
+        return out
+    }
+
+    /// Closes the open blocks and reports why the answer stopped, in the Messages API's words.
+    public mutating func finish() -> [SSEEvent] {
+        guard !finished else { return [] }
+        finished = true
+        var out: [SSEEvent] = []
+        if !started { out.append(Self.event(["type": "message_start", "message": ["model": ""]])) }
+        let open = ([textIndex].compactMap { $0 } + toolBlocks.values).sorted()
+        for i in open { out.append(Self.event(["type": "content_block_stop", "index": .number(Double(i))])) }
+        let stop: String
+        if refused || finishReason == "content_filter" { stop = "refusal" }
+        // Cut off by the length limit, perhaps half-way through a tool call: never "tool_use",
+        // so a call whose arguments never finished arriving is not run
+        else if finishReason == "length" { stop = "max_tokens" }
+        else if !toolBlocks.isEmpty { stop = "tool_use" }   // some providers say "stop" even with tool calls
+        else { stop = "end_turn" }
+        out.append(Self.event(["type": "message_delta", "delta": ["stop_reason": .string(stop)]]))
+        out.append(Self.event(["type": "message_stop"]))
+        return out
+    }
+
+    static func event(_ json: JSONValue) -> SSEEvent {
+        SSEEvent(event: json["type"]?.string ?? "message", data: json.jsonText)
+    }
+}
+
+// MARK: transport
+
+/// Talks to OpenAI or Gemini, and hands back Messages API events.
+public struct OpenAICompatibleTransport: ClaudeTransport {
+    let provider: AIProvider
+    let apiKey: @Sendable () -> String?
+    let model: @Sendable () -> String?
+    let session: URLSession
+    let guardrail: AIGuard
+
+    public init(provider: AIProvider, session: URLSession = .shared, guard guardrail: AIGuard = .shared,
+                apiKey: @escaping @Sendable () -> String?, model: @escaping @Sendable () -> String?) {
+        self.provider = provider; self.session = session; self.guardrail = guardrail; self.apiKey = apiKey; self.model = model
+    }
+
+    public func stream(_ request: ClaudeRequest) -> AsyncThrowingStream<SSEEvent, Error> {
+        GuardedStream.make(request, guardrail: guardrail) { request, emitter in
+            guard let key = apiKey(), !key.isEmpty else { throw ClaudeError.missingKey }
+            guard let model = model()?.trimmingCharacters(in: .whitespaces), !model.isEmpty else {
+                throw ClaudeError.api("Choose a \(provider.name) model in Settings.")
+            }
+            guard let url = provider.chatURL else { throw ClaudeError.malformed }
+            emitter.asking(model: model)
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 600
+            req.setValue("application/json", forHTTPHeaderField: "content-type")
+            req.setValue("Bearer \(key)", forHTTPHeaderField: "authorization")
+            req.httpBody = try OpenAIFormat.body(request, model: model, provider: provider).encoded()
+
+            let bytes = try await HTTPRetry.bytes(session: session, makeRequest: { req }) { status, http, body, retries in
+                if let wait = HTTPRetry.politeWait(status: status, response: http, retries: retries) { return .retry(after: wait) }
+                let parsed = try? JSONValue.parse(body)
+                let message = parsed?["error"]?["message"]?.string ?? parsed?.array?.first?["error"]?["message"]?.string
+                    ?? String(decoding: body, as: UTF8.self)
+                return .fail(ClaudeError.http(status: status, message: message))
+            }
+
+            var translator = OpenAIStreamTranslator()
+            for try await line in bytes.lines {
+                guard line.hasPrefix("data:") else { continue }
+                let data = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+                if data == "[DONE]" { break }
+                guard let chunk = try? JSONValue.parse(Data(data.utf8)) else { continue }
+                emitter.send(translator.translate(chunk))
+            }
+            emitter.send(translator.finish())
+        }
+    }
+}
+
+// MARK: models
+
+public enum AIModelList {
+    /// The chat models this key can use, newest names first. Image, audio, embedding and other
+    /// models that can't hold a conversation are left out.
+    public static func fetch(_ provider: AIProvider, key: String, session: URLSession = .shared) async throws -> [String] {
+        guard let url = provider.modelsURL else { return [] }
+        var req = URLRequest(url: url)
+        req.setValue("Bearer \(key)", forHTTPHeaderField: "authorization")
+        let (data, response) = try await session.data(for: req)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else {
+            let message = (try? JSONValue.parse(data))?["error"]?["message"]?.string ?? String(decoding: data, as: UTF8.self)
+            throw ClaudeError.http(status: status, message: message)
+        }
+        let ids = (try JSONValue.parse(data))["data"]?.array?.compactMap { $0["id"]?.string } ?? []
+        return chatModels(ids)
+    }
+
+    static let notChat = ["embed", "whisper", "tts", "dall-e", "image", "imagen", "veo", "audio", "realtime",
+                          "moderation", "transcribe", "aqa", "babbage", "davinci", "computer-use", "sora"]
+
+    public static func chatModels(_ ids: [String]) -> [String] {
+        let names = ids.map { $0.hasPrefix("models/") ? String($0.dropFirst(7)) : $0 }
+            .filter { id in !notChat.contains { id.lowercased().contains($0) } }
+        return Array(Set(names)).sorted(by: >)
+    }
+}

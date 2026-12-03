@@ -56,16 +56,6 @@ targets:
             CFBundleTypeRole: Viewer
             LSHandlerRank: Alternate
             LSItemContentTypes: [public.json]
-          - CFBundleTypeName: Smith data
-            CFBundleTypeRole: Editor
-            LSHandlerRank: Owner
-            LSItemContentTypes: [com.fastandcurious.smith.smithdata]
-        UTExportedTypeDeclarations:
-          - UTTypeIdentifier: com.fastandcurious.smith.smithdata
-            UTTypeDescription: Smith data
-            UTTypeConformsTo: [public.data]
-            UTTypeTagSpecification:
-              public.filename-extension: [smithdata]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.fastandcurious.smith

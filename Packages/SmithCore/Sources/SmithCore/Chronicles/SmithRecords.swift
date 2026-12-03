@@ -20,7 +20,11 @@ public enum SmithTopics {
         name?.trimmingCharacters(in: .whitespaces).lowercased() == legacyLetters.lowercased()
     }
     public static let conversations = "Smith conversations"
-    public static let all = [memories, letters, conversations]
+    /// The record of each plan Smith changed: what, why, what depended on it, what was left alone.
+    /// Plain entries to read in Chronicles; Smith doesn't read them back.
+    public static let changes = "Smith changes"
+    public static let reminders = "Smith reminders"
+    public static let all = [memories, letters, conversations, changes, reminders]
 
     /// Which of Smith's topics this is, if any.
     public static func which(_ name: String?) -> String? {
@@ -35,6 +39,7 @@ public enum SmithRecord: Equatable, Sendable {
     case dontLearn(DontLearn)
     case letter(Letter)
     case conversation(ConversationSummary)
+    case reminder(Reminder)
 
     public var id: UUID {
         switch self {
@@ -42,6 +47,7 @@ public enum SmithRecord: Equatable, Sendable {
         case .dontLearn(let d): d.id
         case .letter(let l): l.id
         case .conversation(let c): c.id
+        case .reminder(let r): r.id
         }
     }
 
@@ -50,12 +56,13 @@ public enum SmithRecord: Equatable, Sendable {
         case .fact, .dontLearn: SmithTopics.memories
         case .letter: SmithTopics.letters
         case .conversation: SmithTopics.conversations
+        case .reminder: SmithTopics.reminders
         }
     }
 
     var kind: String {
         switch self {
-        case .fact: "fact"; case .dontLearn: "dontLearn"; case .letter: "letter"; case .conversation: "conversation"
+        case .fact: "fact"; case .dontLearn: "dontLearn"; case .letter: "letter"; case .conversation: "conversation"; case .reminder: "reminder"
         }
     }
 
@@ -66,6 +73,7 @@ public enum SmithRecord: Equatable, Sendable {
         case .dontLearn(let d): d.marker
         case .letter(let l): l.text
         case .conversation(let c): c.text
+        case .reminder(let r): r.text
         }
     }
 
@@ -76,13 +84,21 @@ public enum SmithRecord: Equatable, Sendable {
         return (try? JSONValue.object(fields).encoded(sortedKeys: true)).flatMap { String(data: $0, encoding: .utf8) } ?? text
     }
 
-    static var iso: ISO8601DateFormatter {
+    // Made once: asked for on every record of every merge.
+    // (Never changed after it is set up, and ISO8601DateFormatter is safe to use from any thread.)
+    nonisolated(unsafe) static let iso: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f
-    }
+    }()
+    nonisolated(unsafe) private static let isoWholeSeconds = ISO8601DateFormatter()
     static func date(_ v: JSONValue?) -> Date? {
         guard let s = v?.string else { return nil }
-        return iso.date(from: s) ?? ISO8601DateFormatter().date(from: s)
+        return iso.date(from: s) ?? isoWholeSeconds.date(from: s)
     }
+
+    /// Every custom-field key `entryFields()` can write, for any kind. When one of Smith's
+    /// entries is saved again these are replaced; any other field on the entry stays.
+    static let fieldKeys: Set<String> = ["smithKind", "smithId", "category", "source", "confirmed", "createdAt", "lastSeen",
+                                         "date", "yourMessage", "favorite", "day", "time", "done"]
 
     /// Everything but the text, kept in the entry's custom fields.
     func entryFields() -> [String: JSONValue] {
@@ -102,6 +118,11 @@ public enum SmithRecord: Equatable, Sendable {
             cf["favorite"] = .bool(l.isFavorite)
         case .conversation(let c):
             cf["day"] = .string(c.day)
+        case .reminder(let r):
+            cf["day"] = .string(r.day ?? "")
+            cf["time"] = .string(r.time ?? "")
+            cf["done"] = .bool(r.done)
+            cf["createdAt"] = .string(Self.iso.string(from: r.createdAt))
         }
         return cf
     }
@@ -119,10 +140,7 @@ public enum SmithRecord: Equatable, Sendable {
         var t = html
             .replacingOccurrences(of: #"<br\s*/?>"#, with: "\n", options: [.regularExpression, .caseInsensitive])
             .replacingOccurrences(of: #"</(p|div|h[1-6]|li)>"#, with: "\n\n", options: [.regularExpression, .caseInsensitive])
-            .replacingOccurrences(of: #"<[^>]+>"#, with: "", options: .regularExpression)
-        for (entity, char) in [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&#x27;", "'"), ("&nbsp;", " "), ("&amp;", "&")] {
-            t = t.replacingOccurrences(of: entity, with: char)
-        }
+        t = ExportParser.withoutTags(t)
         t = t.replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
         return t.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -135,7 +153,18 @@ public enum SmithRecord: Equatable, Sendable {
         guard !text.isEmpty else { return nil }
         let id = cf["smithId"]?.string.flatMap(UUID.init(uuidString:)) ?? UUID.fromEntry(entryID)
         let created = date(cf["createdAt"]) ?? updatedAt
-        switch cf["smithKind"]?.string ?? (topic == SmithTopics.letters ? "letter" : topic == SmithTopics.conversations ? "conversation" : "fact") {
+        // Smith's change records are for reading in Chronicles; they are not kept on the device
+        if topic == SmithTopics.changes { return nil }
+        let byTopic = topic == SmithTopics.letters ? "letter" : topic == SmithTopics.conversations ? "conversation"
+            : topic == SmithTopics.reminders ? "reminder" : "fact"
+        switch cf["smithKind"]?.string ?? byTopic {
+        case "reminder":
+            // One line, as a reminder is; one they wrote in Chronicles themselves has only its words
+            let line = text.split(whereSeparator: \.isNewline).joined(separator: " ")
+            var r = Reminder(id: id, text: String(line.prefix(Reminder.maxText)), day: validDay(cf["day"]?.string),
+                             time: validTime(cf["time"]?.string), done: cf["done"]?.bool ?? false, at: created)
+            r.updatedAt = updatedAt
+            return .reminder(r)
         case "dontLearn":
             return .dontLearn(DontLearn(id: id, marker: text, at: created))
         case "letter":

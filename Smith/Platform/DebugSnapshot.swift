@@ -166,9 +166,10 @@ NSApp.windows.first { $0.className.contains("AppKitWindow") }?.makeKeyAndOrderFr
                 try? await Task.sleep(for: .seconds(1))
                 AppModel.shared.voice.fakeListening(args[j + 1])
             }
-            if let sheet, let s = AppModel.Sheet(rawValue: sheet) {
+            let pages: [String: AppModel.Page] = ["today": .today, "goals": .goals, "me": .me, "letters": .letters, "settings": .settings]
+            if let sheet, let page = pages[sheet] {
                 try? await Task.sleep(for: .seconds(1.5))
-                AppModel.shared.sheet = s
+                AppModel.shared.page = page
             }
             try? await Task.sleep(for: .seconds(args.contains("--slow") ? 9 : 4))
             let window = NSApp.windows.filter { $0.isVisible && $0.frame.height > 200 }.max { $0.orderedIndex > $1.orderedIndex }

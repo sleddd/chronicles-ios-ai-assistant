@@ -97,14 +97,15 @@ public struct DayOverview: Equatable, Sendable {
         let open = s.tasks.filter(\.isOpen)
         let todays = s.tasks.filter { $0.scheduledDate == today || ($0.isOpen && $0.deadline == today) }
             .sorted(by: taskOrder)
+        let todayIDs = Set(todays.map(\.id))
         let overdue = open.filter { t in
-            guard t.status != .backlog else { return false }
+            // Planned for today although its deadline has gone: it is on today's list, once
+            guard t.status != .backlog, !todayIDs.contains(t.id) else { return false }
             if let d = t.deadline, d < today { return true }
             if let d = t.scheduledDate, d < today, t.deadline == nil || t.deadline! < today { return true }
             return false
         }.sorted(by: taskOrder)
         let soonEnd = Day.addDays(today, 3)
-        let todayIDs = Set(todays.map(\.id))
         let deadlines = open.filter { t in
             guard let d = t.deadline else { return false }
             return d > today && d <= soonEnd && !todayIDs.contains(t.id)

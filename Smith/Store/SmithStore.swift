@@ -11,22 +11,29 @@ import SmithCore
 /// - `aboutYou`, `conversations`, `letters`: Smith's own data, never touched by imports
 @MainActor @Observable
 final class SmithStore {
-    private(set) var snapshot: ChroniclesSnapshot?
+    private(set) var snapshot: ChroniclesSnapshot? { didSet { liveSnapshot.set(snapshot) } }
+    /// The snapshot as it is right now, for Smith's tools: they run off the main actor
+    /// during a reply, and one that reads after another wrote must see what was written.
+    nonisolated let liveSnapshot = Latest<ChroniclesSnapshot?>(nil)
     private(set) var journal: [JournalRecord] = []
     var aboutYou = AboutYouStore() { didSet { save(aboutYou, "about-you.smith"); smithDataChanged() } }
     private(set) var conversations: [ConversationSummary] = []
     private(set) var conversationTombstones: [Tombstone] = []
     private(set) var letters: [Letter] = []
     private(set) var letterTombstones: [Tombstone] = []
+    /// Kept in Chronicles ("Smith reminders"); this is the device's copy.
+    private(set) var reminders: [Reminder] = []
+    /// The reminders changed (here or from Chronicles): their notifications are set again.
+    var onRemindersChanged: (() -> Void)?
     var settings = SmithSettings() {
         didSet {
             guard settings != oldValue else { return }
             save(settings, "settings.smith")
         }
     }
-    /// When this device last synced, and whether the other device has newer data.
-    var lastSync: Date? { didSet { UserDefaults.standard.set(lastSync, forKey: "lastSync") } }
-    var peerHasNewer = false
+    /// A save that didn't reach the disk, in words for the screen (so a change that
+    /// wasn't kept is never silent).
+    var onSaveFailed: ((String) -> Void)?
 
     /// False while the storage key can't be read (see `Keychain.storageKey`): what is
     /// in memory is then just defaults, and saving it would write over the real files.
@@ -49,6 +56,7 @@ final class SmithStore {
         save(aboutYou, "about-you.smith")
         save(Records(items: conversations, tombstones: conversationTombstones), "conversations.smith")
         save(Records(items: letters, tombstones: letterTombstones), "letters.smith")
+        save(reminders, "reminders.smith")
     }
 
     /// Called when the app comes forward: loads what couldn't be read at launch.
@@ -63,9 +71,16 @@ final class SmithStore {
         // Loading is not a change: nothing is saved back (`loaded` is still false, so
         // `save` does nothing) or sent to Chronicles from here
         applyingFromChronicles = true
-        defer { applyingFromChronicles = false; loaded = true }
-        settings = EncryptedFile.read(SmithSettings.self, "settings.smith", defaults: SmithSettings()) ?? SmithSettings()
-        lastSync = UserDefaults.standard.object(forKey: "lastSync") as? Date
+        defer { applyingFromChronicles = false }
+        switch EncryptedFile.load(SmithSettings.self, "settings.smith", defaults: SmithSettings()) {
+        case .value(let saved): settings = saved
+        case .missing: break
+        // There, but it won't open: the defaults in memory must not be saved over it (the
+        // account's privacy choices and the lock timer are in there). `loaded` stays false.
+        case .unreadable: return
+        }
+        loaded = true
+        RequestLogStore.start()
         // Everything personal waits for Smith to be unlocked (`openVault`)
     }
 
@@ -77,18 +92,30 @@ final class SmithStore {
         loaded = false   // loading is not a change: nothing is saved back from here
         applyingFromChronicles = true
         defer { applyingFromChronicles = false; loaded = wasLoaded; resealLegacyFiles() }
-        let about = EncryptedFile.read(AboutYouStore.self, "about-you.smith", defaults: AboutYouStore())
-        smithRecordsUnreadable = (about == nil && EncryptedFile.exists("about-you.smith"))
-            || (EncryptedFile.exists("conversations.smith") && EncryptedFile.raw("conversations.smith") == nil)
-            || (EncryptedFile.exists("letters.smith") && EncryptedFile.raw("letters.smith") == nil)
+        // Each of Smith's own files is read once. One that is there but won't open or
+        // decode is "unreadable", never "empty": an empty list here would be sent to
+        // Chronicles as "everything was deleted".
+        var unreadable = false
+        func opened<T: Codable>(_ type: T.Type, _ name: String, defaults: T? = nil) -> T? {
+            switch EncryptedFile.load(type, name, defaults: defaults) {
+            case .value(let v): return v
+            case .missing: return nil
+            case .unreadable: unreadable = true; return nil
+            }
+        }
+        let about = opened(AboutYouStore.self, "about-you.smith", defaults: AboutYouStore())
+        let convs = opened(Records<ConversationSummary>.self, "conversations.smith")
+        let lets = opened(Records<Letter>.self, "letters.smith")
+        let rems = opened([Reminder].self, "reminders.smith")
+        smithRecordsUnreadable = unreadable
         snapshot = EncryptedFile.read(ChroniclesSnapshot.self, "chronicles.smith")
         journal = EncryptedFile.read([JournalRecord].self, "journal-vault.smith") ?? []
         aboutYou = about ?? AboutYouStore()
-        let convs = EncryptedFile.read(Records<ConversationSummary>.self, "conversations.smith")
         conversations = convs?.items ?? []; conversationTombstones = convs?.tombstones ?? []
-        let lets = EncryptedFile.read(Records<Letter>.self, "letters.smith")
         letters = lets?.items ?? []; letterTombstones = lets?.tombstones ?? []
+        reminders = rems ?? []
         aboutYou.fade()
+        RequestLogStore.open()
     }
 
     /// Files from before the vault key were sealed under the device key: once read,
@@ -101,6 +128,7 @@ final class SmithStore {
         if legacy.contains("about-you.smith") { save(aboutYou, "about-you.smith") }
         if legacy.contains("conversations.smith") { save(Records(items: conversations, tombstones: conversationTombstones), "conversations.smith") }
         if legacy.contains("letters.smith") { save(Records(items: letters, tombstones: letterTombstones), "letters.smith") }
+        if legacy.contains("reminders.smith") { save(reminders, "reminders.smith") }
     }
 
     /// Smith locked: the key goes, and so does everything personal held in memory.
@@ -113,6 +141,9 @@ final class SmithStore {
         aboutYou = AboutYouStore()
         conversations = []; conversationTombstones = []
         letters = []; letterTombstones = []
+        // The list leaves memory; notifications already set still arrive while Smith is locked
+        reminders = []
+        RequestLogStore.close()
         smithRecordsUnreadable = false
     }
 
@@ -120,7 +151,7 @@ final class SmithStore {
 
     private func save<T: Encodable>(_ value: T, _ name: String) {
         guard loaded else { return }
-        EncryptedFile.write(value, name)
+        if !EncryptedFile.write(value, name), let problem = EncryptedFile.lastWriteError { onSaveFailed?(problem) }
     }
 
     // MARK: settings
@@ -141,11 +172,17 @@ final class SmithStore {
 
     // MARK: Chronicles data
 
+    /// Only what changed is written: a refresh that brought nothing new (most of them)
+    /// doesn't encode, seal and rewrite the whole journal vault.
     func replaceChronicles(_ snap: ChroniclesSnapshot, journal records: [JournalRecord]) {
-        snapshot = snap
-        journal = records
-        save(snap, "chronicles.smith")
-        save(records, "journal-vault.smith")
+        if snap != snapshot {
+            snapshot = snap
+            save(snap, "chronicles.smith")
+        }
+        if records != journal {
+            journal = records
+            save(records, "journal-vault.smith")
+        }
     }
 
     var journalDigestText: String? {
@@ -192,6 +229,25 @@ final class SmithStore {
         smithDataChanged()
     }
 
+    // MARK: reminders
+
+    /// Adds a reminder, or replaces the one with the same id.
+    func saveReminder(_ r: Reminder) {
+        if let i = reminders.firstIndex(where: { $0.id == r.id }) { reminders[i] = r } else { reminders.append(r) }
+        saveReminders()
+    }
+
+    func deleteReminder(_ id: UUID) {
+        reminders.removeAll { $0.id == id }
+        saveReminders()
+    }
+
+    private func saveReminders() {
+        save(reminders, "reminders.smith")
+        smithDataChanged()
+        onRemindersChanged?()
+    }
+
     // MARK: letters
 
     func keep(_ letter: Letter) {
@@ -228,7 +284,7 @@ final class SmithStore {
     /// Everything that lives in Chronicles, as records.
     var smithRecords: [SmithRecord] {
         aboutYou.facts.map(SmithRecord.fact) + aboutYou.dontLearn.map(SmithRecord.dontLearn)
-            + letters.map(SmithRecord.letter) + conversations.map(SmithRecord.conversation)
+            + letters.map(SmithRecord.letter) + conversations.map(SmithRecord.conversation) + reminders.map(SmithRecord.reminder)
     }
 
     /// What Chronicles holds, now this device's copy (kept for when it's locked or offline).
@@ -243,64 +299,11 @@ final class SmithStore {
         if newLetters != letters { letters = newLetters; saveLetters() }
         let newConversations = records.compactMap { if case .conversation(let c) = $0 { c } else { nil } }.sorted { $0.day < $1.day }
         if newConversations != conversations { conversations = newConversations; saveConversations() }
+        let newReminders = records.compactMap { if case .reminder(let r) = $0 { r } else { nil } }
+        if newReminders != reminders { reminders = newReminders; saveReminders() }
     }
 
-    // MARK: sync
-
-    var deviceName: String {
-        #if os(macOS)
-        return Host.current().localizedName ?? "Mac"
-        #else
-        return "iPad"
-        #endif
-    }
-
-    func syncPayload() -> SyncPayload {
-        let settingsJSON = (try? JSONEncoder().encode(settings)).flatMap { try? JSONValue.parse($0) } ?? [:]
-        return SyncPayload(deviceName: deviceName, snapshot: snapshot, journal: journal, aboutYou: aboutYou,
-                           conversations: conversations, conversationTombstones: conversationTombstones,
-                           letters: letters, letterTombstones: letterTombstones,
-                           settings: settingsJSON, settingsUpdatedAt: settings.updatedAt)
-    }
-
-    func apply(_ merged: SyncPayload) {
-        if let s = merged.snapshot, s != snapshot { replaceChronicles(s, journal: merged.journal) }
-        aboutYou = merged.aboutYou
-        conversations = merged.conversations; conversationTombstones = merged.conversationTombstones
-        saveConversations()
-        letters = merged.letters; letterTombstones = merged.letterTombstones
-        saveLetters()
-        if merged.settingsUpdatedAt > settings.updatedAt,
-           let data = try? merged.settings.encoded(), var incoming = Tolerant.decode(SmithSettings.self, from: data, defaults: SmithSettings()) {
-            // Keep what belongs to this device.
-            incoming.smithVoiceID = settings.smithVoiceID
-            incoming.henryVoiceID = settings.henryVoiceID
-            incoming.macWakeWord = settings.macWakeWord
-            incoming.lastGreetingDay = settings.lastGreetingDay
-            incoming.chroniclesEmail = settings.chroniclesEmail
-            incoming.chroniclesServer = settings.chroniclesServer
-            settings = incoming
-        }
-        lastSync = Date()
-        peerHasNewer = false
-    }
-
-    /// A one-way backup file (Export Smith Data), sealed with the pairing key,
-    /// so only your paired devices can open it.
-    func exportBackup() throws -> Data {
-        guard let key = Keychain.syncKey else { throw SyncError.notPaired }
-        let plain = try JSONEncoder().encode(syncPayload())
-        return try AESGCMBox.seal(plain, key: key)
-    }
-
-    func importBackup(_ data: Data) throws -> SyncReceipt {
-        guard let key = Keychain.syncKey else { throw SyncError.notPaired }
-        let plain = try AESGCMBox.open(data, key: key)
-        let theirs = try JSONDecoder().decode(SyncPayload.self, from: plain)
-        let (merged, receipt) = SyncMerge.merge(syncPayload(), theirs)
-        apply(merged)
-        return receipt
-    }
+    // MARK: erasing
 
     /// Deletes only the Chronicles data kept here (the day's picture and the
     /// journal summaries). Memory, conversation summaries, letters and settings stay.
@@ -308,7 +311,6 @@ final class SmithStore {
         EncryptedFile.delete("chronicles.smith")
         EncryptedFile.delete("journal-vault.smith")
         snapshot = nil; journal = []
-        lastSync = nil
         updateLocalSettings { $0.chroniclesHome = nil }
     }
 
@@ -318,41 +320,30 @@ final class SmithStore {
         applyingFromChronicles = true
         defer { applyingFromChronicles = false }
         snapshot = nil; journal = []; aboutYou = AboutYouStore(); conversations = []; letters = []
-        conversationTombstones = []; letterTombstones = []; settings = SmithSettings()
+        conversationTombstones = []; letterTombstones = []; reminders = []; settings = SmithSettings()
+        onRemindersChanged?()
         // Last, so the saves the lines above trigger don't put files back
         for f in ["chronicles.smith", "journal-vault.smith", "about-you.smith", "conversations.smith", "letters.smith",
-                  "settings.smith", "smith-cloud.smith"] {
+                  "reminders.smith", "settings.smith", "smith-cloud.smith"] {
             EncryptedFile.delete(f)
         }
+        RequestLogStore.erase()
         smithRecordsUnreadable = false
-        // A fresh key, made at the next save. Also the way out when the old one won't open.
-        Keychain.resetStorageKey()
+        // Every saved secret goes: the AI keys, the quick-unlock copy, and the storage key
+        // (a fresh one is made at the next save; also the way out when the old one won't open)
+        Keychain.eraseAll()
+        for key in ["lastSync", "requestLogOn", "todayShoppingList", "fahrenheit"] { UserDefaults.standard.removeObject(forKey: key) }
         EncryptedFile.setVaultKey(nil)
         loaded = true
         onErased?()
     }
 }
 
-enum SyncError: LocalizedError {
-    case notPaired, badCode, connection(String)
-    var errorDescription: String? {
-        switch self {
-        case .notPaired: "Pair your Mac and iPad first (Settings → Sync)."
-        case .badCode: "That code didn't match. Try again."
-        case .connection(let m): m
-        }
-    }
-}
-
-/// AES-GCM for the `.smithdata` backup file.
-enum AESGCMBox {
-    static func seal(_ data: Data, key: SymmetricKey) throws -> Data {
-        guard let combined = try AES.GCM.seal(data, using: key).combined else { throw SyncError.connection("Couldn't seal the file.") }
-        return Data("SMITH1".utf8) + combined
-    }
-
-    static func open(_ data: Data, key: SymmetricKey) throws -> Data {
-        guard data.starts(with: Data("SMITH1".utf8)) else { throw SyncError.connection("That isn't a Smith data file.") }
-        return try AES.GCM.open(AES.GCM.SealedBox(combined: data.dropFirst(6)), using: key)
-    }
+/// A value that can be read from any thread, always as last set.
+nonisolated final class Latest<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Value
+    init(_ value: Value) { self.value = value }
+    func get() -> Value { lock.withLock { value } }
+    func set(_ new: Value) { lock.withLock { value = new } }
 }

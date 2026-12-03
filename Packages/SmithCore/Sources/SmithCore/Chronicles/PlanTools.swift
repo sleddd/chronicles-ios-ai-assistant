@@ -20,12 +20,45 @@ func pickTask(_ snap: ChroniclesSnapshot, _ input: JSONValue, idKey: String = "t
     return (nil, candidates.isEmpty ? "No task matches \"\(query)\"." : "Which one? \(candidates.joined(separator: ", ")). (find_tasks gives each one's id.)")
 }
 
-func validDay(_ s: String?) -> String? { s.flatMap { $0.count == 10 && Day.isValid($0) ? $0 : nil } }
+/// A day from outside (the model, a record read back): exactly YYYY-MM-DD and a day that exists.
+func validDay(_ s: String?) -> String? { s.flatMap { Day.isReal($0) ? $0 : nil } }
 
 func validTime(_ s: String?) -> String? {
-    guard let s, s.count == 5, s.dropFirst(2).first == ":", let h = Int(s.prefix(2)), let m = Int(s.suffix(2)),
-          (0...23).contains(h), (0...59).contains(m) else { return nil }
+    guard let s, s.utf8.count == 5, s.dropFirst(2).first == ":", s.allSatisfy({ $0 == ":" || ("0"..."9").contains($0) }),
+          let h = Int(s.prefix(2)), let m = Int(s.suffix(2)), (0...23).contains(h), (0...59).contains(m) else { return nil }
     return s
+}
+
+/// A time as someone might give it ("7:30", "07:30") made HH:MM; nil when it isn't a time of day.
+func normalTime(_ s: String?) -> String? {
+    guard let s = s?.trimmingCharacters(in: .whitespaces) else { return nil }
+    return validTime(s.utf8.count == 4 ? "0" + s : s)
+}
+
+let taskPriorities = ["urgent", "high", "medium", "low", "none"]
+
+/// A task's "part of the day" as Chronicles stores it, and how to say it; nil when `p` isn't one.
+func partOfDay(_ p: String) -> (fields: [String: JSONValue], said: String)? {
+    switch p {
+    case "all_day": (["scheduledPart": "morning", "scheduledPartEnd": "night"], "all day")
+    case "none": (["scheduledPart": "", "scheduledPartEnd": ""], "no part of the day")
+    case "morning", "noon", "night":
+        (["scheduledPart": .string(p), "scheduledPartEnd": ""], "in the \(p == "noon" ? "afternoon" : p == "night" ? "evening" : p)")
+    default: nil
+    }
+}
+
+/// An event moved to another day: its start, and its end kept the same number of days after.
+func movedEventFields(_ ev: CalendarItem, to day: String) -> [String: JSONValue] {
+    var set: [String: JSONValue] = ["startDate": .string(day)]
+    if let end = ev.endDate, end > ev.startDate { set["endDate"] = .string(Day.addDays(day, Day.daysBetween(ev.startDate, end))) }
+    else if ev.endDate != nil { set["endDate"] = .string(day) }
+    return set
+}
+
+/// Taking the day off a task while giving it a time can't both be done: a time needs a day.
+func timeWithoutDay(_ set: [String: JSONValue]) -> Bool {
+    set["scheduledDate"]?.string == "" && !(set["scheduledTime"]?.string ?? "").isEmpty
 }
 
 /// "none", "clear" or "" means take it off.
@@ -85,23 +118,15 @@ public struct EditTaskTool: LocalTool {
         for (key, field, label) in [("time", "scheduledTime", "at"), ("deadline_time", "deadlineTime", "due by")] {
             guard let v = input[key]?.string else { continue }
             if isClear(v) { set[field] = ""; said.append("no \(key == "time" ? "time" : "deadline time")") }
-            else if let t = validTime(v) { set[field] = .string(t); said.append("\(label) \(t)") }
+            else if let t = normalTime(v) { set[field] = .string(t); said.append("\(label) \(t)") }
             else { return "\(key) must be HH:MM (24-hour)." }
         }
-        // A time with no date: the deadline's day, or today (Chronicles' editor does the same)
-        if let t = set["scheduledTime"]?.string, !t.isEmpty {
-            let date = set["scheduledDate"]?.string ?? task.scheduledDate ?? ""
-            if date.isEmpty { set["scheduledDate"] = .string(set["deadline"]?.string.flatMap { $0.isEmpty ? nil : $0 } ?? task.deadline ?? ctx.today) }
-        }
+        if timeWithoutDay(set) { return "A time needs a day: give the date it's planned for, or leave the date as it is." }
         if let p = input["part"]?.string {
-            switch p {
-            case "all_day": set["scheduledPart"] = "morning"; set["scheduledPartEnd"] = "night"; said.append("all day")
-            case "none": set["scheduledPart"] = ""; set["scheduledPartEnd"] = ""; said.append("no part of the day")
-            case "morning", "noon", "night": set["scheduledPart"] = .string(p); set["scheduledPartEnd"] = ""; said.append("in the \(p == "noon" ? "afternoon" : p == "night" ? "evening" : p)")
-            default: return "part must be morning, noon, night, all_day or none."
-            }
+            guard let part = partOfDay(p) else { return "part must be morning, noon, night, all_day or none." }
+            set.merge(part.fields) { _, new in new }; said.append(part.said)
         }
-        if let p = input["priority"]?.string, ["urgent", "high", "medium", "low", "none"].contains(p) {
+        if let p = input["priority"]?.string, taskPriorities.contains(p) {
             set["priority"] = .string(p); said.append(p == "none" ? "no priority" : "\(p) priority")
         }
         if let g = input["goal"]?.string {
@@ -130,8 +155,10 @@ public struct EditTaskTool: LocalTool {
         guard let writer = await ctx.writer() else { return "Smith is locked; unlock first." }
         var touched = Set<String>()
         var newContent = ""
+        let today = ctx.today
         let before = try await writer.updateEntry(id: id) { content, meta in
-            touched = ChroniclesShapes.editTask(&content, &meta, set)
+            // (A time on a task with no day gives it one, worked out from the fresh read)
+            touched = ChroniclesShapes.editTask(&content, &meta, set, today: today)
             newContent = content
         }
         let r = WriteResult(summary: "Changed \"\(task.title)\": \(what).",
@@ -231,13 +258,19 @@ public struct TaskBlockersTool: LocalTool {
         guard input["explicit"]?.bool == true else { return askFirst(what) }
         guard let writer = await ctx.writer() else { return "Smith is locked; unlock first." }
         var removed = true
+        // nil = added; otherwise why the fresh read wouldn't take it
+        var notAdded: String?
         let before = try await writer.updateEntry(id: id) { _, meta in
             var cf = meta["_customFields"]?.object ?? [:]
             var list = TaskBlocker.list(from: cf["blockers"])
             switch action {
             case "add":
-                if let a = adding, list.count < TaskBlocker.maxPerTask,
-                   !list.contains(where: { ($0.taskID != nil && $0.taskID == a.taskID) || ($0.note != nil && $0.note?.lowercased() == a.note?.lowercased()) }) {
+                guard let a = adding else { break }
+                if list.contains(where: { ($0.taskID != nil && $0.taskID == a.taskID) || ($0.note != nil && $0.note?.lowercased() == a.note?.lowercased()) }) {
+                    notAdded = "That was already blocking \"\(task.title)\"; nothing was changed."
+                } else if list.count >= TaskBlocker.maxPerTask {
+                    notAdded = "\"\(task.title)\" already has \(TaskBlocker.maxPerTask) blockers, the most it can have; nothing was changed."
+                } else {
                     list.append(a)
                 }
             case "remove":
@@ -251,6 +284,7 @@ public struct TaskBlockersTool: LocalTool {
         }
         // Gone from Chronicles since Smith last looked: say so rather than claim it
         if action == "remove", !removed { return "That blocker wasn't on \"\(task.title)\" any more; nothing was changed." }
+        if action == "add", let notAdded { return notAdded }
         let summary: String
         switch action {
         case "add": summary = "\"\(task.title)\" is now blocked by \(adding.map(title).map { "\"\($0)\"" } ?? "that")."
@@ -349,6 +383,7 @@ public struct EditPrioritiesTool: LocalTool {
             // No list yet: a new Priorities entry, as Chronicles' dashboard makes one
             guard action == "add", let list = preview else { return "There's no priorities list yet." }
             guard let topic = await ctx.topicID(["Priorities"]) else { return "There's no Priorities topic in Chronicles yet." }
+            if await ctx.isKeptFromAI(topic: topic) { return "They keep Priorities from AI, so you can't start a list. They can do it in Chronicles." }
             let shape = ChroniclesShapes.newPriorities(list, day: ctx.today, topicID: topic)
             let id = try await writer.createEntry(content: shape.content, metadata: shape.metadata, now: ctx.now())
             let r = WriteResult(summary: "Started a priorities list: \(said).", undo: .deleteEntry(id: id))
@@ -359,10 +394,7 @@ public struct EditPrioritiesTool: LocalTool {
         var failed = false
         let before = try await writer.updateEntry(id: entry) { _, meta in
             var cf = meta["_customFields"]?.object ?? [:]
-            let fresh = (cf["priorities"]?.array ?? []).compactMap { i -> PriorityList.Item? in
-                guard let t = i["text"]?.string, !t.isEmpty else { return nil }
-                return .init(text: t, done: i["done"]?.bool ?? false, id: i["id"]?.string)
-            }
+            let fresh = PriorityList.items(from: cf["priorities"])
             var which = item
             if let target {
                 guard let i = fresh.firstIndex(where: { $0.same(target) }) else {
@@ -396,6 +428,7 @@ public struct EditEventTool: LocalTool {
     public var inputSchema: JSONValue {
         ["type": "object", "properties": [
             "event": ["type": "string", "description": "Words from the event's title"],
+            "event_id": ["type": "string", "description": "The event's id (from plan_review), when words and the day aren't enough"],
             "on": ["type": "string", "description": "YYYY-MM-DD it's on now, to tell events with the same name apart"],
             "title": ["type": "string"],
             "date": ["type": "string", "description": "New day, YYYY-MM-DD"],
@@ -405,26 +438,32 @@ public struct EditEventTool: LocalTool {
             "location": ["type": "string", "description": "Where, or \"none\""],
             "whole_series": ["type": "boolean", "description": "true only after they confirm a change to a repeating event should change every time it repeats"],
             "explicit": explicitProperty,
-        ], "required": ["event", "explicit"], "additionalProperties": false]
+        ], "required": ["explicit"], "additionalProperties": false]
     }
     public func run(_ input: JSONValue) async throws -> String {
         guard let snap = await ctx.snapshot() else { return "No Chronicles data yet." }
         let query = input["event"]?.string ?? ""
-        var pool = snap.calendar
-        if let on = validDay(input["on"]?.string) {
-            pool = pool.filter { e in
-                !Recurrence.occurrences(start: e.startDate, rule: e.repeatRule, from: on, to: on).isEmpty
-                    || (e.repeatRule == nil && e.startDate <= on && (e.endDate ?? e.startDate) >= on)
+        var picked: CalendarItem?
+        if let wanted = input["event_id"]?.int.map(String.init) ?? input["event_id"]?.string, !wanted.isEmpty {
+            picked = snap.calendar.first { $0.id == wanted }
+            if picked == nil { return "No event has that id." }
+        } else {
+            var pool = snap.calendar
+            if let on = validDay(input["on"]?.string) {
+                pool = pool.filter { e in
+                    !Recurrence.occurrences(start: e.startDate, rule: e.repeatRule, from: on, to: on).isEmpty
+                        || (e.repeatRule == nil && e.startDate <= on && (e.endDate ?? e.startDate) >= on)
+                }
             }
-        }
-        let (match, candidates) = bestMatch(pool, name: \.title, query: query)
-        guard let ev = match, let id = Int(ev.id) else {
-            if !candidates.isEmpty {
-                let days = pool.filter { candidates.contains($0.title) }.prefix(5).map { "\($0.title) (\(Day.short($0.startDate)))" }
-                return "Which one? \(days.joined(separator: ", ")). Give the day it's on."
+            let (match, candidates) = bestMatch(pool, name: \.title, query: query)
+            if match == nil {
+                guard !candidates.isEmpty else { return "No event matches \"\(query)\"." }
+                let days = pool.filter { candidates.contains($0.title) }.prefix(5).map { "\($0.title) (\(Day.short($0.startDate)), id \($0.id))" }
+                return "Which one? \(days.joined(separator: ", ")). Give the day it's on, or its id."
             }
-            return "No event matches \"\(query)\"."
+            picked = match
         }
+        guard let ev = picked, let id = Int(ev.id) else { return "No such event." }
 
         var set: [String: JSONValue] = [:]
         var said: [String] = []
@@ -432,21 +471,19 @@ public struct EditEventTool: LocalTool {
             set["title"] = .string(String(t.prefix(200))); said.append("renamed to \"\(t.prefix(200))\"")
         }
         if let v = input["date"]?.string {
-            guard let d = validDay(v) else { return "date must be YYYY-MM-DD." }
-            set["startDate"] = .string(d)
+            guard let d = validDay(v) else { return "date must be a real date, YYYY-MM-DD." }
             // A multi-day event keeps its length
-            if let end = ev.endDate, end > ev.startDate { set["endDate"] = .string(Day.addDays(d, Day.daysBetween(ev.startDate, end))) }
-            else if ev.endDate != nil { set["endDate"] = .string(d) }
+            set.merge(movedEventFields(ev, to: d)) { _, new in new }
             said.append("moved to \(Day.short(d))")
         }
         if let v = input["start_time"]?.string {
-            guard let t = validTime(v) else { return "start_time must be HH:MM (24-hour)." }
+            guard let t = normalTime(v) else { return "start_time must be HH:MM (24-hour)." }
             set["startTime"] = .string(t); said.append("starts \(t)")
             if input["all_day"] == nil, ev.allDay { set["allDay"] = false }
         }
         if let v = input["end_time"]?.string {
             if isClear(v) { set["endTime"] = ""; said.append("no end time") }
-            else if let t = validTime(v) { set["endTime"] = .string(t); said.append("ends \(t)") }
+            else if let t = normalTime(v) { set["endTime"] = .string(t); said.append("ends \(t)") }
             else { return "end_time must be HH:MM (24-hour)." }
         }
         if let a = input["all_day"]?.bool { set["allDay"] = .bool(a); said.append(a ? "all day" : "not all day") }

@@ -12,6 +12,10 @@ enum WeatherSource: String, Codable, CaseIterable {
 struct SmithSettings: Codable, Equatable {
     var name = "Smith"
     var model: ClaudeModel = .sonnet
+    /// Which AI writes Smith's replies; OpenAI and Gemini use the model chosen for each.
+    var aiProvider: AIProvider = .anthropic
+    var openAIModel = ""
+    var geminiModel = ""
     var smithVoiceID: String?
     var henryVoiceID: String?
     var speechRate: Float = 0.5
@@ -75,6 +79,8 @@ struct SmithSettings: Codable, Equatable {
 
     /// Words and phrases Smith must never use, added by the person (on top of the built-in list).
     var customBannedPhrases: [String] = []
+    /// Words the request log looks for in replies (Settings → Request log). Never sent to Claude.
+    var watchWords: [String] = []
     var bannedPhrases: [String] { BannedPhrases.all + customBannedPhrases.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty } }
 
     /// The stats card on the home screen can be hidden.
@@ -93,8 +99,20 @@ nonisolated enum Tolerant {
     static func decode<T: Codable>(_ type: T.Type, from data: Data, defaults: T) -> T? {
         guard let base = try? JSONSerialization.jsonObject(with: JSONEncoder().encode(defaults)),
               let saved = try? JSONSerialization.jsonObject(with: data) else { return nil }
-        let merged = merge(base, saved)
-        guard let out = try? JSONSerialization.data(withJSONObject: merged) else { return nil }
+        if let whole = decoded(T.self, merge(base, saved)) { return whole }
+        // One saved value no longer fits (an option an update renamed or removed, say):
+        // that value alone goes back to its default, and everything else saved is kept
+        guard var kept = base as? [String: Any], let s = saved as? [String: Any] else { return nil }
+        for (k, v) in s.sorted(by: { $0.key < $1.key }) {
+            var trial = kept
+            trial[k] = trial[k].map { merge($0, v) } ?? v
+            if decoded(T.self, trial) != nil { kept = trial }
+        }
+        return decoded(T.self, kept)
+    }
+
+    private static func decoded<T: Decodable>(_ type: T.Type, _ object: Any) -> T? {
+        guard JSONSerialization.isValidJSONObject(object), let out = try? JSONSerialization.data(withJSONObject: object) else { return nil }
         return try? JSONDecoder().decode(T.self, from: out)
     }
 

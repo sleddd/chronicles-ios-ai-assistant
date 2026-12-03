@@ -1,0 +1,131 @@
+import SwiftUI
+import SmithCore
+
+/// The Reminders page: what's coming up, what has no day, and what's done.
+/// Reminders live in Chronicles ("Smith reminders"); one with a day notifies on this device.
+struct RemindersView: View {
+    @Environment(AppModel.self) private var app
+    @State private var hasDay = false
+    @State private var when = RemindersView.anHourFromNow
+    /// Shown under the date when the time picked has already gone by (the page was left open).
+    @State private var pastNote: String?
+    /// How many finished reminders are listed.
+    private static let doneShown = 10
+    private static var anHourFromNow: Date { Date().addingTimeInterval(3600) }
+
+    var body: some View {
+        // What's being typed is kept with the app, so it is still here after a look at another page
+        @Bindable var drafts = app
+        let all = app.store.reminders
+        let open = Reminder.ordered(all.filter { !$0.done })
+        let dated = open.filter { $0.day != nil }
+        let anyTime = open.filter { $0.day == nil }
+        let done = all.filter(\.done).sorted { $0.updatedAt > $1.updatedAt }.prefix(Self.doneShown)
+        let today = Day.key()
+
+        GlassSheet(title: "Reminders") {
+            GlassCard {
+                HStack(spacing: 10) {
+                    Image(systemName: "plus").foregroundStyle(Theme.dim).frame(width: 20)
+                    TextField("", text: $drafts.pageDrafts.reminder, prompt: Text("Remind me to…").foregroundStyle(Theme.faint))
+                        .textFieldStyle(.plain).font(Theme.rounded(15, .regular))
+                        .onSubmit(add)
+                        .accessibilityLabel("Remind me to")
+                }
+                // Switched on: the time starts an hour from now, not from when the page was opened
+                Toggle("On a day and time", isOn: Binding(get: { hasDay }, set: { on in
+                    if on && when < Date() { when = Self.anHourFromNow }
+                    hasDay = on
+                })).font(Theme.rounded(13)).tint(Theme.violet)
+                if hasDay {
+                    DatePicker("When", selection: $when, in: Date()..., displayedComponents: [.date, .hourAndMinute])
+                        .font(Theme.rounded(13)).labelsHidden()
+                    if let pastNote { Text(pastNote).font(Theme.rounded(12)).foregroundStyle(Theme.amber) }
+                }
+                if !app.pageDrafts.reminder.trimmingCharacters(in: .whitespaces).isEmpty {
+                    Button("Add reminder", action: add)
+                        .buttonStyle(.plain).font(Theme.rounded(13, .medium)).foregroundStyle(Theme.violet)
+                }
+            }
+            if ReminderNotifier.shared.turnedOff {
+                Text("Notifications are off for \(app.store.settings.name), so reminders only show here. You can turn them on in your device's Settings, under Notifications.")
+                    .font(Theme.rounded(12)).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
+            }
+
+            if open.isEmpty && done.isEmpty {
+                Text("Nothing to remember yet. Add one here, or ask \(app.store.settings.name) to remind you of something.")
+                    .font(Theme.rounded(14)).foregroundStyle(Theme.dim).padding(.top, 12)
+            }
+            if !dated.isEmpty {
+                SectionLabel("Coming up")
+                ForEach(dated) { row($0, late: ($0.day ?? today) < today) }
+            }
+            if !anyTime.isEmpty {
+                SectionLabel("Any time")
+                ForEach(anyTime) { row($0) }
+            }
+            if !done.isEmpty {
+                SectionLabel("Done")
+                ForEach(Array(done)) { row($0) }
+                let more = all.count(where: \.done) - done.count
+                if more > 0 {
+                    Button("Clear \(more) older finished \(more == 1 ? "reminder" : "reminders")") { clearOlderDone() }
+                        .buttonStyle(.plain).font(Theme.rounded(12, .medium)).foregroundStyle(Theme.dim)
+                }
+            }
+            Text("Kept in Chronicles, in the topic “\(SmithTopics.reminders)”. One with a day notifies you on this device (at \(Reminder.defaultTime) when it has no time).")
+                .font(Theme.rounded(11)).foregroundStyle(Theme.faint).fixedSize(horizontal: false, vertical: true).padding(.top, 18)
+        }
+    }
+
+    private func row(_ r: Reminder, late: Bool = false) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Button {
+                var changed = r
+                changed.done.toggle(); changed.updatedAt = Date()
+                app.store.saveReminder(changed)
+            } label: {
+                Image(systemName: r.done ? "checkmark.circle.fill" : "circle").foregroundStyle(r.done ? Theme.teal : Theme.dim)
+            }
+            .buttonStyle(.plain).help(r.done ? "Not done after all" : "Done")
+            .accessibilityLabel(r.done ? "Done. Tap if not done after all" : "Mark done")
+            VStack(alignment: .leading, spacing: 4) {
+                Text(r.text).font(Theme.rounded(15, .regular)).foregroundStyle(r.done ? Theme.dim : Theme.text)
+                    .strikethrough(r.done).fixedSize(horizontal: false, vertical: true)
+                if !r.whenText.isEmpty {
+                    Text(r.whenText + (late && !r.done ? " · past" : "")).font(Theme.rounded(12)).foregroundStyle(Theme.dim)
+                }
+            }
+            Spacer(minLength: 8)
+            Button { app.store.deleteReminder(r.id) } label: {
+                Image(systemName: "trash").font(.system(size: 12)).foregroundStyle(Theme.faint)
+            }
+            .buttonStyle(.plain).help("Delete this reminder").accessibilityLabel("Delete this reminder")
+        }
+        .padding(.horizontal, 20).padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .smithCard(radius: 16)
+    }
+
+    private func add() {
+        let text = String(app.pageDrafts.reminder.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Reminder.maxText))
+        guard !text.isEmpty else { return }
+        // A time that has passed never notifies: asked to pick again, not saved as if it would
+        if hasDay && when <= Date() {
+            when = Self.anHourFromNow
+            pastNote = "That time has passed, so it’s set to an hour from now. Change it if you like, then add again."
+            return
+        }
+        let day = hasDay ? Day.key(for: when) : nil
+        let time = hasDay ? ChroniclesShapes.hhmm(when, calendar: .current) : nil
+        app.store.saveReminder(Reminder(text: text, day: day, time: time))
+        app.pageDrafts.reminder = ""; hasDay = false; pastNote = nil
+        when = Self.anHourFromNow
+    }
+
+    /// Finished reminders past the ones listed: deleted, so they stop being kept and synced.
+    private func clearOlderDone() {
+        let older = app.store.reminders.filter(\.done).sorted { $0.updatedAt > $1.updatedAt }.dropFirst(Self.doneShown)
+        for r in older { app.store.deleteReminder(r.id) }
+    }
+}

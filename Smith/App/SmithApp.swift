@@ -9,7 +9,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { @MainActor in await SmithApp.macStartup() }
     }
     func applicationWillTerminate(_ notification: Notification) {
-        // Quitting locks: the key leaves with the process, and the session ends
+        // Quitting locks: the key leaves memory with the process. (With quick unlock on, the
+        // session itself stays for Touch ID; without it, Chronicles is asked to end it, and
+        // if that request doesn't get out before the process ends, the session idles out there.)
         MainActor.assumeIsolated { AppModel.shared.chronicles.lock() }
     }
 }
@@ -56,6 +58,10 @@ struct SmithApp: App {
         #if DEBUG
         DebugSnapshot.runIfRequested()
         #endif
+        // Waking from sleep: the lock timer is checked at once (its loop may not have run yet)
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { AppModel.shared.chronicles.checkAutoLock() }
+        }
         HotKey.shared.action = { PanelController.shared.toggle { PanelView().environment(AppModel.shared) } }
         HotKey.shared.register()
         WakeWatcher.shared.onFirstWakeOfDay = {
@@ -84,6 +90,10 @@ struct SmithApp: App {
                 if app.store.settings.macWakeWord { WakeWordListener.shared.start() }
             }
         }
+        // One microphone: the wake word lets go of it while Smith listens or speaks
+        app.voice.onBusyChanged = { busy in
+            if busy { WakeWordListener.shared.hold() } else { WakeWordListener.shared.release() }
+        }
         if app.store.settings.macWakeWord { WakeWordListener.shared.start() }
     }
     #endif
@@ -101,9 +111,17 @@ struct RootView: View {
             else { HomeView() }
         }
             .onOpenURL { app.openURL($0) }
+            .alert("Import this file?", isPresented: Binding(get: { app.fileToConfirm != nil }, set: { if !$0 { app.fileToConfirm = nil } })) {
+                Button("Import") { app.confirmOpenedFile() }
+                Button("Cancel", role: .cancel) { app.fileToConfirm = nil }
+            } message: {
+                Text("“\(app.fileToConfirm?.lastPathComponent ?? "")” was opened with \(app.store.settings.name). Importing it replaces what \(app.store.settings.name) has read about your day until the next sync with Chronicles. Import it only if it is a Chronicles export you made.")
+            }
             .onChange(of: phase) { _, p in
+                // The lock timer first, before anything is drawn: a Smith that sat too long
+                // comes back locked, never showing the day for a moment
+                if p != .inactive { app.chronicles.checkAutoLock() }
                 if p == .active { Task { await app.becameActive() } }
-                if p == .background { app.chronicles.checkAutoLock() }
             }
             #if os(iOS)
             // The app switcher keeps a picture of the screen: not of the day, the chat or a letter
@@ -115,6 +133,7 @@ struct RootView: View {
                 // The day's greeting waited for this if Smith was locked when the Mac woke
                 if app.chronicles.isUnlocked { WakeWatcher.shared.smithUnlocked() }
                 #endif
+                app.syncReminderNotifications()
                 Task { await app.safety.refresh() }
             }
             .onChange(of: app.chronicles.lastSync) { _, _ in app.brain.refreshHeadline() }

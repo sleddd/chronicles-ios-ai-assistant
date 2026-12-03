@@ -5,6 +5,7 @@ import SmithCore
 /// call, text and chat. Eating-disorder risk puts that helpline first; an
 /// urgent sign puts 911 first.
 struct ResourcesCard: View {
+    @Environment(AppModel.self) private var app
     var kind: RiskKind?
     var urgent = false
     /// One line, for the top of the chat once it goes on.
@@ -34,7 +35,7 @@ struct ResourcesCard: View {
     var body: some View {
         if compact {
             HStack(spacing: 10) {
-                Image(systemName: "heart.text.square").foregroundStyle(Theme.rose)
+                Image(systemName: "heart.text.square").foregroundStyle(Theme.rose).accessibilityHidden(true)
                 Text("Help is one tap away:").foregroundStyle(Theme.dim)
                 if urgent { Link("911", destination: URL(string: "tel:911")!) }
                 Link("Call or text 988", destination: URL(string: "tel:988")!)
@@ -47,7 +48,7 @@ struct ResourcesCard: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text(urgent ? "Please reach out now" : "You don’t have to go through this alone")
                     .font(Theme.rounded(16, .semibold)).foregroundStyle(Theme.text)
-                Text("Free, confidential support, any time. Smith is an AI and can’t call anyone for you.")
+                Text("Free, confidential support, any time. \(app.store.settings.name) is an AI and can’t call anyone for you.")
                     .font(Theme.rounded(13)).foregroundStyle(Theme.dim)
                 ForEach(lines) { line in
                     VStack(alignment: .leading, spacing: 5) {

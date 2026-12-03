@@ -150,15 +150,18 @@ public struct JournalDigest: Equatable, Sendable {
     }
 
     /// Weeks in a row (ending this week) with a heavy tone — for the concern check.
+    /// One pass over the journal: each entry's tone is put in its week (0 = the seven days
+    /// ending today, 1 = the seven before…), then the weeks are read back from this one.
     public static func heavyWeeks(_ records: [JournalRecord], today: String, neverMention: Set<String>) -> Int {
-        var n = 0
-        var end = today
-        while n < 8 {
-            let d = make(from: records, today: end, neverMention: neverMention)
-            guard d.tone == .heavy else { break }
-            n += 1
-            end = Day.addDays(end, -7)
+        let most = 8
+        var tones = [[JournalTone]](repeating: [], count: most)
+        for r in records where r.day <= today && neverMention.isDisjoint(with: r.topicIDs) {
+            guard let tone = r.tone else { continue }
+            let week = Day.daysBetween(r.day, today) / 7
+            if week < most { tones[week].append(tone) }
         }
+        var n = 0
+        while n < most, overallTone(tones[n]) == .heavy { n += 1 }
         return n
     }
 }

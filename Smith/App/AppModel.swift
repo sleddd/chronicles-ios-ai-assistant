@@ -18,30 +18,17 @@ final class AppModel {
     var importMessage: String?
     /// The typing box (shared, so a stopped or edited message can come back to it).
     var draft = "" { didSet { if draftFromVoice, !hasDraft { draftFromVoice = false } } }
+    /// What's typed on the Letters, Reminders and Today pages (kept across a change of tab).
+    var pageDrafts = PageDrafts()
     var pendingOlderImport: URL?
     var showChat = false
     /// What fills the main window under the tabs.
-    enum Page: Equatable { case home, today, goals, me, letters, settings }
+    enum Page: Equatable { case home, today, goals, reminders, me, letters, settings }
     var page: Page = .home { didSet { if page != .letters { lettersBoxOpen = false } } }
     /// The Letters page is showing the Letters box.
     var lettersBoxOpen = false
-    /// Kept for callers that "open" a screen: it now shows as a page in the window.
-    var sheet: Sheet? {
-        get { nil }
-        set {
-            switch newValue {
-            case .none: page = .home
-            case .today: page = .today
-            case .goals: page = .goals
-            case .me: page = .me
-            case .letters: page = .letters
-            case .settings: page = .settings
-            }
-        }
-    }
     var deleteSourceOffer: URL?
 
-    enum Sheet: String, Identifiable { case today, goals, me, letters, settings; var id: String { rawValue } }
 
     private init() {
         store = SmithStore()
@@ -57,8 +44,31 @@ final class AppModel {
             self.chronicles.storeLoaded()
             self.applyVoiceSettings()
         }
-        chronicles.onLock = { [unowned self] in self.brain.lockedOut() }
+        chronicles.onLock = { [unowned self] in self.brain.lockedOut(); self.pageDrafts = PageDrafts() }
+        chronicles.onAIChoiceChanged = { [unowned self] in self.brain.refreshHeadline() }
+        ReminderNotifier.shared.start()
+        // Not while locked, when the list is out of memory and the notifications already set
+        // must stay. (An emptied list is "Erase everything": those are cancelled.)
+        store.onRemindersChanged = { [unowned self] in
+            if self.chronicles.isUnlocked || self.store.reminders.isEmpty { ReminderNotifier.shared.sync(self.store.reminders) }
+        }
+        // A change that couldn't be saved is said, once, rather than lost quietly at the next launch
+        store.onSaveFailed = { [unowned self] problem in if self.importMessage == nil { self.importMessage = problem } }
         weather.placeProvider = { [unowned self] in self.weatherPlace }
+        // Listening ended without anything heard being handed over: the next thing said
+        // is not headed for the typing box, and a conversation cut off is not still "on"
+        voice.onListenCancelled = { [weak self] in self?.dictateIntoBox = false }
+        voice.onInterrupted = { [weak self] in self?.brain.conversationMode = false }
+    }
+
+    /// The reminders' notifications, set again from the list as it is: on unlock and
+    /// whenever Smith comes forward (earlier ones have fired, or notifications were only
+    /// just allowed). Never while locked: the list is out of memory then, and an empty
+    /// list would cancel every notification already set.
+    func syncReminderNotifications() {
+        Task { await ReminderNotifier.shared.readPermission() }
+        guard chronicles.isUnlocked, store.loaded else { return }
+        ReminderNotifier.shared.sync(store.reminders)
     }
 
     /// One-time corrections to saved settings. Run at launch, and again if the saved
@@ -131,6 +141,7 @@ final class AppModel {
         chronicles.checkAutoLock()
         await safety.refresh()
         if chronicles.isUnlocked { await chronicles.refresh() }
+        syncReminderNotifications()
         await weather.refresh(fahrenheit: store.settings.fahrenheit)
     }
 
@@ -320,17 +331,25 @@ final class AppModel {
         }
     }
 
+    /// A file handed to Smith from outside (Finder, Files, another app). It replaces what
+    /// Smith reads about the day, so it is never taken in on its own say-so: only once
+    /// Smith is unlocked, and only after they say yes (`confirmOpenedFile`).
     func openURL(_ url: URL) {
-        // A file handed to Smith replaces what the briefing reads: only once it's unlocked
         guard chronicles.isUnlocked else { importMessage = "Unlock Smith first, then open the file again."; return }
-        if url.pathExtension == "smithdata" {
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            do { importMessage = try store.importBackup(Data(contentsOf: url)).text }
-            catch { importMessage = error.localizedDescription }
-        } else {
-            importFile(url)
+        guard url.pathExtension.lowercased() == "json" else {
+            importMessage = "Smith can’t open that kind of file."
+            return
         }
+        fileToConfirm = url
+    }
+
+    /// A file opened from outside, waiting for a yes.
+    var fileToConfirm: URL?
+
+    func confirmOpenedFile() {
+        guard let url = fileToConfirm else { return }
+        fileToConfirm = nil
+        importFile(url)
     }
 
     func deleteSource(_ url: URL) {

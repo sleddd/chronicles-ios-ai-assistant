@@ -19,10 +19,14 @@ enum Importer {
 
     enum ImportError: LocalizedError {
         case older(Date)
+        case tooLarge
         var errorDescription: String? {
-            let f = DateFormatter(); f.dateStyle = .medium; f.timeStyle = .short
-            if case .older(let d) = self { return "This export (\(f.string(from: d))) is older than the data Smith already has." }
-            return nil
+            switch self {
+            case .older(let d):
+                "This export (\(d.formatted(date: .abbreviated, time: .shortened))) is older than the data Smith already has."
+            case .tooLarge:
+                "That file is too large to be a Chronicles export."
+            }
         }
     }
 
@@ -30,12 +34,17 @@ enum Importer {
     static func importFile(_ url: URL, into store: SmithStore, allowOlder: Bool = false) async throws -> Receipt {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let data = try Data(contentsOf: url)
+        // Read and parsed off the main thread; a file far larger than any export is refused unread
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        guard size <= maxFileSize else { throw ImportError.tooLarge }
+        let data = try await Task.detached { try Data(contentsOf: url) }.value
         return try await importData(data, into: store, allowOlder: allowOlder)
     }
 
+    static let maxFileSize = 200 * 1024 * 1024
+
     static func importData(_ data: Data, into store: SmithStore, allowOlder: Bool = false) async throws -> Receipt {
-        var parsed = try ExportParser.parse(data)
+        var parsed = try await Task.detached { try ExportParser.parse(data) }.value
         if let current = store.snapshot?.exportedAt, parsed.snapshot.exportedAt < current, !allowOlder {
             throw ImportError.older(parsed.snapshot.exportedAt)
         }

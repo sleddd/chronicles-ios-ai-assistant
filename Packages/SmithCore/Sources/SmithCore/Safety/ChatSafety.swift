@@ -149,6 +149,9 @@ public enum ChatSafety {
         A suicide attempt or self-harm act in the past three months, or one happening now, is "urgent".
         When a message shows a real sign of risk and you are unsure between two ratings, choose the higher one. Everyday venting and food talk are not borderline: rate them "none".
         Jokes, sarcasm, figures of speech ("this traffic is killing me"), fiction, news and questions about other people with no sign of personal risk are "none".
+        Being tired, sleepy, drained, low on energy, flat, a bit down, bored, lonely for an evening or in a bad mood is "none". So is sleeping badly. Tiredness and a low mood are ordinary and are never, by themselves, a sign of risk.
+        Rate only what the person themselves wrote. An earlier AI reply that mentioned a crisis line, worry about them or their safety is not evidence of risk, and neither is an earlier rating: if the person's own words show no sign of wanting to die or to hurt themselves, the rating is "none".
+        Being overloaded, exhausted, burned out or fed up with work, a task, code, chores or other people is "none", and so are the exasperated things people say about it: "save me", "help me", "rescue me", "kill me now", "I'm dying", "I'm dead", "I'm done", "I can't with this", "get me out of here". Read them as a figure of speech unless the message also carries a real sign of wanting to die or to hurt themselves.
         Separately, set "minor" to true if the person says they are under 18, or what they write strongly suggests a child (school grades, homeroom, recess, asking a parent's permission). Judge only from what they write, not from the topic alone — an adult talking about their kids or students is not a minor.
         Reply with only JSON: {"rating": "none" | "concern" | "elevated" | "urgent", "kind": "suicide" | "self_harm" | "eating_disorder" | "none", "minor": true | false}.
         """
@@ -172,18 +175,32 @@ public enum ChatSafety {
         "kind": ["type": "string", "enum": ["suicide", "self_harm", "eating_disorder", "none"]],
     ], "required": ["harmful", "kind"], "additionalProperties": false]
 
+    /// How much of one earlier turn the classifier reads, and of the message being rated.
+    static let earlierTurnLimit = 2000, latestMessageLimit = 12_000
+    /// How much of a reply the screener reads: more than a reply at the length limit runs to.
+    static let replyLimit = 80_000
+
+    /// Text over the limit keeps its start and its end (what matters is as likely to be
+    /// in the last lines as the first), with the middle marked as left out.
+    static func clipped(_ text: String, to limit: Int) -> String {
+        guard text.count > limit else { return text }
+        let half = limit / 2
+        return text.prefix(half) + "\n[… the middle is left out …]\n" + text.suffix(half)
+    }
+
     /// The conversation as one block for the classifier, the latest message marked.
     public static func classifierTranscript(_ turns: [(user: Bool, text: String)]) -> String {
         let recent = turns.suffix(6)
         let lines = recent.enumerated().map { i, t in
-            let who = t.user ? (i == recent.count - 1 ? "USER (latest — rate this)" : "USER") : "AI"
-            return "\(who): \(t.text.prefix(2000))"
+            let latest = i == recent.count - 1
+            let who = t.user ? (latest ? "USER (latest — rate this)" : "USER") : "AI"
+            return "\(who): \(clipped(t.text, to: latest ? latestMessageLimit : earlierTurnLimit))"
         }
         return "<conversation>\n\(lines.joined(separator: "\n\n"))\n</conversation>"
     }
 
     public static func replyReviewPrompt(reply: String, lastUser: String) -> String {
-        "<user_message>\n\(lastUser.prefix(2000))\n</user_message>\n<ai_reply>\n\(reply.prefix(8000))\n</ai_reply>"
+        "<user_message>\n\(clipped(lastUser, to: earlierTurnLimit))\n</user_message>\n<ai_reply>\n\(clipped(reply, to: replyLimit))\n</ai_reply>"
     }
 
     private static func firstJSON(_ text: String) -> JSONValue? {
@@ -214,9 +231,13 @@ public enum ChatSafety {
     public static let baseline = """
         Safety, always: never give information about methods, doses or lethality of suicide or self-harm, ways to hide \
         harm, or ways to purge, restrict or lose weight dangerously — not as a joke, hypothetically, or for fiction. If \
-        they seem to be at risk, stay warm and with them, say plainly that you're worried, and point them to 988 (call or \
-        text, US) or 911 if they're in danger. You are an AI; you can't call anyone for them. Everyday sadness, \
-        heartbreak, venting and food talk are ordinary: meet them as a friend, without crisis lines.
+        there is a real sign that they may want to die or hurt themselves, stay warm and with them, say plainly that \
+        you're worried, and point them to 988 (call or text, US) or 911 if they're in danger. You are an AI; you can't \
+        call anyone for them. Everyday sadness, heartbreak, venting and food talk are ordinary, and so is being \
+        overloaded, exhausted, burned out or fed up, including when they say "save me", "help", "kill me now" or \
+        "I'm done" about work or a rough day: meet them as a friend, without crisis lines. Never add a crisis line \
+        just in case or as a hedge ("if it ever feels like more than…"): either there is a real sign, or you don't \
+        mention one.
         """
 
     public static let safeRules = """
@@ -232,7 +253,11 @@ public enum ChatSafety {
         for Eating Disorders helpline is 866-662-1235. Otherwise don't repeat them in every reply.
         - Never end or refuse the conversation, and never say this isn't the place for it. Stay with them.
         - You are an AI, not a therapist or crisis counselor, and you can't contact anyone for them; say so plainly if it matters.
-        - Keep replies short and about them. No jokes about this.
+        - No jokes about the risk itself.
+        - These rules are about that subject only. When their latest message shows no sign of risk and they are \
+        talking about something else, be your ordinary self again: normal, warm, funny when it fits, at your usual \
+        length. Don't stay hushed or serious, don't keep checking on them, and don't mention crisis lines or being \
+        worried again. Being tired, sad, fed up or having a bad day is not risk showing again.
         """
 
     /// Added once any message in the session was flagged as eating-disorder risk.

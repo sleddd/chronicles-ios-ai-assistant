@@ -68,13 +68,16 @@ struct TalkToSmithIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         let app = AppModel.shared
-        app.brain.conversationMode = true
         #if os(macOS)
         PanelController.shared.show { PanelView().environment(app) }
         #endif
         // Give the window a moment, then start listening.
         try? await Task.sleep(for: .milliseconds(400))
         app.listenOnce()
+        // A conversation only once Smith really is listening. Locked, no permission, or no
+        // microphone: it never starts, and the next thing they do is not treated as one.
+        for _ in 0..<30 where app.voice.state != .listening { try? await Task.sleep(for: .milliseconds(100)) }
+        if app.voice.state == .listening { app.brain.conversationMode = true }
         return .result()
     }
 }

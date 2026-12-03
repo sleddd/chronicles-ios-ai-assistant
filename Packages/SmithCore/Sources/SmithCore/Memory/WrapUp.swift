@@ -20,10 +20,12 @@ public enum WrapUp {
         Summarize this conversation between a person and their assistant, Smith, for Smith's memory.
         summary: one or two plain sentences of what was talked about and anything decided, written about "they" \
         (e.g. "Talked through the launch plan; decided to block Thursday morning for it."). Leave out anything about \
-        their journal, any money amounts, and health details. No quotes.
+        their journal, any money amounts, and health details. Topics only: leave out how they were feeling, their \
+        mood, tiredness, stress or how the day went for them emotionally, and anything about crisis lines or safety. \
+        No quotes.
         facts: up to three things the person clearly stated about themselves that would help Smith know them \
         (likes, dislikes, routines, people in their life and who they are to them, how they like Smith to talk). \
-        Only what they actually said, not guesses or hints. Never health, religion, sexuality, politics, money, or \
+        Only what they actually said, not guesses or hints. Never health, moods or their state of mind, religion, sexuality, politics, money, or \
         anything from their journal. Short third-person lines, e.g. "Loves Sunday hikes". Use an empty list if none.
         """
 
@@ -50,8 +52,12 @@ public enum WrapUp {
     }
 
     public static func request(for messages: [JSONValue], model: ClaudeModel) -> ClaudeRequest {
-        ClaudeRequest(model: model, maxTokens: 2000, effort: "low", system: [SystemBlock(instructions)],
-                      messages: [["role": "user", "content": .string(transcript(messages))]], jsonSchema: schema)
+        var r = ClaudeRequest(model: model, maxTokens: 2000, effort: "low", system: [SystemBlock(instructions)],
+                              messages: [["role": "user", "content": .string(transcript(messages))]], jsonSchema: schema)
+        // Smith's own housekeeping, not something they asked: a summary the AI declines
+        // is never counted against them
+        r.countsRefusals = false
+        return r
     }
 
     public static func parse(_ text: String) -> WrapUpResult? {

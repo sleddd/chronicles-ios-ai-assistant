@@ -5,8 +5,10 @@ import LocalAuthentication
 import SmithCore
 
 /// Smith as a Chronicles app. Your Chronicles password unlocks it; the session
-/// token and the master key live only in memory while it's unlocked, and
-/// locking (the button, auto-lock, quitting) wipes them and ends the session.
+/// token and the master key live in memory while it's unlocked, and locking (the
+/// button, auto-lock, quitting) wipes them from memory. Without quick unlock that
+/// also ends the session; with it, a copy sealed to this device's Secure Enclave
+/// (opened only by Face ID / Touch ID) keeps the session for the next unlock.
 @MainActor @Observable
 final class ChroniclesConnection {
     enum State: Equatable {
@@ -30,6 +32,8 @@ final class ChroniclesConnection {
     private(set) var lastSync: Date?
     private(set) var syncing = false
     private(set) var hiddenTopicIDs: Set<Int> = []
+    /// Features kept from AI in Chronicles ("habits", "doses"…), as last read.
+    private(set) var hiddenFeatures: Set<String> = []
     private(set) var undoables: [Undoable] = []
     /// Smith's changes from the last two minutes, newest last, whether or not their pill
     /// is still showing: "undo that" in the chat still works after a new answer clears the pills.
@@ -42,8 +46,13 @@ final class ChroniclesConnection {
     private var sync: ChroniclesLiveSync?
     private var client: ChroniclesClient?
     private var pending: (token: String, email: String, password: String)?
+    /// The password waits here only while the code screen is up, and not for long.
+    private var pendingExpiry: Task<Void, Never>?
+    private static let codeWait: Duration = .seconds(10 * 60)
     private var refreshTask: Task<Void, Never>?
-    private var lastActivity = Date()
+    /// On a clock that keeps running while the device sleeps and doesn't move when the
+    /// date is changed, so neither a long sleep nor a set-back clock postpones the lock.
+    private var lastActivity = ContinuousClock.now
 
     static let defaultServer = "https://mydailychronicles.com"
 
@@ -63,6 +72,8 @@ final class ChroniclesConnection {
 
     /// Called whenever Smith locks, so whatever is under way elsewhere (a reply, speech) stops too.
     @ObservationIgnored var onLock: (() -> Void)?
+    /// The AI selected in Chronicles arrived or changed.
+    @ObservationIgnored var onAIChoiceChanged: (() -> Void)?
     /// The writer for the session as it is right now (nil once locked).
     private var liveWriter: ChroniclesWriter? {
         if let session, let client { ChroniclesWriter(client: client, session: session) } else { nil }
@@ -76,6 +87,8 @@ final class ChroniclesConnection {
     }
 
     var isUnlocked: Bool { state == .unlocked }
+    /// The account this device is set up for (remembered while locked).
+    var accountEmail: String? { store.settings.chroniclesEmail }
     /// Smith only works connected to Chronicles: until it's signed in and unlocked,
     /// only the connect / unlock screen shows.
     var isLocked: Bool { state != .unlocked }
@@ -100,6 +113,13 @@ final class ChroniclesConnection {
                 client = c
                 pending = (token, email, password)
                 state = .needsCode
+                pendingExpiry?.cancel()
+                pendingExpiry = Task { [weak self] in
+                    try? await Task.sleep(for: Self.codeWait)
+                    guard !Task.isCancelled, let self, self.state == .needsCode else { return }
+                    self.cancelCode()
+                    self.lastError = "That took a while, so sign in again."
+                }
             }
         } catch {
             lastError = error.localizedDescription
@@ -113,7 +133,7 @@ final class ChroniclesConnection {
         state = .unlocking
         do {
             let s = try await c.finishTwoFactor(pendingToken: p.token, code: code, email: p.email, password: p.password)
-            pending = nil
+            clearPending()
             await opened(s, client: c)
         } catch {
             lastError = error.localizedDescription
@@ -122,8 +142,13 @@ final class ChroniclesConnection {
     }
 
     func cancelCode() {
-        pending = nil
+        clearPending()
         state = .locked
+    }
+
+    private func clearPending() {
+        pending = nil
+        pendingExpiry?.cancel(); pendingExpiry = nil
     }
 
     private func opened(_ s: ChroniclesSession, client c: ChroniclesClient) async {
@@ -152,13 +177,14 @@ final class ChroniclesConnection {
             if let s = session, let c = client { Task { await c.signOut(s) } }
             Self.forgetQuickUnlock()
         }
-        session = nil; sync = nil; pending = nil
+        session = nil; sync = nil
+        clearPending()
         newWellness = [:]; failedRefreshes = 0
         onLock?()
         cloud.signedOut()
         store.closeVault()
         undoables = []; recentChanges = []
-        APIKeys.setChroniclesKey(nil)
+        APIKeys.setChroniclesAI(nil)
         if state != .notSetUp { state = .locked }
     }
 
@@ -189,7 +215,7 @@ final class ChroniclesConnection {
     func removeChroniclesData() {
         disconnect()
         store.clearChroniclesData()
-        hiddenTopicIDs = []
+        hiddenTopicIDs = []; hiddenFeatures = []
         lastSync = nil
         lastError = nil
     }
@@ -199,15 +225,15 @@ final class ChroniclesConnection {
     func debugShowAsUnlocked() { state = .unlocked }
     #endif
 
-    func noteActivity() { lastActivity = Date() }
+    func noteActivity() { lastActivity = .now }
 
     /// Called by the refresh loop while Smith is in front, when it comes forward
     /// or goes to the background, and before anything Siri asks is answered.
-    func checkAutoLock(now: Date = Date()) {
+    func checkAutoLock() {
         guard state == .unlocked else { return }
         let minutes = store.settings.autoLockMinutes
         guard minutes > 0 else { return }
-        if now.timeIntervalSince(lastActivity) > Double(minutes) * 60 { lock() }
+        if lastActivity.duration(to: .now) > .seconds(minutes * 60) { lock() }
     }
 
     // MARK: quick unlock (Face ID / Touch ID, within one Chronicles session)
@@ -282,13 +308,14 @@ final class ChroniclesConnection {
         do {
             let c = try makeClient()
             let s = ChroniclesSession(email: email, token: token, keys: [SymmetricKey(data: keyData)])
-            guard await s.isAlive(c) else {
-                Self.forgetQuickUnlock()
-                lastError = "That session has ended. Unlock with your password."
-                state = .locked
-                return
-            }
+            // Only a session Chronicles says has ended is forgotten. Offline, busy or slow:
+            // the sealed copy stays, to try again
+            try await s.checkAlive(c)
             await self.opened(s, client: c)
+        } catch ChroniclesError.locked {
+            Self.forgetQuickUnlock()
+            lastError = "That session has ended. Unlock with your password."
+            state = .locked
         } catch {
             lastError = error.localizedDescription
             state = .locked
@@ -319,8 +346,6 @@ final class ChroniclesConnection {
         }
     }
 
-    /// Pulls what changed. Journal entries are summarized on the device as they
-    /// arrive and their text dropped (the same path as Export All).
     // MARK: AI standing (shared with Chronicles: consent, the refusal ladder, the anonymized id)
 
     func aiStatus() async throws -> AIChatStatus {
@@ -340,6 +365,8 @@ final class ChroniclesConnection {
 
     @ObservationIgnored private var refreshAgain = false
 
+    /// Pulls what changed. Journal entries are summarized on the device as they
+    /// arrive and their text dropped (the same path as Export All).
     func refresh() async {
         guard let sync else { return }
         if syncing { refreshAgain = true; return }
@@ -355,14 +382,17 @@ final class ChroniclesConnection {
             // Otherwise the account's Anthropic key would be put back in memory after the lock.
             guard self.sync === sync, state == .unlocked else { return }
             hiddenTopicIDs = r.hiddenTopicIDs
+            hiddenFeatures = r.hiddenFeatures
             if let p = r.sealedPrivacy, p != store.settings.chroniclesPrivacy || store.settings.chroniclesPrivacyAccount != store.settings.chroniclesEmail {
                 store.updateLocalSettings { $0.chroniclesPrivacy = p; $0.chroniclesPrivacyAccount = $0.chroniclesEmail }
             }
             if r.aiConfigRev != store.settings.chroniclesAIConfigRev {
                 store.updateLocalSettings { $0.chroniclesAIConfigRev = r.aiConfigRev }
             }
-            // The account's own Anthropic key (Chronicles → In-App AI), in memory while unlocked
-            APIKeys.setChroniclesKey(r.anthropicKey)
+            // The AI selected in Chronicles (In-App AI): provider, model and keys, in memory while unlocked
+            let followedBefore = APIKeys.followed
+            APIKeys.setChroniclesAI(r.ai)
+            if APIKeys.followed != followedBefore { onAIChoiceChanged?() }
             // Chronicles' home city, for the weather (kept, so it still works while locked)
             if let home = r.homePlace, home != store.settings.chroniclesHome {
                 store.updateLocalSettings { $0.chroniclesHome = home }
@@ -371,6 +401,9 @@ final class ChroniclesConnection {
             let updated = await JournalVaultBuilder.records(for: r.journal, existing: existing,
                                                             neverMention: store.settings.neverMentionTopics,
                                                             summarizer: OnDeviceJournalSummarizer())
+            // Locked, or another account signed in, while the summaries were made: nothing
+            // of this account's is put back in memory (or saved under the other's key)
+            guard self.sync === sync, state == .unlocked else { return }
             var merged = r.isFullLoad ? [:] : existing
             for rec in updated { merged[rec.id] = rec }
             for id in r.removedJournalIDs { merged[id] = nil }
@@ -411,28 +444,20 @@ final class ChroniclesConnection {
 
     /// `chips`: show an Undo pill in the chat for each change (not for the Today page's checkboxes).
     func actionContext(estimate: @escaping @Sendable (String, String?, String?) async -> [String: Double]?, chips: Bool = true) -> ChroniclesActionContext {
-        let session = self.session, client = self.client, sync = self.sync
+        let sync = self.sync
         let store = self.store
-        let hidden = hiddenTopicIDs
-        _ = (session, client)
         var ctx = ChroniclesActionContext(
             // Asked afresh each time: after a lock there is no writer, even for a reply already under way
             writer: { [weak self] in await MainActor.run { self?.liveWriter } },
             snapshot: { await MainActor.run { store.snapshot } },
             topicID: { names in await sync?.topicID(named: names) },
-            hiddenTopicIDs: { hidden },
+            // Read when asked, like the snapshot: a topic kept from AI since the reply began counts
+            hiddenTopicIDs: { [weak self] in await MainActor.run { self?.hiddenTopicIDs ?? [] } },
             estimateNutrients: estimate,
-            didWrite: { [weak self] result in
-                await MainActor.run {
-                    guard let self else { return }
-                    if chips, let undo = result.undo {
-                        let item = Undoable(summary: result.summary, action: undo, expires: Date().addingTimeInterval(115))
-                        self.undoables.append(item)
-                        self.recentChanges.append(item)
-                    }
-                    Task { await self.refresh() }
-                }
-            })
+            didWrite: { [weak self] result in await self?.wrote(result, chips: chips) })
+        ctx.privateBillIDs = { await MainActor.run { store.settings.privateBills } }
+        ctx.hiddenFeatures = { [weak self] in await MainActor.run { self?.hiddenFeatures ?? [] } }
+        ctx.doseLinkEntryID = { key in await sync?.doseLinkEntryID(key) }
         ctx.medication = { id in await sync?.medication(id) }
         ctx.hasDoseLink = { key in await sync?.hasDoseLink(key) ?? false }
         ctx.wellnessEntryID = { [weak self] day in
@@ -441,6 +466,7 @@ final class ChroniclesConnection {
         }
         ctx.noteWellnessEntry = { [weak self] day, id in await MainActor.run { self?.newWellness[day] = id } }
         ctx.taggedEntries = { await MainActor.run { store.taggedEntries } }
+        ctx.takenTopicIDs = { await sync?.knownTopicIDs() ?? [] }
         ctx.recentChanges = { [weak self] in
             await MainActor.run { self?.liveRecentChanges().reversed().map(\.summary) ?? [] }
         }
@@ -448,6 +474,18 @@ final class ChroniclesConnection {
             await self?.undoRecent(index) ?? "Smith is locked; unlock first."
         }
         return ctx
+    }
+
+    /// A tool changed something in Chronicles: its Undo pill, and Smith's picture of the
+    /// day brought up to date before the tool answers, so the next tool in the same
+    /// reply reads what this one wrote.
+    private func wrote(_ result: WriteResult, chips: Bool) async {
+        if chips, let undo = result.undo {
+            let item = Undoable(summary: result.summary, action: undo, expires: Date().addingTimeInterval(result.keepFor ?? 115))
+            undoables.append(item)
+            recentChanges.append(item)
+        }
+        await refresh()
     }
 
     // MARK: the Today page's checkboxes
@@ -611,25 +649,41 @@ final class ChroniclesConnection {
     /// Undoes one change; nil when it worked, else what went wrong: in words for the
     /// screen, and for the model without the server's own text (ChroniclesError.forModel).
     private func perform(_ item: Undoable) async -> (shown: String, forModel: String)? {
-        undoables.removeAll { $0.id == item.id }
-        recentChanges.removeAll { $0.id == item.id }
+        func forget() {
+            undoables.removeAll { $0.id == item.id }
+            recentChanges.removeAll { $0.id == item.id }
+        }
         guard let session, let client, item.expires > Date() else {
+            forget()
             let m = "That can’t be undone any more. You can change it in Chronicles."
             return (m, m)
         }
+        // One at a time: a second tap while the first is on its way does nothing
+        guard !undoing.contains(item.id) else { return nil }
+        undoing.insert(item.id)
+        defer { undoing.remove(item.id) }
         do {
             try await ChroniclesWriter(client: client, session: session).undo(item.action)
+            // Forgotten only once it worked: a failed undo can be tried again
+            forget()
             await refresh()
             return nil
         } catch ChroniclesError.keyChanged {
             Self.forgetQuickUnlock(); lock()
             return (ChroniclesError.keyChanged.errorDescription ?? "", ChroniclesError.keyChanged.forModel)
+        } catch let e as UndoIncomplete {
+            // Some of it was put back: the screen shows things as they now are, and the
+            // change stays in the list so the rest can be tried again
+            await refresh()
+            return (e.localizedDescription, e.forModel)
         } catch let e as ChroniclesError {
             return ("Undo didn’t work: \(e.localizedDescription)", "Undo didn't work: \(e.forModel)")
         } catch {
             return ("Undo didn’t work: \(error.localizedDescription)", "Undo didn't work; it can be changed in Chronicles.")
         }
     }
+
+    @ObservationIgnored private var undoing: Set<UUID> = []
 
     private func liveRecentChanges(now: Date = Date()) -> [Undoable] {
         recentChanges.removeAll { $0.expires <= now }
@@ -639,7 +693,7 @@ final class ChroniclesConnection {
     /// Smith's undo_change: `index` counts back from the newest change (0 = the last one).
     private func undoRecent(_ index: Int) async -> String {
         let live = liveRecentChanges()
-        guard !live.isEmpty else { return "Nothing Smith changed in the last two minutes; older changes are made in Chronicles." }
+        guard !live.isEmpty else { return "Nothing Smith changed can still be undone here; older changes are made in Chronicles." }
         guard live.indices.contains(live.count - 1 - index) else { return "There's no such change to undo." }
         let item = live[live.count - 1 - index]
         if let problem = await perform(item) { return problem.forModel }

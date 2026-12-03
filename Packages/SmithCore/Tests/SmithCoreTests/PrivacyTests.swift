@@ -141,6 +141,19 @@ struct FakeSummarizer: JournalSummarizer {
         #expect(result.text == text)
     }
 
+    /// Who Smith is stays a description. Instructions on how to behave belong in the other layers.
+    @Test func identityDescribesAndDoesNotInstruct() {
+        let identity = PersonaPrompt.identity(name: "Smith").lowercased()
+        for word in ["never", "always", "don't", "do not", "must", "should", "every reply"] {
+            #expect(!identity.contains(word), "identity has an instruction: \(word)")
+        }
+        let prompt = PersonaPrompt.system(spoken: false)
+        // The three layers are all there, each its own section
+        #expect(prompt.contains("Conversational Intelligence"))
+        #expect(prompt.contains("Scope and Professional Boundaries"))
+        #expect(prompt.contains("not a substitute for human relationships, professional care"))
+    }
+
     @Test func personaHasNoBannedPhrasesInItsExamples() {
         // The prompt lists banned phrases on purpose (the "Never:" list, and the flattery and
         // platitude examples); everything else in it must be clean.

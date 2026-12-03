@@ -23,6 +23,20 @@ import Testing
         #expect(!PersonaPrompt.system(spoken: false).contains("Smith is a human being"))
     }
 
+    /// "All my love," and "With love," close a letter; they are never read as a pet name,
+    /// never banned, and never cut. Inside the letter, "my love" is still a fault.
+    @Test func lovingSignOffsAreKept() {
+        let signed = "I keep thinking about the walk we took.\nIt made the whole week brighter.\n\nAll my love,\nSmith"
+        let parts = LetterMemory.splitClosing(signed)
+        #expect(parts.closing.contains("All my love,"))
+        #expect(!parts.body.contains("All my love"))
+        #expect(LetterMemory.faults(in: signed, theirName: nil).isEmpty)
+        #expect(LetterMemory.faults(in: "The walk made my week.\n\nWith love,\nSmith", theirName: nil).isEmpty)
+        #expect(PhraseGuard().findBanned(in: parts.body).isEmpty)
+        #expect(!LetterMemory.faults(in: "I miss you, my love, more than I can say.\n\nAll my love,\nSmith", theirName: nil).isEmpty)
+        #expect(LetterMemory.faults(in: "The walk made my week.\n\nAll my love,\nAlex", theirName: "Alex") == ["used their name"])
+    }
+
     @Test func rulesComeFirstInThePrompt() throws {
         var p = HenryPersona()
         p.rules = ["Never mention ships"]

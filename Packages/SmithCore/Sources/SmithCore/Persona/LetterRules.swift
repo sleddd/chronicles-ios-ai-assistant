@@ -27,9 +27,12 @@ public enum LetterRules {
     }
 
     public static func checkRequest(letter: String, rules: [String], model: ClaudeModel) -> ClaudeRequest {
-        ClaudeRequest(model: model, maxTokens: 2000, effort: "low", system: [SystemBlock(checkerPrompt)],
-                      messages: [["role": "user", "content": .string(checkMessage(letter: letter, rules: rules))]],
-                      jsonSchema: schema)
+        var r = ClaudeRequest(model: model, maxTokens: 2000, effort: "low", system: [SystemBlock(checkerPrompt)],
+                              messages: [["role": "user", "content": .string(checkMessage(letter: letter, rules: rules))]],
+                              jsonSchema: schema)
+        // A check Smith runs for itself: a declined one is never counted against them
+        r.countsRefusals = false
+        return r
     }
 
     /// The broken rules as reasons for a rewrite ("broke the rule \"…\" (where)"). Only
@@ -54,6 +57,8 @@ extension LetterMemory {
         return triviaOpenings.contains { $0.firstMatch(in: start, range: range) != nil }
     }
 
+    static let ownOpeners = "I|You|We|He|She|They|My|Your|Our|This|That|These|Those|There|It|When|Some|Every|Today|Tonight|Last|Since|After|Before|If|All|Yesterday|Tomorrow|What|Who|Why|How|Where|Nobody|Everybody|Everyone|Someone|Somebody|No|Nothing|Something|Everything|Once|Then|Now|Here|Earlier|Later|And|But|So|Still|Maybe|Sometimes|Always|Never"
+
     static let triviaOpenings: [NSRegularExpression] = [
         // A year, a century, a date in history
         #"\A(?:in|by|back in|around)\s+(?:the\s+(?:year\s+)?)?\d{3,4}s?\b"#,
@@ -65,6 +70,8 @@ extension LetterMemory {
     ].map { try! NSRegularExpression(pattern: $0, options: [.caseInsensitive]) } + [
         // Someone else's story: capitalised names doing something ("Rilke once wrote", "Marie Curie kept",
         // "The Romans believed"). Case matters here, so "The night you said" isn't one.
-        try! NSRegularExpression(pattern: #"\A(?!(?:I|You|We|My|Your|Our|This|That|There|It|When|Some|Every|Today|Tonight|Last|Since|After|Before|If|All)\b)(?:[A-Z][\w'’.-]*\s+){1,3}(?:once\s+|famously\s+)?(?:wrote|said|believed|kept|spent|built|painted|discovered|carried|invented|claimed|sailed|used to|described|called|insisted)\b"#),
+        // None of the capitalised words may be the two of you or an ordinary sentence opener
+        // ("Yesterday I called", "What I said", "Nobody said" are not someone else's story).
+        try! NSRegularExpression(pattern: #"\A(?:(?!(?:"# + ownOpeners + #")\b)[A-Z][\w'’.-]*\s+){1,3}(?:once\s+|famously\s+)?(?:wrote|said|believed|kept|spent|built|painted|discovered|carried|invented|claimed|sailed|used to|described|called|insisted)\b"#),
     ]
 }

@@ -134,6 +134,13 @@ public struct ChroniclesSession: Sendable {
     public func isAlive(_ client: ChroniclesClient) async -> Bool {
         (try? await client.call("GET", "/api/auth/me", nil, self)) != nil
     }
+
+    /// The same check, saying why it failed: `ChroniclesError.locked` means the session
+    /// has ended; anything else (offline, a busy server, a re-key under way) means
+    /// it couldn't be asked just now, and the session may still be good.
+    public func checkAlive(_ client: ChroniclesClient) async throws {
+        try await client.call("GET", "/api/auth/me", nil, self)
+    }
 }
 
 public enum SignInResult: Sendable {
@@ -283,22 +290,21 @@ extension ChroniclesClient {
     /// that is sent to the model.
     public func topics(_ s: ChroniclesSession) async throws -> [(id: Int, name: String, sealed: Bool)] {
         let rows = try await call("GET", "/api/topics", nil, s).body.array ?? []
-        // Sealed topics that no longer open: the key changed
-        let sealed = rows.filter { $0["payload"]?.string != nil }
-        let opened = sealed.filter { row in
-            guard let id = row["id"]?.int, let p = row["payload"]?.string, let iv = row["iv"]?.string else { return false }
-            return (try? ChroniclesCrypto.openRecord(kind: ChroniclesCrypto.RecordKind.topic, id: ChroniclesCrypto.topicRecordID(id), payload: p, iv: iv, keys: s.keys)) != nil
-        }
-        if !sealed.isEmpty && opened.isEmpty { throw ChroniclesError.keyChanged }
-        return rows.compactMap { row in
-            guard let id = row["id"]?.int else { return nil }
+        let anySealed = rows.contains { $0["payload"]?.string != nil }
+        // Each sealed name is opened once
+        var out: [(id: Int, name: String, sealed: Bool)] = []
+        for row in rows {
+            guard let id = row["id"]?.int else { continue }
             if let p = row["payload"]?.string, let iv = row["iv"]?.string,
                let rec = try? ChroniclesCrypto.openRecord(kind: ChroniclesCrypto.RecordKind.topic, id: ChroniclesCrypto.topicRecordID(id), payload: p, iv: iv, keys: s.keys) {
-                return (id, rec["name"]?.string ?? "", true)
+                out.append((id, rec["name"]?.string ?? "", true))
+            } else if !anySealed, let name = row["name"]?.string {
+                out.append((id, name, false))
             }
-            guard sealed.isEmpty else { return nil }
-            return row["name"]?.string.map { (id, $0, false) }
         }
+        // Sealed topics, and none of them opens: the key changed
+        if anySealed, !out.contains(where: \.sealed) { throw ChroniclesError.keyChanged }
+        return out
     }
 
     /// The settings an assistant session can read, opened. Sealed ones are decrypted; plain ones passed through.
@@ -427,9 +433,14 @@ public actor ChroniclesLiveSync {
         public var isFullLoad: Bool
         /// Topics the account keeps from AI (Settings → In-App AI).
         public var hiddenTopicIDs: Set<Int>
+        /// Features the account keeps from AI ("habits", "doses", "bills", "vision").
+        public var hiddenFeatures: Set<String> = []
         /// The account's own Anthropic key (Chronicles' In-App AI), when it uses
         /// Anthropic and has AI on. Memory only; nothing else from that setting is kept.
-        public var anthropicKey: String?
+        public var anthropicKey: String? { ai?.provider == .anthropic ? ai?.apiKey : nil }
+        /// The AI selected in Chronicles (provider, model and keys), when AI is on there.
+        /// Memory only; nothing else from that setting is kept.
+        public var ai: ChroniclesAI?
         /// The dashboard's first place (Chronicles' home city), for the weather.
         public var homePlace: HomePlace?
         /// Smith's own records (memories, letters, summaries) as they are in Chronicles.
@@ -442,6 +453,10 @@ public actor ChroniclesLiveSync {
     }
 
     var journalIDs: Set<Int> = []
+    /// The topics kept from AI as of the last refresh.
+    var hiddenTopics: Set<Int> = []
+    /// The ids the AI app could see when last asked (a refresh or `hasChanges`).
+    var lastVisibleIDs: Set<Int>?
 
     /// Past this many entries shared with AI again at once, everything is loaded afresh instead of one by one.
     static let refetchLimit = 40
@@ -453,7 +468,7 @@ public actor ChroniclesLiveSync {
     /// the summaries or the model.
     static func keptFromAI(_ e: LiveEntry, hiddenTopics: Set<Int>) -> Bool {
         if e.metadata["_aiHidden"]?.bool == true { return true }
-        guard let topic = e.metadata["_taxonomyId"]?.int ?? e.metadata["_taxonomyId"]?.string.flatMap(Int.init) else { return false }
+        guard let topic = ExportParser.topicNumber(e.metadata) else { return false }
         return hiddenTopics.contains(topic)
     }
 
@@ -471,7 +486,15 @@ public actor ChroniclesLiveSync {
     }
 
     /// First load or after a reset: everything. Later: just what changed.
+    ///
+    /// All or nothing: the entries held, the journal ids and the cursor are worked on as
+    /// copies and kept only once every request has succeeded. A refresh that fails part
+    /// way leaves them as they were, so the next one is sent the same changes again
+    /// (otherwise a journal entry edited, deleted or hidden from AI in between would
+    /// never be reported, and its summary would stay on the device).
     public func refresh(now: Date = Date()) async throws -> Result {
+        var entries = self.entries, journalIDs = self.journalIDs, cursor = self.cursor
+        let journalBefore = self.journalIDs
         let topics = try await client.topics(session)
         topicNames = Dictionary(topics.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
         sealedTopicIDs = Set(topics.filter(\.sealed).map(\.id))
@@ -513,11 +536,11 @@ public actor ChroniclesLiveSync {
         func isJournal(_ e: LiveEntry) -> Bool {
             let w = e.metadata["_widgetType"]?.string
             if w == "saved-chat" || w == "wellness-checkin" { return false }
-            let t = e.metadata["_taxonomyId"]?.int
+            let t = ExportParser.topicNumber(e.metadata)
             return ExportParser.kind(of: t.flatMap { topicNames[$0] }) == nil
         }
         func take(_ e: LiveEntry) {
-            if let t = e.metadata["_taxonomyId"]?.int { seenTopicIDs.insert(t) }
+            if let t = ExportParser.topicNumber(e.metadata) { seenTopicIDs.insert(t) }
             // Kept from AI: never held, whatever the server sent
             if Self.keptFromAI(e, hiddenTopics: hiddenTopics) {
                 entries[e.id] = nil
@@ -535,6 +558,7 @@ public actor ChroniclesLiveSync {
         }
 
         var full = cursor == nil
+        var visibleNow: Set<Int>?
         if let c = cursor {
             switch try await client.changes(since: c, session) {
             case .reset: full = true
@@ -544,6 +568,7 @@ public actor ChroniclesLiveSync {
                 cursor = next
                 // Hidden from AI since: drop it (the change feed doesn't say so)
                 let visible = try await client.visibleIDs(session)
+                visibleNow = visible
                 for id in Set(entries.keys).subtracting(visible) { entries[id] = nil }
                 for id in journalIDs.subtracting(visible) { journalIDs.remove(id); removed.insert(id) }
                 // Shared with AI again since: the entry itself didn't change, so the
@@ -563,26 +588,30 @@ public actor ChroniclesLiveSync {
         for (id, e) in entries where Self.keptFromAI(e, hiddenTopics: hiddenTopics) { entries[id] = nil }
         if full {
             let (all, c) = try await client.allEntries(session)
-            let before = journalIDs
-            entries = [:]; journalIDs = []
+            // Everything is read again: what the change feed gave above is in it too
+            entries = [:]; journalIDs = []; changedJournal = []
             all.forEach(take)
-            removed = before.subtracting(journalIDs)
+            removed = journalBefore.subtracting(journalIDs)
             cursor = c
+            visibleNow = Set(all.map(\.id))
         }
 
         let doses = kept.features.contains("doses") ? [] : try await client.doses(session)
         let bills = kept.features.contains("bills") ? [] : try await client.bills(session)
 
+        // Everything arrived: now it is kept
+        self.entries = entries; self.journalIDs = journalIDs; self.cursor = cursor
+        self.hiddenTopics = hiddenTopics
+        self.lastVisibleIDs = visibleNow
+
         // The same document shape as Export All, so the same privacy filters apply
-        let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let entryJSON: [JSONValue] = (Array(entries.values) + changedJournal).map { e in
             ["id": .number(Double(e.id)), "content": .string(e.content), "metadata": e.metadata,
              "createdAt": .string(e.createdAt), "updatedAt": .string(e.updatedAt)]
         }
         let doc: JSONValue = [
             "app": "chronicles", "kind": "full-export", "version": 1,
-            "exportedAt": .string(iso.string(from: now)),
+            "exportedAt": .string(SmithRecord.iso.string(from: now)),
             "entries": .array(entryJSON),
             "topics": .array(topics.map { ["id": .number(Double($0.id)), "name": .string($0.name)] }),
             "medicationDoseLogs": .array(doses.map { d in
@@ -592,9 +621,9 @@ public actor ChroniclesLiveSync {
             "settings": .object(settings),
             "finance": ["bills": .array(bills)],
         ]
-        let parsed = try ExportParser.parse(try doc.encoded(sortedKeys: false), now: now)
+        let parsed = try ExportParser.parse(doc, now: now)
         var result = Result(snapshot: parsed.snapshot, journal: parsed.journal, removedJournalIDs: Set(removed.map(String.init)),
-                            isFullLoad: full, hiddenTopicIDs: hiddenTopics, anthropicKey: Self.anthropicKey(settings["aiConfig"]),
+                            isFullLoad: full, hiddenTopicIDs: hiddenTopics, hiddenFeatures: kept.features, ai: ChroniclesAI.from(settings["aiConfig"]),
                             homePlace: HomePlace(settings["dashboardConfig"]?["places"]?.array?.first))
         // Smith's own topics and what's in them (newest first)
         // Only a sealed name makes a topic one of Smith's
@@ -604,7 +633,7 @@ public actor ChroniclesLiveSync {
         let smithTopic = Dictionary(result.smithTopicIDs.map { ($0.value, $0.key) }, uniquingKeysWith: { a, _ in a })
         let legacyLetters = Set(topicNames.filter { sealedTopicIDs.contains($0.key) && SmithTopics.isLegacyLetters($0.value) }.keys)
         result.smithRecords = entries.values.compactMap { e -> (Date, RemoteSmithRecord)? in
-            guard let t = e.metadata["_taxonomyId"]?.int else { return nil }
+            guard let t = ExportParser.topicNumber(e.metadata) else { return nil }
             // In the old "Letters" topic only what Smith itself made is Smith's; the rest is the person's own
             let misplaced = smithTopic[t] == nil && legacyLetters.contains(t)
                 && e.metadata["_customFields"]?["smithKind"]?.string == "letter"
@@ -617,32 +646,50 @@ public actor ChroniclesLiveSync {
         return result
     }
 
-    /// Only the Anthropic key, and only when AI is on there; other providers aren't used by Smith.
-    static func anthropicKey(_ cfg: JSONValue?) -> String? {
-        // A rollback-guarded setting: an object carries `_rev` alongside its fields
-        guard let cfg, cfg["enabled"]?.bool == true, (cfg["provider"]?.string ?? "anthropic") == "anthropic",
-              let key = cfg["apiKey"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty else { return nil }
-        return key
-    }
-
-    /// Whether Chronicles has entry changes since the last refresh: one light
-    /// request, nothing opened or kept (the refresh itself takes them).
+    /// Whether Chronicles has anything new since the last refresh: two light requests,
+    /// nothing opened or kept (the refresh itself takes the changes).
+    ///
+    /// The change feed says what was edited or deleted. It does not say when an entry
+    /// was hidden from AI or shared again (the entry itself didn't change), so the list
+    /// of ids the AI app may see is compared with the one seen last time.
     public func hasChanges() async -> Bool {
         guard let c = cursor else { return true }
         guard let r = try? await client.call("GET", "/api/entries/changes?since=\(c)", nil, session) else { return false }
         if r.body["reset"]?.bool == true { return true }
-        return !(r.body["entries"]?.array ?? []).isEmpty || !(r.body["deleted"]?.array ?? []).isEmpty
+        if !(r.body["entries"]?.array ?? []).isEmpty || !(r.body["deleted"]?.array ?? []).isEmpty { return true }
+        guard let visible = try? await client.visibleIDs(session) else { return false }
+        defer { lastVisibleIDs = visible }
+        if let last = lastVisibleIDs { return last != visible }
+        return false
     }
 
-    /// The entry id of the wellness check-in for a day, if there is one.
-    public func wellnessEntryID(day: String) -> Int? {
-        entries.values.first { e in
-            e.metadata["_widgetType"]?.string == "wellness-checkin" && e.metadata["_customFields"]?["date"]?.string == day
-        }?.id
+    /// The entries held, with whatever Chronicles has changed since the last refresh
+    /// laid over them (read, not kept: the next refresh takes the changes properly).
+    /// For "is there one already?" checks made just before creating something.
+    private func heldAndChangedSince() async -> [LiveEntry] {
+        guard let c = cursor, case .changed(let changed, let deleted, _)? = try? await client.changes(since: c, session) else {
+            return Array(entries.values)
+        }
+        var all = entries
+        for id in deleted { all[id] = nil }
+        for e in changed { all[e.id] = Self.keptFromAI(e, hiddenTopics: hiddenTopics) ? nil : e }
+        return Array(all.values)
     }
 
-    /// The decrypted entry, for writes (always fetched fresh).
-    public func entry(_ id: Int) -> LiveEntry? { entries[id] }
+    /// The entry id of the wellness check-in for a day, if there is one: among the
+    /// entries held, or made in Chronicles since the last refresh.
+    public func wellnessEntryID(day: String) async -> Int? {
+        func find(_ list: some Sequence<LiveEntry>) -> Int? {
+            list.first { e in
+                e.metadata["_widgetType"]?.string == "wellness-checkin" && e.metadata["_customFields"]?["date"]?.string == day
+            }?.id
+        }
+        if let id = find(entries.values) { return id }
+        return find(await heldAndChangedSince())
+    }
+
+    /// The entry as it is held (from the last refresh; writes read their own fresh copy).
+    func entry(_ id: Int) -> LiveEntry? { entries[id] }
     public func topicID(named names: [String]) -> Int? {
         let wanted = Set(names.map { $0.lowercased() })
         return topicNames.first { wanted.contains($0.value.trimmingCharacters(in: .whitespaces).lowercased()) }?.key
@@ -657,13 +704,14 @@ public actor ChroniclesLiveSync {
         return (name.isEmpty ? "Medication" : name, cf)
     }
 
-    /// Whether a Meals row is already linked to this taken dose.
-    public func hasDoseLink(_ key: String) -> Bool {
-        entries.values.contains { $0.metadata["_doseLink"]?.string == key }
+    /// Whether a Meals row is already linked to this taken dose (held, or added since the last refresh).
+    public func hasDoseLink(_ key: String) async -> Bool {
+        await doseLinkEntryID(key) != nil
     }
 
-    /// The Meals row linked to a dose, if there is one.
-    public func doseLinkEntryID(_ key: String) -> Int? {
-        entries.values.first { $0.metadata["_doseLink"]?.string == key }?.id
+    /// The Meals row linked to a dose, if there is one (held, or added since the last refresh).
+    public func doseLinkEntryID(_ key: String) async -> Int? {
+        if let id = entries.values.first(where: { $0.metadata["_doseLink"]?.string == key })?.id { return id }
+        return await heldAndChangedSince().first { $0.metadata["_doseLink"]?.string == key }?.id
     }
 }

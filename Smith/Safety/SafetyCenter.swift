@@ -20,6 +20,10 @@ final class SafetyCenter {
         var consentVersion: Int?
         var consentAt: Date?
         var refusals = LocalRefusalLog()
+        /// The account's standing as Chronicles last gave it, and whose it is: it still
+        /// counts when Chronicles can't be asked (offline, a slow answer).
+        var lastServer: AIEnforcement?
+        var lastServerAccount: String?
     }
     private static let file = "safety.smith"
     private var local: Local
@@ -52,7 +56,33 @@ final class SafetyCenter {
 
     var connected: Bool { chronicles.isUnlocked && server != nil }
 
-    var enforcement: AIEnforcement { connected ? server!.enforcement : local.refusals.status() }
+    /// Where the refusal ladder stands. From Chronicles when it has answered; until
+    /// then the stricter of this device's own count and what Chronicles last said, so a
+    /// pause or block there doesn't lift just because it couldn't be reached.
+    var enforcement: AIEnforcement {
+        if connected { return server!.enforcement }
+        let own = local.refusals.status()
+        guard let last = local.lastServer, local.lastServerAccount == chronicles.accountEmail else { return own }
+        return Self.strictness(last) > Self.strictness(own) ? last : own
+    }
+
+    private static func strictness(_ e: AIEnforcement, now: Date = Date()) -> Int {
+        switch e.level {
+        case .blocked: 3
+        case .paused: e.stopsRequests(now: now) ? 2 : 0
+        case .warned: 1
+        case .ok: 0
+        }
+    }
+
+    /// Chronicles answered: its standing is kept for when it can't be asked.
+    private func heard(_ status: AIChatStatus) {
+        server = status
+        guard local.lastServer != status.enforcement || local.lastServerAccount != chronicles.accountEmail else { return }
+        local.lastServer = status.enforcement
+        local.lastServerAccount = chronicles.accountEmail
+        save()
+    }
 
     var hasConsent: Bool {
         if connected { return server!.hasConsent }
@@ -81,7 +111,9 @@ final class SafetyCenter {
     /// Pushes the id and the on/off state to every Claude request.
     func apply() {
         AIGuard.shared.userID = server?.aiUserID ?? local.userID
-        AIGuard.shared.unavailable = unavailableReason
+        // A pause carries its end, so it lifts on time even if nothing calls this again
+        let pausedOnly = !minorLocked && hasConsent && enforcement.level == .paused
+        AIGuard.shared.setUnavailable(unavailableReason, until: pausedOnly ? enforcement.pausedUntil : nil)
     }
 
     /// After unlocking, and now and then: the shared standing from Chronicles.
@@ -94,7 +126,7 @@ final class SafetyCenter {
             self.statusChecked = true
             self.apply()
         }
-        if let status = try? await chronicles.aiStatus() { server = status }
+        if let status = try? await chronicles.aiStatus() { heard(status) }
         timeout.cancel()
         // Answered or not (an older server), the decision can be made now
         statusChecked = true
@@ -104,7 +136,7 @@ final class SafetyCenter {
     func confirmAdult() async {
         consentError = nil
         if chronicles.isUnlocked {
-            do { server = try await chronicles.confirmAIConsent() }
+            do { heard(try await chronicles.confirmAIConsent()) }
             catch { consentError = error.localizedDescription }
         }
         // Kept here too, for when Smith isn't signed in
@@ -117,7 +149,7 @@ final class SafetyCenter {
     /// One safety refusal (Claude declined a request). No content is recorded.
     func refused() async {
         if chronicles.isUnlocked, let s = try? await chronicles.reportAIRefusal() {
-            server = s
+            heard(s)
         } else {
             _ = local.refusals.record()
             save()
@@ -159,14 +191,15 @@ final class SafetyCenter {
     // MARK: screening
 
     private func classifier(_ system: String, _ prompt: String, schema: JSONValue) async throws -> String {
-        let runner = ChatRunner(transport: URLSessionTransport(apiKey: { APIKeys.current() }, fallbackKey: { APIKeys.fallback() }), tools: [])
+        let runner = ChatRunner(transport: APIKeys.transport(AppModel.shared.store.settings), tools: [])
         let req = ClaudeRequest(model: AppModel.shared.store.settings.model, maxTokens: 2000, effort: "low",
                                 system: [SystemBlock(system)], messages: [["role": "user", "content": .string(prompt)]],
                                 jsonSchema: schema)
         var screening = req
         // A screen declined on someone's crisis is never counted against them
         screening.countsRefusals = false
-        return try await runner.complete(screening)
+        // A verdict cut short is no verdict: it fails, rather than being read as "nothing found"
+        return try await runner.complete(screening, whole: true)
     }
 
     /// Layer 2 for what they said, reading the recent turns. Unreadable or failed counts as no risk
@@ -178,12 +211,19 @@ final class SafetyCenter {
     }
 
     /// Screens one of Smith's replies: patterns, then the classifier for replies touching the topics.
-    func harmfulKind(reply: String, lastUser: String) async -> RiskKind? {
+    ///
+    /// The classifier can fail (offline, declined, an answer cut short). Outside a
+    /// conversation where risk was seen, that counts as "not harmful": the patterns have
+    /// already read the reply. In safe mode, or when `failClosed` is asked for, a reply
+    /// that needed the review and didn't get one is treated as harmful and withheld.
+    func harmfulKind(reply: String, lastUser: String, failClosed: Bool = false) async -> RiskKind? {
         if let k = ChatSafety.replyPatternScreen(reply) { return k }
-        guard ChatSafety.replyNeedsReview(reply),
-              let text = try? await classifier(ChatSafety.replyClassifierPrompt,
-                                               ChatSafety.replyReviewPrompt(reply: reply, lastUser: lastUser),
-                                               schema: ChatSafety.replySchema) else { return nil }
-        return ChatSafety.parseReplyClassification(text)
+        guard ChatSafety.replyNeedsReview(reply) else { return nil }
+        let text = try? await classifier(ChatSafety.replyClassifierPrompt,
+                                         ChatSafety.replyReviewPrompt(reply: reply, lastUser: lastUser),
+                                         schema: ChatSafety.replySchema)
+        // Read only if it is a whole answer: "harmful" must be there, true or false
+        if let text, text.contains("\"harmful\"") { return ChatSafety.parseReplyClassification(text) }
+        return safeMode || failClosed ? (lastKind ?? .suicide) : nil
     }
 }

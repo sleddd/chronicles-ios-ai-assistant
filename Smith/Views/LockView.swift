@@ -18,11 +18,11 @@ struct LockView: View {
             GlowBackground()
             VStack(spacing: 22) {
                 Spacer()
-                OrbView(mode: c.state == .unlocking ? .thinking : .idle, level: 0, size: compact ? 64 : 84)
+                OrbView(mode: c.state == .unlocking ? .thinking : .idle, size: compact ? 64 : 84)
                 Text(app.store.settings.chroniclesEmail == nil ? "Connect to Chronicles" : "Unlock \(app.store.settings.name)")
                     .font(Theme.rounded(compact ? 24 : 30)).foregroundStyle(Theme.text)
                 Text(c.state == .needsCode ? "Enter the code from your authenticator app."
-                     : "Sign in with your Chronicles password. Your key stays only in memory while \(app.store.settings.name) is open.")
+                     : "Sign in with your Chronicles password. " + SettingsChroniclesCards.keyNote(quickUnlock: app.store.settings.quickUnlock))
                     .font(Theme.rounded(14)).foregroundStyle(Theme.dim).multilineTextAlignment(.center).padding(.horizontal, 30)
 
                 VStack(spacing: 12) {

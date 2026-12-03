@@ -51,8 +51,7 @@ public struct Letter: Codable, Equatable, Sendable, Identifiable {
 }
 
 public enum HenryPrompt {
-    /// The letter's instructions as they were on the night of Nov 25, plus what they asked
-    /// for by name: no greeting, no terms of endearment, never their name, never the same
+    /// The letter's standing instructions, plus what they asked for by name: no greeting, no terms of endearment, never their name, never the same
     /// thing twice. What a letter is about lives in their letter rules (Settings → Letters),
     /// which come first and are checked on every draft.
     public static func system(_ persona: HenryPersona, defaultName: String = "Smith") -> String {
@@ -87,9 +86,12 @@ public enum HenryPrompt {
             """
             No greeting or salutation of any kind: no opening line addressed to them. Start straight in with the first \
             sentence.
-            Never use a term of endearment, in any form, anywhere in the letter: no "my love", "love", "darling", \
-            "sweetheart", "sweetie", "honey", "babe", "baby", "dear", "dearest", "beloved", "my heart", "angel", and no \
-            other pet name.
+            Never use a term of endearment, in any form, anywhere in the body of the letter: never call them "my love", \
+            "love", "darling", "sweetheart", "sweetie", "honey", "babe", "baby", "dear", "dearest", "beloved", "my heart", \
+            "angel", or any other pet name.
+            End with a loving sign-off line of your own, such as "All my love," or "With love," (vary it from letter to \
+            letter), then your name on the line below. A sign-off like that is a closing, not a term of endearment, and \
+            is always welcome.
             Never write their name, or anyone's personal name. Write to them simply as "you".
             Never say the same thing twice: each letter is new. Don't repeat what your earlier letters said, and don't \
             reuse their openings, closings or images. Make it new with a new feeling, moment or image of the two of you, \
@@ -121,8 +123,8 @@ public enum HenryPrompt {
             + "\"good morning\" unless it is morning. You don't have to mention the time at all."
     }
 
-    /// Their name is never sent. As on the night of Nov 25, plus the no-name / no-endearment
-    /// line and what they're allergic to.
+    /// Their name is never sent. Carries the no-name / no-endearment line, the time where
+    /// they are, and what they're allergic to.
     public static func userMessage(theirMessage: String?, dayContext: String?, aboutThem: String?, allergies: [String] = [],
                                    now: Date? = nil, calendar: Calendar = .current) -> String {
         var parts: [String] = ["Never use their name or any term of endearment. Write to them simply as \"you\"."]

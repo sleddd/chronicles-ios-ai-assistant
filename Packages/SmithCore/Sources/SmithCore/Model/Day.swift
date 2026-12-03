@@ -17,6 +17,19 @@ public enum Day {
 
     public static func isValid(_ s: String?) -> Bool { s.flatMap(parse) != nil }
 
+    /// Exactly "yyyy-MM-dd" and a day that exists (no 30 February, no "2026-1-5").
+    /// For days that come from outside (the model's tool inputs) and are about to be saved.
+    public static func isReal(_ s: String?) -> Bool {
+        guard let s, s.utf8.count == 10 else { return false }
+        let b = Array(s.utf8)
+        for (i, c) in b.enumerated() {
+            if i == 4 || i == 7 { guard c == UInt8(ascii: "-") else { return false } }
+            else { guard (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(c) else { return false } }
+        }
+        guard let (y, m, d) = parse(s) else { return false }
+        return d <= daysInMonth(y, m)
+    }
+
     static func date(_ s: String) -> Date? {
         guard let (y, m, d) = parse(s) else { return nil }
         return utc.date(from: DateComponents(year: y, month: m, day: d))
@@ -68,11 +81,19 @@ public enum Day {
     /// "Mon 1 Dec"
     public static func short(_ s: String) -> String {
         guard let d = date(s) else { return s }
+        return shortFormat.string(from: d)
+    }
+
+    // Made once: these are asked for on every line of a day's review.
+    // (DateFormatter is safe to read from any thread once set up.)
+    private static let shortFormat = formatter("EEE d MMM")
+    private static let weekdayFormat = formatter("EEEE")
+    private static func formatter(_ format: String) -> DateFormatter {
         let f = DateFormatter()
         f.timeZone = TimeZone(identifier: "UTC")
         f.locale = Locale(identifier: "en_GB")
-        f.dateFormat = "EEE d MMM"
-        return f.string(from: d)
+        f.dateFormat = format
+        return f
     }
 
     /// "Tuesday" / "today" / "tomorrow", relative to `today`.
@@ -83,9 +104,7 @@ public enum Day {
         case -1: return "yesterday"
         case 2...6, -6 ... -2:
             guard let d = date(s) else { return s }
-            let f = DateFormatter()
-            f.timeZone = TimeZone(identifier: "UTC"); f.locale = Locale(identifier: "en_GB"); f.dateFormat = "EEEE"
-            return f.string(from: d)
+            return weekdayFormat.string(from: d)
         default: return short(s)
         }
     }

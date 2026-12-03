@@ -27,48 +27,66 @@ final class WeatherService: NSObject, CLLocationManagerDelegate {
 
     /// Where to get the weather for (Settings → Weather): a place, or nil for this device's location.
     var placeProvider: () -> HomePlace? = { nil }
-    /// What the weather is for, for Settings ("Portland", "This device").
+    /// Where `report` is for ("Portland", "This device’s location"): set with it, never ahead of it.
     private(set) var placeName: String?
     private(set) var problem: String?
+    /// Which place `report` is for.
     private var lastKey: String?
+
+    /// A report this old is no longer offered as the weather when a newer one can't be had.
+    private static let tooOld: TimeInterval = 3 * 3600
+    /// Older than this, a report is given with the time it is from.
+    private static let current: TimeInterval = 30 * 60
+
+    private var key: String { placeProvider().map { "\($0.latitude),\($0.longitude)" } ?? "device" }
 
     func refresh(fahrenheit: Bool, force: Bool = false) async {
         let place = placeProvider()
-        let key = place.map { "\($0.latitude),\($0.longitude)" } ?? "device"
+        let key = self.key
         if !force, key == lastKey, let lastFetch, Date().timeIntervalSince(lastFetch) < 900, report != nil { return }
-        let lat: Double, lon: Double
+        let lat: Double, lon: Double, name: String
         if let place {
-            lat = place.latitude; lon = place.longitude; placeName = place.name
+            lat = place.latitude; lon = place.longitude; name = place.name
         } else if let loc = await location() {
-            lat = loc.coordinate.latitude; lon = loc.coordinate.longitude; placeName = "This device’s location"
+            lat = loc.coordinate.latitude; lon = loc.coordinate.longitude; name = "This device’s location"
         } else {
-            problem = "Smith doesn’t know where you are. Choose a place in Settings → Weather, or allow Location for Smith."
+            failed(for: key, "Smith doesn’t know where you are. Choose a place in Settings → Weather, or allow Location for Smith.")
             return
         }
         do {
             report = try await OpenMeteo.fetch(latitude: lat, longitude: lon, fahrenheit: fahrenheit)
-            lastFetch = Date(); lastKey = key; problem = nil
+            placeName = name; lastFetch = Date(); lastKey = key; problem = nil
         } catch {
-            problem = "The weather service didn’t answer."
+            failed(for: key, "The weather service didn’t answer.")
         }
+    }
+
+    /// No new report for this place. One held for another place, or from hours ago, is
+    /// dropped: it must not be given as this place's weather now.
+    private func failed(for key: String, _ why: String) {
+        problem = why
+        let stale = lastFetch.map { Date().timeIntervalSince($0) > Self.tooOld } ?? true
+        if key != lastKey || stale { report = nil; placeName = nil; lastFetch = nil; lastKey = nil }
     }
 
     func fetchLine() async throws -> String {
         let f = UserDefaults.standard.bool(forKey: "fahrenheit")
         await refresh(fahrenheit: f)
-        guard let report else { return problem ?? "Weather isn't available right now." }
-        return "\(placeName.map { "In \($0): " } ?? "")\(report.line)"
+        guard let report, let lastFetch, lastKey == key else { return problem ?? "Weather isn't available right now." }
+        let place = placeName ?? "your place"
+        // The latest try failed and this is from a while ago: said so, with its time
+        if problem != nil, Date().timeIntervalSince(lastFetch) > Self.current {
+            let time = lastFetch.formatted(date: .omitted, time: .shortened)
+            return "In \(place), as of \(time) (the weather service didn't answer just now): \(report.line)"
+        }
+        return "In \(place): \(report.line)"
     }
 
     private func location() async -> CLLocation? {
         if let l = manager.location, Date().timeIntervalSince(l.timestamp) < 3600 { return l }
         switch manager.authorizationStatus {
         case .notDetermined:
-            #if os(macOS)
             manager.requestWhenInUseAuthorization()
-            #else
-            manager.requestWhenInUseAuthorization()
-            #endif
         case .denied, .restricted: return nil
         default: break
         }

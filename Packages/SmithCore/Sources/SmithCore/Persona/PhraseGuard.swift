@@ -74,13 +74,9 @@ public struct PhraseGuard: Sendable {
         return found
     }
 
-    /// Instruction for a one-time rewrite when a reply used banned phrases.
-    public func rewriteInstruction(for found: [String]) -> String {
-        let list = found.map { "\"\($0)\"" }.joined(separator: ", ")
-        return "Rewrite your last reply without these words or phrases: \(list). Keep the meaning and warmth. Reply with the rewritten text only."
-    }
-
-    /// Last resort: remove banned phrases and tidy the leftovers.
+    /// Removes banned phrases and tidies the leftovers. A reply streams out sentence by
+    /// sentence, so this is how one is kept out of the chat; a letter, written whole, is
+    /// drafted again instead (see the letter writer).
     public func scrub(_ text: String) -> String {
         var s = text
         for (_, re) in ordered {
@@ -106,7 +102,8 @@ public struct PhraseGuard: Sendable {
     }
 
     static func pattern(for phrase: String) -> String {
-        var body = NSRegularExpression.escapedPattern(for: phrase)
+        // A phrase typed with a curly apostrophe (smart punctuation) is the same phrase
+        var body = NSRegularExpression.escapedPattern(for: phrase.replacingOccurrences(of: "[’‘]", with: "'", options: .regularExpression))
         body = body.replacingOccurrences(of: "'", with: "['’]")
         body = body.replacingOccurrences(of: #"\s+"#, with: #"\\s+"#, options: .regularExpression)
         body = body.replacingOccurrences(of: ",", with: #",\s*"#)

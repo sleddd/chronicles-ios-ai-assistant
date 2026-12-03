@@ -31,6 +31,11 @@ public struct ClaudeRequest: Sendable {
     public var userID: String?
     /// Safety screening requests are left off the refusal ladder.
     public var countsRefusals = true
+    /// Cache the conversation so far as well as the system blocks (automatic caching: the
+    /// API puts the breakpoint on the last block and moves it along as the conversation
+    /// grows). For a conversation that will be sent again, turn after turn and tool round
+    /// after tool round; left off for one-off requests, which would only pay to write it.
+    public var cacheHistory = false
 
     public init(model: ClaudeModel, maxTokens: Int = 16000, effort: String = "low",
                 system: [SystemBlock], messages: [JSONValue], tools: [JSONValue] = [], jsonSchema: JSONValue? = nil) {
@@ -57,6 +62,8 @@ public struct ClaudeRequest: Sendable {
             "fallbacks": "default",
         ]
         if !tools.isEmpty { o["tools"] = .array(tools) }
+        // At most four breakpoints in all: the automatic one is left out if the system blocks use them up
+        if cacheHistory, system.filter(\.cache).count < 4 { o["cache_control"] = ["type": "ephemeral"] }
         if let userID, !userID.isEmpty { o["metadata"] = ["user_id": .string(userID)] }
         return .object(o)
     }
@@ -86,12 +93,12 @@ public enum ClaudeError: LocalizedError, Equatable {
 
     public var errorDescription: String? {
         switch self {
-        case .missingKey: return "Add your Anthropic API key in Settings."
-        case .http(401, _): return "Anthropic didn’t accept the API key. Check it in Settings → Claude."
-        case .http(let status, let message): return "Claude returned \(status): \(message)"
+        case .missingKey: return "Add an API key in Settings → AI."
+        case .http(401, _): return "The AI service didn’t accept the API key. Check it in Settings → AI."
+        case .http(let status, let message): return "The AI service returned \(status): \(message)"
         case .api(let m): return m
-        case .refused: return "Claude declined that request."
-        case .malformed: return "Claude sent a reply I couldn't read."
+        case .refused: return "The AI declined that request."
+        case .malformed: return "The AI sent a reply I couldn't read."
         case .unavailable(let m): return m
         }
     }
@@ -111,79 +118,54 @@ public struct URLSessionTransport: ClaudeTransport {
     }
 
     public func stream(_ request: ClaudeRequest) -> AsyncThrowingStream<SSEEvent, Error> {
-        AsyncThrowingStream { continuation in
-            let task = Task {
-                do {
-                    if let reason = guardrail.unavailable { throw ClaudeError.unavailable(reason) }
-                    guard let key = apiKey(), !key.isEmpty else { throw ClaudeError.missingKey }
-                    var request = request
-                    if request.userID == nil { request.userID = guardrail.userID }
-                    var req = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
-                    req.httpMethod = "POST"
-                    req.timeoutInterval = 600
-                    req.setValue("application/json", forHTTPHeaderField: "content-type")
-                    req.setValue(key, forHTTPHeaderField: "x-api-key")
-                    req.setValue("2026-10-21", forHTTPHeaderField: "anthropic-version")
-                    req.setValue("server-side-fallback-2026-07-01", forHTTPHeaderField: "anthropic-beta")
-                    req.httpBody = try request.body.encoded()
+        GuardedStream.make(request, guardrail: guardrail) { request, emitter in
+            guard let key = apiKey(), !key.isEmpty else { throw ClaudeError.missingKey }
+            var req = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 600
+            req.setValue("application/json", forHTTPHeaderField: "content-type")
+            req.setValue(key, forHTTPHeaderField: "x-api-key")
+            req.setValue("2026-10-21", forHTTPHeaderField: "anthropic-version")
+            req.setValue("server-side-fallback-2026-07-01", forHTTPHeaderField: "anthropic-beta")
+            req.httpBody = try request.body.encoded()
 
-                    var bytes: URLSession.AsyncBytes
-                    var attempt = 0
-                    var triedFallback = false
-                    while true {
-                        let (b, response) = try await session.bytes(for: req)
-                        let http = response as? HTTPURLResponse
-                        let status = http?.statusCode ?? 0
-                        if status == 200 { bytes = b; break }
-                        var text = ""
-                        for try await line in b.lines { text += line }
-                        // The key was turned down: the other key, once, if there is a different one
-                        if status == 401, !triedFallback, let other = fallbackKey(), !other.isEmpty, other != key {
-                            triedFallback = true
-                            req.setValue(other, forHTTPHeaderField: "x-api-key")
-                            continue
-                        }
-                        // Busy or rate-limited: wait as asked (or a little longer each time) and try
-                        // again, twice at most. A 429 with no "retry-after" is a spending limit: not retried.
-                        let after = http?.value(forHTTPHeaderField: "retry-after").flatMap(Double.init)
-                        let retryable = (status == 429 && after != nil) || status == 529 || (500...504).contains(status)
-                        if retryable, attempt < 2, (after ?? 0) <= 20 {
-                            attempt += 1
-                            try await Task.sleep(for: .seconds(max(after ?? 0, Double(attempt) * 1.5)))
-                            continue
-                        }
-                        let message = (try? JSONValue.parse(Data(text.utf8)))?["error"]?["message"]?.string ?? text
-                        throw ClaudeError.http(status: status, message: message)
-                    }
-                    var event = "message", data = ""
-                    for try await line in bytes.lines {
-                        if line.hasPrefix("event:") {
-                            event = line.dropFirst(6).trimmingCharacters(in: .whitespaces)
-                        } else if line.hasPrefix("data:") {
-                            data += line.dropFirst(5).trimmingCharacters(in: .whitespaces)
-                            // The API sends one data line per event; yield right away.
-                            // A safety refusal (after any fallback) is reported once for the ladder
-                            if request.countsRefusals, event == "message_delta", data.contains("\"refusal\""),
-                               (try? JSONValue.parse(Data(data.utf8)))?["delta"]?["stop_reason"]?.string == "refusal" {
-                                guardrail.reportRefusal()
-                            }
-                            continuation.yield(SSEEvent(event: event, data: data))
-                            event = "message"; data = ""
-                        }
-                    }
-                    continuation.finish()
-                } catch {
-                    continuation.finish(throwing: error)
+            var triedFallback = false
+            let bytes = try await HTTPRetry.bytes(session: session, makeRequest: { req }) { status, http, body, retries in
+                // The key was turned down: the other key, once, if there is a different one
+                if status == 401, !triedFallback, let other = fallbackKey(), !other.isEmpty, other != key {
+                    triedFallback = true
+                    req.setValue(other, forHTTPHeaderField: "x-api-key")
+                    return .again
+                }
+                if let wait = HTTPRetry.politeWait(status: status, response: http, retries: retries, alsoBusy: [529]) {
+                    return .retry(after: wait)
+                }
+                let message = (try? JSONValue.parse(body))?["error"]?["message"]?.string ?? String(decoding: body, as: UTF8.self)
+                return .fail(ClaudeError.http(status: status, message: message))
+            }
+            var event = "message", data = ""
+            for try await line in bytes.lines {
+                if line.hasPrefix("event:") {
+                    event = line.dropFirst(6).trimmingCharacters(in: .whitespaces)
+                } else if line.hasPrefix("data:") {
+                    data += line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+                    // The API sends one data line per event; yield right away.
+                    emitter.send(SSEEvent(event: event, data: data))
+                    event = "message"; data = ""
                 }
             }
-            continuation.onTermination = { _ in task.cancel() }
         }
     }
 }
 
 /// Builds the final content blocks from the stream, and reports text as it arrives.
 public struct StreamAccumulator {
-    public private(set) var blocks: [Int: JSONValue] = [:]
+    /// Each block as it started. What streams into it afterwards is kept in `streamed`
+    /// and joined on when the blocks are read: appending to a string is cheap, where
+    /// copying the block for every few characters is not.
+    private var started: [Int: [String: JSONValue]] = [:]
+    /// Block index → field ("text", "thinking", "signature") → what has streamed in.
+    private var streamed: [Int: [String: String]] = [:]
     private var partialJSON: [Int: String] = [:]
     /// Tool calls whose input arrived truncated or invalid; answered with an error, never run.
     public private(set) var invalidToolIDs: Set<String> = []
@@ -201,31 +183,30 @@ public struct StreamAccumulator {
             model = json["message"]?["model"]?.string
         case "content_block_start":
             guard let i = json["index"]?.int, let block = json["content_block"] else { return .none }
-            blocks[i] = block
+            started[i] = block.object ?? [:]
+            streamed[i] = nil
             return .blockStarted(type: block["type"]?.string ?? "", name: block["name"]?.string)
         case "content_block_delta":
-            guard let i = json["index"]?.int, let d = json["delta"], var block = blocks[i]?.object else { return .none }
+            guard let i = json["index"]?.int, let d = json["delta"], started[i] != nil else { return .none }
             switch d["type"]?.string {
             case "text_delta":
                 let t = d["text"]?.string ?? ""
-                block["text"] = .string((block["text"]?.string ?? "") + t)
-                blocks[i] = .object(block)
+                streamed[i, default: [:]]["text", default: ""] += t
                 return .text(t)
             case "thinking_delta":
-                block["thinking"] = .string((block["thinking"]?.string ?? "") + (d["thinking"]?.string ?? ""))
+                streamed[i, default: [:]]["thinking", default: ""] += d["thinking"]?.string ?? ""
             case "signature_delta":
-                block["signature"] = .string((block["signature"]?.string ?? "") + (d["signature"]?.string ?? ""))
+                streamed[i, default: [:]]["signature", default: ""] += d["signature"]?.string ?? ""
             case "input_json_delta":
                 partialJSON[i, default: ""] += d["partial_json"]?.string ?? ""
             case "citations_delta":
-                var list = block["citations"]?.array ?? []
+                var list = started[i]?["citations"]?.array ?? []
                 if let c = d["citation"] { list.append(c) }
-                block["citations"] = .array(list)
+                started[i]?["citations"] = .array(list)
             default: break
             }
-            blocks[i] = .object(block)
         case "content_block_stop":
-            guard let i = json["index"]?.int, var block = blocks[i]?.object else { return .none }
+            guard let i = json["index"]?.int, var block = started[i] else { return .none }
             if let raw = partialJSON[i] {
                 // A truncated or invalid tool input is treated as invalid, never run.
                 if raw.isEmpty {
@@ -236,7 +217,7 @@ public struct StreamAccumulator {
                     block["input"] = .object([:])
                     if let id = block["id"]?.string { invalidToolIDs.insert(id) }
                 }
-                blocks[i] = .object(block)
+                started[i] = block
                 partialJSON[i] = nil
             }
         case "message_delta":
@@ -248,11 +229,28 @@ public struct StreamAccumulator {
         return .none
     }
 
-    public var content: [JSONValue] { blocks.keys.sorted().compactMap { blocks[$0] } }
+    /// Every block so far, by its index, with what has streamed into it.
+    public var blocks: [Int: JSONValue] {
+        var out: [Int: JSONValue] = [:]
+        for (i, block) in started {
+            var b = block
+            for (field, more) in streamed[i] ?? [:] { b[field] = .string((b[field]?.string ?? "") + more) }
+            out[i] = .object(b)
+        }
+        return out
+    }
+
+    public var content: [JSONValue] {
+        let all = blocks
+        return all.keys.sorted().compactMap { all[$0] }
+    }
 
     public var text: String {
         content.filter { $0["type"]?.string == "text" }.compactMap { $0["text"]?.string }.joined()
     }
+
+    /// A tool call still open when the answer ended (cut off mid-input): never run.
+    public var hasUnfinishedToolInput: Bool { !partialJSON.isEmpty }
 
     /// Content to send back as the assistant turn. After a mid-output fallback,
     /// model-internal blocks before the last `fallback` block are left out

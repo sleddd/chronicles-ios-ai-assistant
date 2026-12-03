@@ -79,7 +79,7 @@ public struct TaskBlocker: Codable, Equatable, Sendable, Identifiable {
         for item in v?.array ?? [] {
             guard out.count < maxPerTask else { break }
             let id = item["id"]?.string.flatMap { $0.isEmpty ? nil : $0 } ?? UUID().uuidString.lowercased()
-            if let n = item["taskId"]?.int {
+            if let n = item["taskId"]?.int ?? item["taskId"]?.string.flatMap(Int.init) {
                 let t = String(n)
                 if !out.contains(where: { $0.taskID == t }) { out.append(TaskBlocker(id: id, taskID: t)) }
             } else if let raw = item["note"]?.string {
@@ -282,6 +282,14 @@ public struct PriorityList: Codable, Equatable, Sendable {
         /// Stable while the list changes around it (for the Today page's checkboxes).
         public var key: String { id ?? "text:" + text }
     }
+    /// The items in a Priorities entry's fields (`priorities`), as Chronicles saves them.
+    public static func items(from v: JSONValue?) -> [Item] {
+        (v?.array ?? []).compactMap { i in
+            guard let t = i["text"]?.string, !t.isEmpty else { return nil }
+            return Item(text: t, done: i["done"]?.bool ?? false, id: i["id"]?.string)
+        }
+    }
+
     public var day: String
     public var items: [Item]
     /// The Priorities entry this list is (the newest one, which Chronicles' dashboard shows).

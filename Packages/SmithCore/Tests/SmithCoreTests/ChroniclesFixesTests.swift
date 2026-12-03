@@ -1,0 +1,343 @@
+import Foundation
+import Testing
+@testable import SmithCore
+
+/// The Chronicles data layer's harder cases: a refresh that fails part way, an undo that
+/// can only partly be done, names that match more than one thing, days that don't exist,
+/// and what is kept from the model.
+@Suite struct ChroniclesFixesTests {
+    let now = ISO8601DateFormatter().date(from: "2026-11-25T14:00:00Z")!
+    let tz = TimeZone(identifier: "UTC")!
+
+    func unlocked(_ server: FakeChronicles) async throws -> (ChroniclesClient, ChroniclesSession) {
+        let client = ChroniclesClient(transport: server)
+        guard case .unlocked(let s) = try await client.signIn(email: FakeChronicles.email, password: FakeChronicles.password) else {
+            Issue.record("expected unlock"); throw ChroniclesError.locked
+        }
+        return (client, s)
+    }
+
+    /// The tools over a snapshot read once (as the app holds it between refreshes).
+    func actions(_ server: FakeChronicles, writes: Collector = Collector(),
+                 change: (inout ChroniclesActionContext) -> Void = { _ in }) async throws -> [LocalTool] {
+        let (client, session) = try await unlocked(server)
+        let sync = ChroniclesLiveSync(client: client, session: session)
+        let snap = try await sync.refresh(now: now).snapshot
+        let writer = ChroniclesWriter(client: client, session: session)
+        var ctx = ChroniclesActionContext(
+            writer: { writer }, snapshot: { snap }, topicID: { await sync.topicID(named: $0) }, hiddenTopicIDs: { [6] },
+            estimateNutrients: { _, _, _ in nil }, didWrite: { writes.add($0.summary) }, now: { self.now }, timeZone: tz)
+        ctx.medication = { await sync.medication($0) }
+        ctx.hasDoseLink = { await sync.hasDoseLink($0) }
+        ctx.doseLinkEntryID = { await sync.doseLinkEntryID($0) }
+        change(&ctx)
+        return ChroniclesActionTools.all(ctx)
+    }
+
+    func run(_ tools: [LocalTool], _ name: String, _ input: JSONValue) async throws -> String {
+        try await tools.first { $0.name == name }!.run(input)
+    }
+
+    func fields(_ server: FakeChronicles, _ id: Int) -> JSONValue { server.decrypt(id)?.1["_customFields"] ?? [:] }
+
+    // MARK: refresh
+
+    @Test func aRefreshThatFailsPartWayLosesNothing() async throws {
+        let server = try seededServer()
+        let (client, session) = try await unlocked(server)
+        let sync = ChroniclesLiveSync(client: client, session: session)
+        #expect(try await sync.refresh(now: now).journal.map(\.id) == ["20"])
+
+        // The journal entry is hidden from AI, and the refresh that would say so fails after the entries
+        server.lock.withLock { server.hidden = [30, 20]; server.mode = "noDoses" }
+        await #expect(throws: ChroniclesError.self) { try await sync.refresh(now: now) }
+        // The next one still reports it gone, so its summary is dropped
+        server.lock.withLock { server.mode = nil }
+        let r = try await sync.refresh(now: now)
+        #expect(r.removedJournalIDs == ["20"])
+        #expect(!r.isFullLoad)
+    }
+
+    @Test func aFirstLoadThatFailsIsStillAFirstLoadNextTime() async throws {
+        let server = try seededServer()
+        let (client, session) = try await unlocked(server)
+        let sync = ChroniclesLiveSync(client: client, session: session)
+        server.lock.withLock { server.mode = "noDoses" }
+        await #expect(throws: ChroniclesError.self) { try await sync.refresh(now: now) }
+        server.lock.withLock { server.mode = nil }
+        let r = try await sync.refresh(now: now)
+        #expect(r.isFullLoad)
+        #expect(r.journal.map(\.id) == ["20"])
+        #expect(r.snapshot.tasks.map(\.title) == ["Finish launch deck"])
+    }
+
+    @Test func hidingAnEntryCountsAsAChange() async throws {
+        let server = try seededServer()
+        let (client, session) = try await unlocked(server)
+        let sync = ChroniclesLiveSync(client: client, session: session)
+        _ = try await sync.refresh(now: now)
+        // The fake resends everything at the same cursor; move on so the feed is quiet
+        server.lock.withLock { server.cursor = 2 }
+        _ = try await sync.refresh(now: now)
+        #expect(await sync.hasChanges() == false)
+        server.lock.withLock { server.hidden = [30, 10] }
+        #expect(await sync.hasChanges())
+        // Told once; the refresh takes it from there
+        _ = try await sync.refresh(now: now)
+        #expect(await sync.hasChanges() == false)
+    }
+
+    @Test func aTopicIdSavedAsTextIsStillThatTopic() async throws {
+        let server = try seededServer()
+        try server.put(entry: 11, content: "<p>Water the plants</p>", metadata: ["_taxonomyId": "1", "_customFields": ["taskDescription": "Water the plants"]])
+        let (client, session) = try await unlocked(server)
+        let r = try await ChroniclesLiveSync(client: client, session: session).refresh(now: now)
+        #expect(r.snapshot.tasks.map(\.title).sorted() == ["Finish launch deck", "Water the plants"])
+        #expect(r.journal.map(\.id) == ["20"])
+    }
+
+    @Test func aCheckInMadeInChroniclesSinceIsFound() async throws {
+        let server = try seededServer()
+        let (client, session) = try await unlocked(server)
+        let sync = ChroniclesLiveSync(client: client, session: session)
+        _ = try await sync.refresh(now: now)
+        #expect(await sync.wellnessEntryID(day: "2026-11-25") == nil)
+        try server.lock.withLock {
+            try server.put(entry: 70, content: "", metadata: ["_widgetType": "wellness-checkin", "_customFields": ["date": "2026-11-25", "moodScore": 4]])
+        }
+        #expect(await sync.wellnessEntryID(day: "2026-11-25") == 70)
+    }
+
+    // MARK: undo
+
+    @Test func anUndoOfSeveralPartsDoesWhatItCanAndSaysWhatItCouldNot() async throws {
+        let server = try seededServer()
+        let (client, session) = try await unlocked(server)
+        let writer = ChroniclesWriter(client: client, session: session)
+        _ = try await writer.updateEntry(id: 10) { _, meta in ChroniclesShapes.setTaskStatus(&meta, to: "done") }
+        // Undone last first: the missing entry fails, and the task is still put back
+        let action = UndoAction.all([.restoreFields(id: 10, fields: ["isCompleted": false]), .deleteEntry(id: 987_654)])
+        do {
+            try await writer.undo(action)
+            Issue.record("expected the undo to say what it couldn't do")
+        } catch let e as UndoIncomplete {
+            #expect(e.undone == 1)
+            #expect(e.failed == [.deleteEntry(id: 987_654)])
+            #expect(e.errorDescription?.contains("1 of 2") == true)
+        }
+        #expect(fields(server, 10)["isCompleted"]?.bool == false)
+    }
+
+    // MARK: names and ids
+
+    @Test func twoTasksWithTheSameTitleAreAskedAbout() async throws {
+        let server = try seededServer()
+        try server.put(entry: 11, content: "<p>Finish launch deck</p>", metadata: ["_taxonomyId": 1, "_customFields": ["taskDescription": "Finish launch deck", "isCompleted": false]])
+        let tools = try await actions(server)
+        let asked = try await run(tools, "set_task_status", ["task": "Finish launch deck", "status": "done", "explicit": true])
+        #expect(asked.hasPrefix("Which one?"))
+        #expect(fields(server, 10)["isCompleted"]?.bool == false && fields(server, 11)["isCompleted"]?.bool == false)
+        #expect(try await run(tools, "delete_task", ["task": "finish launch deck", "explicit": true]).hasPrefix("Which one?"))
+        // By id there is no doubt
+        _ = try await run(tools, "set_task_status", ["task_id": "11", "status": "done", "explicit": true])
+        #expect(fields(server, 11)["isCompleted"]?.bool == true && fields(server, 10)["isCompleted"]?.bool == false)
+    }
+
+    @Test func twoEventsWithTheSameTitleAreAskedAboutAndAnIdSettlesIt() async throws {
+        let server = try seededServer()
+        try server.put(entry: 80, content: "<p>Check-up</p>", metadata: ["_taxonomyId": 8, "_customFields": ["eventName": "Check-up", "startDate": "2026-11-27"]])
+        try server.put(entry: 81, content: "<p>Check-up</p>", metadata: ["_taxonomyId": 8, "_customFields": ["eventName": "Check-up", "startDate": "2026-12-04"]])
+        let tools = try await actions(server)
+        let asked = try await run(tools, "edit_event", ["event": "Check-up", "date": "2026-11-30", "explicit": true])
+        #expect(asked.hasPrefix("Which one?") && asked.contains("id 80") && asked.contains("id 81"))
+        _ = try await run(tools, "edit_event", ["event_id": "81", "date": "2026-12-07", "explicit": true])
+        #expect(fields(server, 81)["startDate"]?.string == "2026-12-07")
+        #expect(fields(server, 80)["startDate"]?.string == "2026-11-27")
+    }
+
+    // MARK: days and times
+
+    @Test func onlyRealDaysAreDays() {
+        #expect(Day.isReal("2026-02-28") && Day.isReal("2028-02-29"))
+        for bad in ["2026-02-30", "2026-04-31", "2027-02-29", "2026-1-5", "2026-01--5", "2026-01-05T10:00", "", "20260105"] {
+            #expect(!Day.isReal(bad), "\(bad)")
+            #expect(validDay(bad) == nil)
+        }
+        #expect(normalTime("7:30") == "07:30" && normalTime("07:30") == "07:30")
+        for bad in ["25:99", "24:00", "7:3", "ab:cd", "-1:30", "+1:30"] { #expect(normalTime(bad) == nil, "\(bad)") }
+    }
+
+    @Test func aDayThatDoesNotExistIsNeverSaved() async throws {
+        let server = try seededServer()
+        let tools = try await actions(server)
+        #expect(try await run(tools, "edit_task", ["task": "launch deck", "date": "2026-02-30", "explicit": true]).contains("must be YYYY-MM-DD"))
+        #expect(try await run(tools, "check_habit", ["habit": "exercise", "day": "2026-1-5", "explicit": true]).contains("real date"))
+        #expect(try await run(tools, "update_wellness", ["mood": 4, "day": "2026-04-31", "explicit": true]).contains("real date"))
+        #expect(try await run(tools, "add_task", ["title": "Order paint", "deadline": "2026-13-01", "explicit": true]).contains("real date"))
+        #expect(!server.calls.contains { $0.hasPrefix("PUT") || $0.hasPrefix("POST /api/entries") })
+    }
+
+    @Test func aNewTaskIsCheckedLikeAnEditedOne() async throws {
+        let server = try seededServer()
+        let tools = try await actions(server)
+        #expect(try await run(tools, "add_task", ["title": "Order paint", "time": "25:99", "explicit": true]).contains("HH:MM"))
+        #expect(server.created.isEmpty)
+        // A time with no day takes today; a priority that isn't one is left out
+        _ = try await run(tools, "add_task", ["title": "Order paint", "time": "9:15", "priority": "enormous", "explicit": true])
+        let cf = fields(server, try #require(server.created.last))
+        #expect(cf["scheduledTime"]?.string == "09:15" && cf["scheduledDate"]?.string == "2026-11-25" && cf["priority"]?.string == "none")
+    }
+
+    @Test func aTimeWithNoDayNeverTakesADeadlineBeingCleared() async throws {
+        let server = try seededServer()
+        try server.put(entry: 11, content: "<p>Renew the pass</p>", metadata: ["_taxonomyId": 1, "_customFields": ["taskDescription": "Renew the pass", "deadline": "2026-12-10"]])
+        let tools = try await actions(server)
+        _ = try await run(tools, "edit_task", ["task": "renew pass", "deadline": "none", "time": "10:00", "explicit": true])
+        #expect(fields(server, 11)["scheduledDate"]?.string == "2026-11-25")
+        #expect(fields(server, 11)["deadline"]?.string == "")
+        // No day and a time at once can't both be done
+        #expect(try await run(tools, "edit_task", ["task": "renew pass", "date": "none", "time": "09:00", "explicit": true]).contains("needs a day"))
+    }
+
+    @Test func aTimeWithNoDayTakesTheDeadlineChroniclesHasNow() async throws {
+        let server = try seededServer()
+        try server.put(entry: 11, content: "<p>Renew the pass</p>", metadata: ["_taxonomyId": 1, "_customFields": ["taskDescription": "Renew the pass"]])
+        let tools = try await actions(server)
+        // A deadline added in Chronicles after Smith last read the task
+        try server.lock.withLock {
+            try server.put(entry: 11, content: "<p>Renew the pass</p>", metadata: ["_taxonomyId": 1, "_customFields": ["taskDescription": "Renew the pass", "deadline": "2026-12-10"]])
+        }
+        _ = try await run(tools, "edit_task", ["task": "renew pass", "time": "10:00", "explicit": true])
+        #expect(fields(server, 11)["scheduledDate"]?.string == "2026-12-10")
+    }
+
+    // MARK: habits
+
+    @Test func aHabitLogKeptFromAIIsNeverSavedOver() async throws {
+        let server = try seededServer()
+        let tools = try await actions(server) { $0.hiddenFeatures = { ["habits"] } }
+        #expect(try await run(tools, "check_habit", ["habit": "exercise", "explicit": true]).contains("keep habits from AI"))
+        #expect(!server.calls.contains("PUT /api/settings"))
+
+        // The writer's own check, from the account's sealed choices as they are now
+        let (client, session) = try await unlocked(server)
+        server.settings["aiPrivacySealed"] = try ChroniclesCrypto.sealSetting(key: "aiPrivacySealed", value: ["hiddenFeatures": ["habits"]], mk: server.mk)
+        let writer = ChroniclesWriter(client: client, session: session)
+        await #expect(throws: ChroniclesError.self) { try await writer.checkHabit(habitID: 50, day: "2026-11-25") }
+        #expect(!server.calls.contains("PUT /api/settings"))
+    }
+
+    @Test func aLogThatDoesNotComeBackIsNotStartedAfresh() async throws {
+        let server = try seededServer()
+        let tools = try await actions(server)   // the habit has check-ins in what Smith holds
+        server.lock.withLock { server.settings["habitLog"] = nil }
+        await #expect(throws: ChroniclesError.self) { try await run(tools, "check_habit", ["habit": "exercise", "explicit": true]) }
+        #expect(server.settings["habitLog"] == nil)
+    }
+
+    // MARK: blockers
+
+    @Test func aBlockerThatWasNotAddedIsNotClaimed() async throws {
+        let server = try seededServer()
+        let tools = try await actions(server)
+        // Added in Chronicles since Smith last looked
+        try server.lock.withLock {
+            try server.put(entry: 10, content: "<p>Finish launch deck</p>", metadata: ["_taxonomyId": 1, "_customFields": [
+                "taskDescription": "Finish launch deck", "blockers": [["id": "b1", "note": "waiting on the figures"]]]])
+        }
+        let out = try await run(tools, "task_blockers", ["task": "launch deck", "action": "add", "note": "Waiting on the figures", "explicit": true])
+        #expect(out.contains("already blocking") && out.contains("nothing was changed"))
+    }
+
+    // MARK: doses
+
+    @Test func twoDosesInOneAnswerTickTwoTimes() async throws {
+        let server = try seededServer()
+        try server.put(entry: 41, content: "<p>Iron</p>", metadata: ["_taxonomyId": 4, "_customFields": [
+            "medicationName": "Iron", "dosage": "1 tablet", "frequency": "twice_daily", "scheduleTimes": ["08:00", "20:00"], "isActive": true]])
+        let tools = try await actions(server)   // the same snapshot for both calls
+        #expect(try await run(tools, "log_dose", ["medication": "iron", "status": "taken", "explicit": true]) == "Marked Iron (08:00) taken.")
+        #expect(try await run(tools, "log_dose", ["medication": "iron", "status": "taken", "explicit": true]) == "Marked Iron (20:00) taken.")
+        #expect(try await run(tools, "log_dose", ["medication": "iron", "status": "taken", "explicit": true]).contains("already ticked"))
+    }
+
+    @Test func aDoseSkippedAfterAllLosesItsMealsRow() async throws {
+        let server = try seededServer()
+        let tools = try await actions(server)
+        _ = try await run(tools, "log_dose", ["medication": "vitamin d", "status": "taken", "explicit": true])
+        let row = try #require(server.created.last)
+        #expect(server.decrypt(row)?.1["_doseLink"]?.string == "40|2026-11-25|08:00")
+        _ = try await run(tools, "log_dose", ["medication": "vitamin d", "status": "skipped", "time": "08:00", "explicit": true])
+        #expect(server.entries[row] == nil)
+    }
+
+    // MARK: kept from the model
+
+    @Test func aPrivateBillIsNeverNamed() async throws {
+        let server = try seededServer()
+        let other = "7d1e2a90-3b44-4f0a-8c11-5e6f7a8b9c0d"
+        let sealed = try ChroniclesCrypto.sealRecord(kind: "bills", id: other, record: [
+            "name": "Rent storage unit", "kind": "bill", "amountCents": 5000, "frequency": "monthly", "dueDate": "2026-01-20", "status": "active", "payments": []], key: server.mk)
+        server.bills[other] = ["id": .string(other), "payload": .string(sealed.payload), "iv": .string(sealed.iv)]
+        let rent = "0b5c8f4e-8a51-4c3f-9d55-3a1f7c2e9b10"
+        let writes = Collector()
+        let tools = try await actions(server, writes: writes) { $0.privateBillIDs = { [rent] } }
+
+        let which = try await run(tools, "mark_bill_paid", ["bill": "rent due", "explicit": true])
+        #expect(which == "Which one? Rent storage unit, a bill they keep private.")
+        let ask = try await run(tools, "mark_bill_paid", ["bill": "Rent", "explicit": false])
+        #expect(!ask.contains("Rent") && ask.contains("that bill"))
+        let done = try await run(tools, "mark_bill_paid", ["bill": "Rent", "explicit": true])
+        #expect(done == "A bill marked paid for Thu 26 Nov.")
+        #expect(writes.items == [done])
+        #expect(server.openBill(rent)?["payments"]?.array?.count == 1)
+    }
+
+    @Test func nothingNewGoesIntoATopicKeptFromAI() async throws {
+        let server = try seededServer()
+        let tools = try await actions(server) { $0.hiddenTopicIDs = { [1, 9] } }
+        #expect(try await run(tools, "add_task", ["title": "Order paint", "explicit": true]).contains("keep tasks from AI"))
+        #expect(try await run(tools, "edit_priorities", ["action": "add", "text": "Rest", "explicit": true]).contains("keep Priorities from AI"))
+        #expect(server.created.isEmpty)
+    }
+
+    @Test func aNoteTooLongToSaveIsRefusedWhole() async throws {
+        let server = try seededServer()
+        let tools = try await actions(server)
+        let out = try await run(tools, "save_note", ["text": .string(String(repeating: "a", count: SaveNoteTool.maxText + 1)), "topic": "Idea", "explicit": true])
+        #expect(out.contains("too long"))
+        #expect(server.created.isEmpty)
+    }
+
+    // MARK: Smith's records and what is read from a file
+
+    @Test func savingOneOfSmithsEntriesAgainKeepsWhatElseIsOnIt() async throws {
+        let server = try seededServer()
+        let id = UUID()
+        try server.put(entry: 60, content: "<p>Likes tea</p>", metadata: ["_taxonomyId": 7, "_customFields": [
+            "smithKind": "fact", "smithId": .string(id.uuidString), "confirmed": false, "tags": ["keep"]]])
+        let (client, session) = try await unlocked(server)
+        let fact = Fact(id: id, text: "Likes green tea", category: .aboutYou, source: .addedByYou, confirmed: true, at: now)
+        try await ChroniclesWriter(client: client, session: session).updateSmithRecord(entryID: 60, .fact(fact), topicID: 7)
+        let cf = fields(server, 60)
+        #expect(cf["tags"]?.array?.compactMap(\.string) == ["keep"])
+        #expect(cf["confirmed"]?.bool == true && cf["smithId"]?.string == id.uuidString)
+        #expect(server.decrypt(60)?.0 == "<p>Likes green tea</p>")
+    }
+
+    @Test func namesFromAFileAreCapped() throws {
+        let long = String(repeating: "x", count: 5000)
+        let doc: JSONValue = ["app": "chronicles", "kind": "full-export", "version": 1, "exportedAt": "2026-11-25T14:00:00.000Z",
+                              "topics": [["id": 1, "name": "Task"]],
+                              "entries": [["id": 1, "content": "", "createdAt": "2026-11-20T10:00:00.000Z",
+                                           "metadata": ["_taxonomyId": 1, "_customFields": ["taskDescription": .string(long), "taskType": .string(long)]]]]]
+        let task = try #require(try ExportParser.parse(doc, now: now).snapshot.tasks.first)
+        #expect(task.title.count == ExportParser.maxName)
+        #expect(task.taskType?.count == ExportParser.maxName)
+    }
+
+    @Test func aBlockerSavedWithItsTaskIdAsTextIsKept() {
+        let list = TaskBlocker.list(from: [["id": "a", "taskId": "12"], ["id": "b", "taskId": 13]])
+        #expect(list.map(\.taskID) == ["12", "13"])
+    }
+}

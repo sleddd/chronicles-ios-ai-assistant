@@ -62,7 +62,9 @@ public enum Concerns {
         }
         let heavy = JournalDigest.heavyWeeks(journal, today: today, neverMention: neverMention)
         if heavy >= 2 {
-            out.append(Concern(id: "mood", area: .mood, note: "The journal's general tone has been heavy for \(heavy) weeks."))
+            out.append(Concern(id: "mood", area: .mood, note: "They've had a lot on for \(heavy) weeks, going by a rough automatic read of their journal. Not a sign of "
+                               + "anything wrong with them. If you mention it at all, do it once and lightly, as a friend who has noticed "
+                               + "they've been carrying a lot: never as worry about their mood or mental health."))
         }
         return out
     }

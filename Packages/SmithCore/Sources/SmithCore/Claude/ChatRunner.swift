@@ -44,6 +44,27 @@ public struct ChatTurnResult: Sendable {
     public var text: String
     /// The conversation including this turn, ready for the next request.
     public var messages: [JSONValue]
+    /// Something from the web has been read in this conversation and nothing has been
+    /// changed on the person's go-ahead since. Hand it to the next turn's `run`.
+    public var readTheWeb = false
+    /// A tool that changes something (Chronicles, memory, reminders) ran in this turn.
+    public var changedData = false
+}
+
+/// A turn that failed part-way, after its tools had already run. What those tools did
+/// is done, so the conversation that led to it is handed back with the error: kept, the
+/// next turn knows the reminder was set or the meal logged and doesn't do it again.
+public struct ChatTurnFailure: LocalizedError, Sendable {
+    /// What went wrong (the transport's or the API's own error).
+    public let underlying: any Error
+    /// What had been shown before the failure.
+    public let text: String
+    /// The conversation up to the failure, closed so it can be sent again as it is.
+    public let messages: [JSONValue]
+    public let changedData: Bool
+    public let readTheWeb: Bool
+
+    public var errorDescription: String? { underlying.localizedDescription }
 }
 
 /// Runs one user turn: streams the reply, runs local tools, continues paused
@@ -64,12 +85,34 @@ public struct ChatRunner: Sendable {
         tools.sorted { $0.name < $1.name }.map(\.definition) + (webSearch ? [webSearchTool] : [])
     }
 
-    public func run(_ base: ClaudeRequest, onEvent: @Sendable (ChatEvent) -> Void) async throws -> ChatTurnResult {
+    /// Said in place of an answer the AI declined to give.
+    static let declinedLine = "I can't help with that one."
+    /// Said when a turn needed more tool rounds than one turn gets.
+    static let stoppedLine = "I had to stop there: that took more steps than I can do in one go. Tell me where to pick it up."
+    /// Stands in the history for an answer that was cut off (never shown or spoken).
+    static let cutShortNote = "(My answer was cut short.)"
+    /// Stands in the history for a message the AI declined: sent again as it was, it would
+    /// be declined again on every later turn.
+    static let declinedMessageNote = "(Their message here was declined by the AI service, so it is left out.)"
+
+    /// - Parameters:
+    ///   - readTheWeb: the last turn's `ChatTurnResult.readTheWeb`: something from the web
+    ///     was read earlier in this conversation and nothing has been changed on their
+    ///     go-ahead since.
+    ///   - personSaidYes: their latest message is a plain go-ahead (`GoAhead.isYes`). Only
+    ///     then may a tool change something while `readTheWeb` is carried over.
+    public func run(_ base: ClaudeRequest, readTheWeb carriedWeb: Bool = false, personSaidYes: Bool = false,
+                    onEvent: @Sendable (ChatEvent) -> Void) async throws -> ChatTurnResult {
         var request = base
+        // The conversation is sent again every round and every turn: cached, each sending
+        // pays only for what is new
+        request.cacheHistory = true
         var shown: [String] = []
         var splitter = SentenceSplitter()
 
         func emit(_ raw: String) {
+            // The reply streams out sentence by sentence, so there is no second draft to ask
+            // for: a banned phrase is cut from the sentence before it is shown or spoken
             let clean = phraseGuard.findBanned(in: raw).isEmpty ? raw : phraseGuard.scrub(raw)
             guard !clean.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
             shown.append(clean)
@@ -77,24 +120,48 @@ public struct ChatRunner: Sendable {
         }
 
         // Set once anything from the web has been read in this turn
-        var readTheWeb = false
+        var readTheWebNow = false
+        // From an earlier turn, and still waiting for the person's own go-ahead
+        var webStillOpen = carriedWeb
+        var changedData = false
+        var toolsRan = false
+
+        var webOpen: Bool { readTheWebNow || webStillOpen }
+        func result() -> ChatTurnResult {
+            ChatTurnResult(text: shown.joined(separator: " "), messages: request.messages, readTheWeb: webOpen, changedData: changedData)
+        }
+        /// A failure after tools ran keeps the conversation so far; any other is thrown as it is.
+        func failure(_ error: any Error) -> any Error {
+            guard toolsRan, !(error is CancellationError), !Task.isCancelled else { return error }
+            var messages = request.messages
+            // Closed with an assistant turn, so the next message can follow it
+            if messages.last?["role"]?.string != "assistant" { messages.append(["role": "assistant", "content": .string(Self.cutShortNote)]) }
+            return ChatTurnFailure(underlying: error, text: shown.joined(separator: " "), messages: messages,
+                                   changedData: changedData, readTheWeb: webOpen)
+        }
 
         for _ in 0..<maxRounds {
             var acc = StreamAccumulator()
-            for try await e in transport.stream(request) {
-                switch try acc.consume(e) {
-                case .text(let t): splitter.feed(t).forEach(emit)
-                case .blockStarted(let type, let name) where type == "tool_use" || type == "server_tool_use":
-                    onEvent(.working(name ?? type))
-                default: break
+            do {
+                for try await e in transport.stream(request) {
+                    switch try acc.consume(e) {
+                    case .text(let t): splitter.feed(t).forEach(emit)
+                    case .blockStarted(let type, let name) where type == "tool_use" || type == "server_tool_use":
+                        onEvent(.working(name ?? type))
+                    default: break
+                    }
                 }
+                // A stream that was stopped ends quietly: what arrived is not an answer
+                try Task.checkCancellation()
+            } catch {
+                throw failure(error)
             }
             splitter.flush().forEach(emit)
-            request.messages.append(["role": "assistant", "content": .array(acc.contentForEcho)])
+            request.messages.append(["role": "assistant", "content": .array(Self.echo(acc.contentForEcho))])
 
             // Web searches: what was searched for (the results go to Claude from the search itself)
             if acc.content.contains(where: { ($0["type"]?.string ?? "").hasPrefix("server_tool_use") || ($0["type"]?.string ?? "").hasSuffix("_tool_result") }) {
-                readTheWeb = true
+                readTheWebNow = true
             }
             for block in acc.content where block["type"]?.string == "server_tool_use" {
                 if let q = block["input"]?["query"]?.string { onEvent(.lookedUp(tool: block["name"]?.string ?? "web_search", result: q)) }
@@ -105,50 +172,93 @@ public struct ChatRunner: Sendable {
                 for block in acc.contentForEcho where block["type"]?.string == "tool_use" {
                     let id = block["id"]?.string ?? ""
                     let name = block["name"]?.string ?? ""
-                    if acc.invalidToolIDs.contains(id) {
+                    guard !acc.invalidToolIDs.contains(id) else {
                         results.append(toolResult(id, "The tool input was incomplete or not valid JSON. Try again.", error: true))
-                    } else if let tool = tools.first(where: { $0.name == name }), tool.changesData, readTheWeb {
-                        _ = tool
-                        results.append(toolResult(id, "Not done. You searched the web in this reply, and after reading from the web nothing is changed without the person's own go-ahead. Tell them what you would do and ask; do it only once they answer.", error: false))
-                    } else if let tool = tools.first(where: { $0.name == name }) {
-                        do {
-                            let out = try await tool.run(block["input"] ?? [:])
-                            onEvent(.lookedUp(tool: name, result: out))
-                            results.append(toolResult(id, out, error: false))
-                        } catch {
-                            // A Chronicles failure is described in Smith's words, never the server's
-                            let why = (error as? ChroniclesError)?.forModel ?? error.localizedDescription
-                            results.append(toolResult(id, "Tool failed: \(why)", error: true))
-                        }
-                    } else {
+                        continue
+                    }
+                    guard let tool = tools.first(where: { $0.name == name }) else {
                         results.append(toolResult(id, "No tool named \(name).", error: true))
+                        continue
+                    }
+                    if tool.changesData, readTheWebNow {
+                        results.append(toolResult(id, "Not done. You searched the web in this reply, and after reading from the web nothing is changed without the person's own go-ahead. Tell them what you would do and ask; do it only once they answer.", error: false))
+                        continue
+                    }
+                    if tool.changesData, webStillOpen, !personSaidYes {
+                        results.append(toolResult(id, "Not done. Something from the web was read earlier in this conversation, and after that nothing is changed until the person plainly says yes to it. Tell them what you would do and ask; do it once they say yes.", error: false))
+                        continue
+                    }
+                    // Stopped, or locked, while an earlier tool ran: the rest are not run
+                    do { try Task.checkCancellation() } catch { throw failure(error) }
+                    do {
+                        let out = try await tool.run(block["input"] ?? [:])
+                        onEvent(.lookedUp(tool: name, result: out))
+                        results.append(toolResult(id, out, error: false))
+                    } catch {
+                        // A Chronicles failure is described in Smith's words, never the server's
+                        let why = (error as? ChroniclesError)?.forModel ?? error.localizedDescription
+                        results.append(toolResult(id, "Tool failed: \(why)", error: true))
+                    }
+                    toolsRan = true
+                    if tool.changesData {
+                        changedData = true
+                        // Done on their go-ahead: the web read before it is answered for
+                        webStillOpen = false
                     }
                 }
                 // All results go back together in one user message.
                 request.messages.append(["role": "user", "content": .array(results)])
+                do { try Task.checkCancellation() } catch { throw failure(error) }
             case "pause_turn":
                 continue // a long server-side search paused; resend so it carries on
             case "refusal":
-                if shown.isEmpty { emit("I can't help with that one.") }
-                // The partial turn isn't kept (it may hold half a tool call): what was said instead is
-                if let last = request.messages.indices.last {
-                    request.messages[last] = ["role": "assistant", "content": .string(shown.joined(separator: " "))]
+                if shown.isEmpty { emit(Self.declinedLine) }
+                let said: JSONValue = ["role": "assistant", "content": .string(shown.joined(separator: " "))]
+                // The message that was declined would be declined again on every later turn
+                // (and counted each time), so it is not sent again. Nothing after it is kept
+                // either, unless a tool had already changed something: that record stays.
+                if !changedData, let asked = base.messages.lastIndex(where: { $0["role"]?.string == "user" }) {
+                    request.messages = Array(base.messages[..<asked])
+                        + [["role": "user", "content": .string(Self.declinedMessageNote)], said]
+                } else if let last = request.messages.indices.last {
+                    // The partial turn isn't kept (it may hold half a tool call): what was said instead is
+                    request.messages[last] = said
                 }
-                return ChatTurnResult(text: shown.joined(separator: " "), messages: request.messages)
+                return result()
             case "model_context_window_exceeded":
-                throw ClaudeError.api("This conversation has grown too long for me to hold. Tap Done (I'll keep a summary) and start a new one.")
+                throw failure(ClaudeError.api("This conversation has grown too long for me to hold. Tap Done (I'll keep a summary) and start a new one."))
             default: // end_turn, max_tokens, stop_sequence
                 // Cut off (the length limit) while asking for a tool: that request was never
                 // answered, and the API refuses any later message while it sits in the history
                 if let last = request.messages.indices.last, let content = request.messages[last]["content"]?.array,
                    content.contains(where: { $0["type"]?.string == "tool_use" }) {
                     let kept = content.filter { $0["type"]?.string == "text" && !($0["text"]?.string ?? "").isEmpty }
-                    request.messages[last] = ["role": "assistant", "content": .array(kept.isEmpty ? [["type": "text", "text": "(My answer was cut short.)"]] : kept)]
+                    request.messages[last] = ["role": "assistant", "content": .array(kept.isEmpty ? [["type": "text", "text": .string(Self.cutShortNote)]] : kept)]
                 }
-                return ChatTurnResult(text: shown.joined(separator: " "), messages: request.messages)
+                return result()
             }
         }
-        return ChatTurnResult(text: shown.joined(separator: " "), messages: request.messages)
+        // More rounds than one turn gets: said plainly, and the history closed with it
+        // (it ends on the last tool results, which the next message can't follow unanswered)
+        emit(Self.stoppedLine)
+        let closing: JSONValue = ["role": "assistant", "content": .string(Self.stoppedLine)]
+        if request.messages.last?["role"]?.string == "assistant", let last = request.messages.indices.last {
+            // A paused search that never finished: its half-done turn isn't kept
+            request.messages[last] = closing
+        } else {
+            request.messages.append(closing)
+        }
+        return result()
+    }
+
+    /// The assistant turn as it goes back into the history. The API refuses an assistant
+    /// turn with nothing in it (and every later message after it), so an answer that
+    /// came back empty is kept as a short note instead.
+    static func echo(_ content: [JSONValue]) -> [JSONValue] {
+        let hasSomething = content.contains { b in
+            b["type"]?.string != "text" || !(b["text"]?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        return hasSomething ? content : [["type": "text", "text": "(No answer.)"]]
     }
 
     private func toolResult(_ id: String, _ content: String, error: Bool) -> JSONValue {
@@ -158,11 +268,35 @@ public struct ChatRunner: Sendable {
     }
 
     /// One short request with no tools, e.g. a summary. Returns the text.
-    public func complete(_ request: ClaudeRequest) async throws -> String {
+    /// - Parameter whole: throw when the answer was cut off by the length limit, instead of
+    ///   handing back the part that arrived (for an answer that is only any use complete:
+    ///   a safety verdict, a rule check).
+    public func complete(_ request: ClaudeRequest, whole: Bool = false) async throws -> String {
         var acc = StreamAccumulator()
         for try await e in transport.stream(request) { _ = try acc.consume(e) }
+        // A stream that was stopped ends quietly: half an answer is not the answer
+        try Task.checkCancellation()
         if acc.stopReason == "refusal" { throw ClaudeError.refused }
+        if whole, acc.stopReason == "max_tokens" { throw ClaudeError.api("The AI's answer was cut short.") }
         return acc.text
+    }
+}
+
+/// Whether what they just said is a plain go-ahead ("yes", "go ahead", "please do").
+/// Used after Smith has read from the web: nothing is changed until they say so themselves.
+public enum GoAhead {
+    static let yes = try! NSRegularExpression(
+        pattern: #"^\s*(yes|yeah|yep|yup|sure|ok|okay|please do|yes please|go ahead|go for it|do it|do that|do so|confirm|confirmed|that's right|that is right|correct|absolutely|definitely|sounds good|please)\b"#,
+        options: [.caseInsensitive])
+    static let no = try! NSRegularExpression(
+        pattern: #"\b(no|not|don't|do not|never|wait|stop|cancel|hold on|instead|actually)\b"#, options: [.caseInsensitive])
+
+    /// A short message that opens with a yes and takes nothing back.
+    public static func isYes(_ message: String) -> Bool {
+        let t = message.replacingOccurrences(of: "’", with: "'")
+        guard t.split(whereSeparator: \.isWhitespace).count <= 12 else { return false }
+        let range = NSRange(t.startIndex..., in: t)
+        return yes.firstMatch(in: t, range: range) != nil && no.firstMatch(in: t, range: range) == nil
     }
 }
 

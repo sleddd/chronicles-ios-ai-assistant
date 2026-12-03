@@ -1,11 +1,21 @@
 import Foundation
 import Security
 import CryptoKit
+import SmithCore
 
-/// The Anthropic API key, the storage key and the sync pairing key, kept in
-/// this device's Keychain only (never synced, never in backups).
+/// Smith's secrets on this device: the AI keys and the storage key. Each is saved as
+/// a copy sealed to the Secure Enclave where there is one (see `data`), else in this
+/// device's Keychain. Never synced, never in backups.
 nonisolated enum Keychain {
     private static let service = "com.fastandcurious.smith"
+    /// Every secret Smith saves, for "Erase everything".
+    private static let accounts = ["anthropic-api-key", "openai-api-key", "gemini-api-key", "elevenlabs-api-key", "storage-key", "sync-key"]
+
+    // Read secrets are kept in memory: a read is a file plus a Secure Enclave key
+    // agreement, and the AI keys are asked for on every request and every sentence spoken.
+    // Only a secret that was read is kept; "not there" is asked again each time.
+    private static let cacheLock = NSLock()
+    nonisolated(unsafe) private static var cache: [String: Data] = [:]
 
     // iPad: the data-protection keychain. Mac: that keychain needs an entitlement a
     // Personal Team build doesn't get (it fails with errSecMissingEntitlement), so
@@ -24,6 +34,13 @@ nonisolated enum Keychain {
     // A secret still in the Keychain from before moves over on first read.
 
     static func data(_ account: String) -> Data? {
+        if let held = cacheLock.withLock({ cache[account] }) { return held }
+        let read = stored(account)
+        if let read { cacheLock.withLock { cache[account] = read } }
+        return read
+    }
+
+    private static func stored(_ account: String) -> Data? {
         let file = "secret-\(account).se"
         if SecureEnclaveVault.isAvailable {
             if let sealed = try? SecureEnclaveVault.load(name: file, lock: .device) { return sealed }
@@ -36,8 +53,24 @@ nonisolated enum Keychain {
         return keychainData(account)
     }
 
+    /// Saves a typed secret (an API key), without the spaces or line breaks a paste brings
+    /// along; empty removes it. False when it couldn't be saved.
+    static func saveText(_ text: String?, for account: String) -> Bool {
+        let t = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return set(t.isEmpty ? nil : Data(t.utf8), for: account)
+    }
+
+    /// "Erase everything": every saved secret goes, wherever it is kept.
+    static func eraseAll() {
+        storageKeyLock.withLock { cachedStorageKey = nil }
+        cacheLock.withLock { cache = [:] }
+        for account in accounts { _ = keychainSet(nil, for: account) }
+        SecureEnclaveVault.eraseAll()
+    }
+
     @discardableResult
     static func set(_ data: Data?, for account: String) -> Bool {
+        cacheLock.withLock { cache[account] = nil }
         if SecureEnclaveVault.isAvailable {
             do {
                 try SecureEnclaveVault.store(data, name: "secret-\(account).se", lock: .device)
@@ -65,8 +98,12 @@ nonisolated enum Keychain {
         return nil
     }
 
-    /// The last Keychain error, shown in Settings if saving fails.
-    nonisolated(unsafe) static var lastError: OSStatus = errSecSuccess
+    /// The last Keychain status, for the self-test.
+    static var lastError: OSStatus {
+        get { cacheLock.withLock { lastStatus } }
+        set { cacheLock.withLock { lastStatus = newValue } }
+    }
+    nonisolated(unsafe) private static var lastStatus: OSStatus = errSecSuccess
 
     private static func keychainSet(_ data: Data?, for account: String) -> Bool {
         for dp in [true, false] { SecItemDelete(query(account, dataProtection: dp) as CFDictionary) }
@@ -86,6 +123,16 @@ nonisolated enum Keychain {
     static var apiKey: String? {
         get { data("anthropic-api-key").flatMap { String(data: $0, encoding: .utf8) } }
         set { set(newValue.flatMap { $0.isEmpty ? nil : Data($0.utf8) }, for: "anthropic-api-key") }
+    }
+
+    static var openAIKey: String? {
+        get { data("openai-api-key").flatMap { String(data: $0, encoding: .utf8) } }
+        set { set(newValue.flatMap { $0.isEmpty ? nil : Data($0.utf8) }, for: "openai-api-key") }
+    }
+
+    static var geminiKey: String? {
+        get { data("gemini-api-key").flatMap { String(data: $0, encoding: .utf8) } }
+        set { set(newValue.flatMap { $0.isEmpty ? nil : Data($0.utf8) }, for: "gemini-api-key") }
     }
 
     /// Whether a secret was ever saved under this name, readable right now or not.
@@ -119,25 +166,12 @@ nonisolated enum Keychain {
             return k
         }
     }
-    /// "Erase everything": the storage key goes too, so a key that can no longer be
-    /// opened (the app's data came from another device, say) doesn't block a fresh start.
-    static func resetStorageKey() {
-        storageKeyLock.withLock {
-            cachedStorageKey = nil
-            _ = set(nil, for: "storage-key")
-        }
-    }
     private static let storageKeyLock = NSLock()
     nonisolated(unsafe) private static var cachedStorageKey: SymmetricKey?
-
-    static var syncKey: SymmetricKey? {
-        get { data("sync-key").map { SymmetricKey(data: $0) } }
-        set { set(newValue.map { $0.withUnsafeBytes { Data($0) } }, for: "sync-key") }
-    }
 }
 
-/// Smith's files: JSON, sealed with AES-GCM under the device's storage key,
-/// with full file protection, and left out of backups.
+/// Smith's files: JSON, sealed with AES-GCM (see "Two keys" below), protected on the
+/// iPad until the device is first unlocked after a restart, and left out of backups.
 nonisolated enum EncryptedFile {
     static var folder: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -168,7 +202,8 @@ nonisolated enum EncryptedFile {
     //    cannot open these files, and neither can anything else on an unlocked device.
 
     static let personalFiles: Set<String> = ["chronicles.smith", "journal-vault.smith", "about-you.smith",
-                                             "conversations.smith", "letters.smith", "smith-cloud.smith"]
+                                             "conversations.smith", "letters.smith", "smith-cloud.smith",
+                                             "reminders.smith", RequestLogStore.file]
     private static let vaultLock = NSLock()
     nonisolated(unsafe) private static var vault: SymmetricKey?
 
@@ -209,8 +244,25 @@ nonisolated enum EncryptedFile {
         FileManager.default.fileExists(atPath: folder.appendingPathComponent(name).path)
     }
 
-    /// The last save that didn't reach the disk, for Settings to show.
-    nonisolated(unsafe) static var lastWriteError: String?
+    /// The last save that didn't reach the disk (nil once a save works again), shown
+    /// in the banner so a change that wasn't kept is never silent.
+    static var lastWriteError: String? {
+        get { errorLock.withLock { writeError } }
+        set { errorLock.withLock { writeError = newValue } }
+    }
+    private static let errorLock = NSLock()
+    nonisolated(unsafe) private static var writeError: String?
+
+    /// Whether the file is there, opens, and decodes. A file that is there but doesn't
+    /// decode must never be treated as empty: see `SmithStore.openVault`.
+    enum Loaded<T> { case missing, unreadable, value(T) }
+
+    static func load<T: Codable>(_ type: T.Type, _ name: String, defaults: T? = nil) -> Loaded<T> {
+        guard exists(name) else { return .missing }
+        guard let plain = raw(name) else { return .unreadable }
+        let value: T? = if let defaults { Tolerant.decode(T.self, from: plain, defaults: defaults) } else { try? JSONDecoder().decode(T.self, from: plain) }
+        return value.map(Loaded.value) ?? .unreadable
+    }
 
     @discardableResult
     static func write<T: Encodable>(_ value: T, _ name: String) -> Bool {
@@ -228,6 +280,7 @@ nonisolated enum EncryptedFile {
             #else
             try sealed.write(to: url, options: .atomic)
             #endif
+            lastWriteError = nil
             return true
         } catch {
             lastWriteError = "Couldn’t save \(name): \(error.localizedDescription)"
@@ -240,25 +293,88 @@ nonisolated enum EncryptedFile {
     }
 }
 
-/// The Anthropic key Smith uses: the account's own key from Chronicles while
-/// unlocked (memory only), else the one saved in Smith (Settings → Claude).
+/// The AI Smith uses. With "Use the AI chosen in Chronicles" on (the default), the
+/// provider, model and keys selected in Chronicles (In-App AI), held in memory only while
+/// unlocked. Otherwise, or when Chronicles has no AI set up, Smith's own choice (Settings → AI).
 nonisolated enum APIKeys {
     private static let lock = NSLock()
-    nonisolated(unsafe) private static var chronicles: String?
+    nonisolated(unsafe) private static var chronicles: ChroniclesAI?
     nonisolated(unsafe) private static var preferChronicles = true
 
-    static func setChroniclesKey(_ key: String?) { lock.withLock { chronicles = key } }
+    static func setChroniclesAI(_ ai: ChroniclesAI?) { lock.withLock { chronicles = ai } }
     static func setPreferChronicles(_ on: Bool) { lock.withLock { preferChronicles = on } }
 
-    static var usingChronicles: Bool { lock.withLock { preferChronicles && chronicles != nil } }
+    /// Chronicles' selection, when Smith is following it right now.
+    static var followed: ChroniclesAI? { lock.withLock { preferChronicles ? chronicles : nil } }
 
+    /// Using the Anthropic key from Chronicles.
+    static var usingChronicles: Bool { followed?.provider == .anthropic }
+
+    /// Who answers right now: Chronicles' choice, or Smith's own.
+    static func provider(_ settings: SmithSettings) -> AIProvider {
+        followed?.aiProvider ?? settings.aiProvider
+    }
+
+    /// The Anthropic key: Chronicles' (when it uses Anthropic), else the one saved in Smith.
     static func current() -> String? {
-        if let k = lock.withLock({ preferChronicles ? chronicles : nil }) { return k }
+        if let ai = followed, ai.provider == .anthropic { return ai.apiKey }
         return Keychain.apiKey
+    }
+
+    /// The key saved in Smith for one of its own choices (OpenAI and Gemini: the one saved in Smith).
+    static func key(for provider: AIProvider) -> String? {
+        switch provider {
+        case .anthropic: current()
+        case .openai: Keychain.openAIKey
+        case .gemini: Keychain.geminiKey
+        case .bedrock: followed?.bedrock?.isComplete == true ? "chronicles" : nil
+        }
+    }
+
+    /// Whether there is what's needed to ask the AI right now.
+    static func ready(_ settings: SmithSettings) -> Bool {
+        followed != nil || key(for: settings.aiProvider) != nil
+    }
+
+    /// Where every request to the AI goes. Decided when each request is made, so Chronicles'
+    /// choice is followed as soon as it arrives (and dropped when Smith locks).
+    static func transport(_ settings: SmithSettings) -> ClaudeTransport {
+        ChosenTransport(own: settings.aiProvider, openAIModel: settings.openAIModel, geminiModel: settings.geminiModel)
+    }
+
+    private struct ChosenTransport: ClaudeTransport {
+        let own: AIProvider
+        let openAIModel: String
+        let geminiModel: String
+
+        func stream(_ request: ClaudeRequest) -> AsyncThrowingStream<SSEEvent, Error> { resolved().stream(request) }
+
+        func resolved() -> ClaudeTransport {
+            if let ai = APIKeys.followed {
+                switch ai.provider {
+                case .anthropic:
+                    return URLSessionTransport(apiKey: { APIKeys.current() }, fallbackKey: { APIKeys.fallback() })
+                case .openai:
+                    return OpenAICompatibleTransport(provider: .openai, apiKey: { ai.apiKey }, model: { ai.model })
+                case .bedrock:
+                    return BedrockTransport(credentials: { ai.bedrock }, model: { ai.model })
+                }
+            }
+            switch own {
+            case .anthropic, .bedrock:
+                return URLSessionTransport(apiKey: { APIKeys.current() }, fallbackKey: { APIKeys.fallback() })
+            case .openai:
+                let model = openAIModel
+                return OpenAICompatibleTransport(provider: .openai, apiKey: { Keychain.openAIKey }, model: { model })
+            case .gemini:
+                let model = geminiModel
+                return OpenAICompatibleTransport(provider: .gemini, apiKey: { Keychain.geminiKey }, model: { model })
+            }
+        }
     }
 
     /// The key saved in Smith, when `current()` is Chronicles' key: tried if that one is turned down.
     static func fallback() -> String? {
-        lock.withLock({ preferChronicles && chronicles != nil }) ? Keychain.apiKey : nil
+        usingChronicles ? Keychain.apiKey : nil
     }
 }

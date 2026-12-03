@@ -1,7 +1,8 @@
 import Foundation
 import Synchronization
 
-/// Every Claude request passes through here (URLSessionTransport):
+/// Every AI request passes through here, whichever transport sends it (Anthropic,
+/// Bedrock, OpenAI or Gemini; see GuardedStream):
 /// - it carries an anonymized user id (`metadata.user_id`), so a person who
 ///   misuses the AI can be told apart without suspending the whole API key;
 /// - while AI is paused or turned off for this person, nothing is sent;
@@ -13,6 +14,7 @@ public final class AIGuard: Sendable {
     private struct State {
         var userID: String?
         var unavailable: String?
+        var unavailableUntil: Date?
         var onRefusal: (@Sendable () -> Void)?
     }
     private let state = Mutex(State())
@@ -27,9 +29,22 @@ public final class AIGuard: Sendable {
     }
 
     /// Set while AI is paused or turned off; requests fail with this message instead of being sent.
+    /// A pause given an end (`setUnavailable(_:until:)`) is over once that time has passed.
     public var unavailable: String? {
-        get { state.withLock { $0.unavailable } }
-        set { state.withLock { $0.unavailable = newValue } }
+        get { unavailable(now: Date()) }
+        set { setUnavailable(newValue) }
+    }
+
+    /// `until`: when the reason stops applying by itself (a pause's end). nil = until changed.
+    public func setUnavailable(_ reason: String?, until: Date? = nil) {
+        state.withLock { $0.unavailable = reason; $0.unavailableUntil = reason == nil ? nil : until }
+    }
+
+    public func unavailable(now: Date) -> String? {
+        state.withLock { s in
+            if let until = s.unavailableUntil, until <= now { s.unavailable = nil; s.unavailableUntil = nil }
+            return s.unavailable
+        }
     }
 
     public func setOnRefusal(_ f: (@Sendable () -> Void)?) { state.withLock { $0.onRefusal = f } }

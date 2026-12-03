@@ -24,6 +24,14 @@ public struct ChroniclesActionContext: Sendable {
     public var recentChanges: @Sendable () async -> [String] = { [] }
     /// Undoes one of `recentChanges` by its place in that list (0 = newest); says what happened.
     public var undoChange: @Sendable (Int) async -> String = { _ in "Nothing to undo." }
+    /// Topic ids already in use, so a topic Smith makes never takes one of them.
+    public var takenTopicIDs: @Sendable () async -> Set<Int> = { [] }
+    /// Bills marked private in Smith: their names never go to the model ("a bill").
+    public var privateBillIDs: @Sendable () async -> Set<String> = { [] }
+    /// Features the account keeps from AI in Chronicles ("habits", "doses", "bills", "vision").
+    public var hiddenFeatures: @Sendable () async -> Set<String> = { [] }
+    /// The Meals row linked to a dose (see `MedNutrients.linkKey`), if there is one.
+    public var doseLinkEntryID: @Sendable (String) async -> Int? = { _ in nil }
     public var now: @Sendable () -> Date
     public var timeZone: TimeZone
 
@@ -37,6 +45,10 @@ public struct ChroniclesActionContext: Sendable {
     }
 
     var today: String { Day.key(for: now(), in: timeZone) }
+
+    /// Nothing is saved into a topic the account keeps from AI: Smith couldn't see it
+    /// afterwards, or mark it hidden (only Chronicles can).
+    func isKeptFromAI(topic: Int) async -> Bool { await hiddenTopicIDs().contains(topic) }
     var calendar: Calendar { var c = Calendar(identifier: .gregorian); c.timeZone = timeZone; return c }
 }
 
@@ -53,7 +65,10 @@ func askFirst(_ what: String) -> String {
 }
 
 /// Loose name matching: the best item whose words include the asked-for words.
-func bestMatch<T>(_ items: [T], name: (T) -> String, query: String) -> (match: T?, candidates: [String]) {
+/// More than one equally good match (two with exactly that name included) is no match:
+/// the candidates come back so Smith asks which. `firstOnExactTie`: when several have
+/// exactly the asked-for name, take the first (for lists where the first is the newest).
+func bestMatch<T>(_ items: [T], name: (T) -> String, query: String, firstOnExactTie: Bool = false) -> (match: T?, candidates: [String]) {
     let words = query.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init).filter { $0.count > 1 }
     guard !words.isEmpty else { return (nil, []) }
     let scored = items.map { item -> (T, Int) in
@@ -63,7 +78,7 @@ func bestMatch<T>(_ items: [T], name: (T) -> String, query: String) -> (match: T
     }.filter { $0.1 > 0 }.sorted { $0.1 > $1.1 }
     guard let top = scored.first else { return (nil, []) }
     let ties = scored.filter { $0.1 == top.1 }
-    if ties.count > 1, top.1 < 1000 { return (nil, ties.prefix(5).map { name($0.0) }) }
+    if ties.count > 1, top.1 < 1000 || !firstOnExactTie { return (nil, ties.prefix(5).map { name($0.0) }) }
     return (top.0, [])
 }
 
@@ -82,18 +97,21 @@ public struct LogMealTool: LocalTool {
             "explicit": explicitProperty,
         ], "required": ["description", "explicit"], "additionalProperties": false]
     }
+    static let mealTypes = ["breakfast", "lunch", "dinner", "snack", "supplement"]
+    static let maxIngredients = 2000
+
     public func run(_ input: JSONValue) async throws -> String {
         let item = input["description"]?.string?.trimmingCharacters(in: .whitespaces) ?? ""
         guard !item.isEmpty else { return "No meal given." }
         guard input["explicit"]?.bool == true else { return askFirst("log \(item) in Chronicles") }
         guard let writer = await ctx.writer() else { return "Smith is locked; they need to unlock with their Chronicles password first." }
         guard let topic = await ctx.topicID(["Meals"]) else { return "There's no Meals topic in their Chronicles yet." }
-        if await ctx.hiddenTopicIDs().contains(topic) { return "They keep Meals from AI, so you can't log it. They can add it in Chronicles." }
+        if await ctx.isKeptFromAI(topic: topic) { return "They keep Meals from AI, so you can't log it. They can add it in Chronicles." }
         let now = ctx.now()
-        let mealType = input["meal_type"]?.string ?? ChroniclesShapes.mealForNow(now, calendar: ctx.calendar)
-        let time = input["time"]?.string.flatMap { $0.range(of: #"^\d{1,2}:\d{2}$"#, options: .regularExpression) != nil ? $0 : nil }
-            ?? ChroniclesShapes.hhmm(now, calendar: ctx.calendar)
-        let ingredients = input["ingredients"]?.string
+        let mealType = input["meal_type"]?.string.flatMap { Self.mealTypes.contains($0) ? $0 : nil }
+            ?? ChroniclesShapes.mealForNow(now, calendar: ctx.calendar)
+        let time = normalTime(input["time"]?.string) ?? ChroniclesShapes.hhmm(now, calendar: ctx.calendar)
+        let ingredients = input["ingredients"]?.string.map { String($0.prefix(Self.maxIngredients)) }
         let nutrients = await ctx.estimateNutrients(item, mealType, ingredients)
         let shape = ChroniclesShapes.meal(name: item, mealType: mealType, date: ctx.today, time: time, ingredients: ingredients,
                                           topicID: topic, nutrients: nutrients)
@@ -140,13 +158,22 @@ public struct LogDoseTool: LocalTool {
             return r.summary
         }
         let times = med.scheduleTimes.map { String($0.prefix(5)) }
-        let done = Set(snap.doseLogs.filter { $0.medicationID == med.id && $0.date == today && $0.status != "pending" }.map(\.scheduledTime))
-        let time = input["time"]?.string.map { String($0.prefix(5)) }.flatMap { t in times.contains(t) ? t : nil }
+        // Which times are ticked, as Chronicles has them now: what Smith holds can be a
+        // moment old, and two doses logged in one answer must tick two different times
+        var done = Set(snap.doseLogs.filter { $0.medicationID == med.id && $0.date == today && $0.status != "pending" }.map(\.scheduledTime))
+        if let fresh = try? await writer.tickedDoseTimes(medicationID: medID, date: today) { done = fresh }
+        let time = normalTime(input["time"]?.string).flatMap { t in times.contains(t) ? t : nil }
             ?? times.first { !done.contains($0) }
         guard let time else { return "\(med.name) is already ticked for today." }
-        let undo = try await writer.logDose(medicationID: medID, scheduledTime: time, date: today, status: status, takenAt: nil)
-        let meal = status == "taken" ? await addToMeals(writer, medID: medID, time: time) : nil
-        let r = WriteResult(summary: "Marked \(med.name) (\(time)) \(status).", undo: meal.map { .all([undo, $0]) } ?? undo)
+        var undos = [try await writer.logDose(medicationID: medID, scheduledTime: time, date: today, status: status, takenAt: nil)]
+        if status == "taken" {
+            if let meal = await addToMeals(writer, medID: medID, time: time) { undos.append(meal) }
+        } else if let row = await ctx.doseLinkEntryID(MedNutrients.linkKey(medicationID: medID, date: today, time: time)) {
+            // Skipped after all: the Meals row the earlier tick added goes too, so the
+            // day's nutrients don't count a dose that wasn't taken
+            if let kept = try? await writer.deleteEntry(id: row) { undos.append(.restoreDeleted(changeID: kept)) }
+        }
+        let r = WriteResult(summary: "Marked \(med.name) (\(time)) \(status).", undo: undos.count == 1 ? undos[0] : .all(undos))
         await ctx.didWrite(r)
         return r.summary
     }
@@ -177,7 +204,7 @@ extension LogDoseTool {
         let link = MedNutrients.linkKey(medicationID: medID, date: today, time: time)
         guard !(await ctx.hasDoseLink(link)), let med = await ctx.medication(medID) else { return nil }
         let values = MedNutrients.forDose(medicationFields: med.fields, name: med.name)
-        guard MedNutrients.hasAny(values), let topic = await ctx.topicID(["Meals"]) else { return nil }
+        guard MedNutrients.hasAny(values), let topic = await ctx.topicID(["Meals"]), !(await ctx.isKeptFromAI(topic: topic)) else { return nil }
         let row = MedNutrients.mealRow(name: med.name, dosage: med.fields["dosage"]?.string ?? "", values: values, date: today,
                                        time: ChroniclesShapes.hhmm(ctx.now(), calendar: ctx.calendar), topicID: topic, link: link, createdAt: nil)
         guard let id = try? await writer.createEntry(content: row.content, metadata: row.metadata, now: ctx.now()) else { return nil }
@@ -205,10 +232,19 @@ public struct CheckHabitTool: LocalTool {
         guard let habit else {
             return candidates.isEmpty ? "No active habit matches \"\(query)\"." : "Which one? \(candidates.joined(separator: ", "))."
         }
+        // The habit log is kept from AI: Smith can't read it, so it must not save over it
+        if await ctx.hiddenFeatures().contains("habits") {
+            return "They keep habits from AI in Chronicles, so you can't check one off. They can do it in Chronicles."
+        }
+        var day = ctx.today
+        if let asked = input["day"]?.string {
+            guard let d = validDay(asked) else { return "day must be a real date, YYYY-MM-DD." }
+            day = d
+        }
         guard input["explicit"]?.bool == true else { return askFirst("check off \(habit.name)") }
         guard let writer = await ctx.writer(), let id = Int(habit.id) else { return "Smith is locked; unlock first." }
-        let day = input["day"]?.string.flatMap { Day.isValid($0) ? String($0.prefix(10)) : nil } ?? ctx.today
-        let undo = try await writer.checkHabit(habitID: id, day: day)
+        // Check-ins seen before: a log that doesn't come back now is not a reason to start a new one
+        let undo = try await writer.checkHabit(habitID: id, day: day, logExpected: snap.habits.contains { !$0.log.isEmpty })
         let r = WriteResult(summary: "Checked off \(habit.name)\(day == ctx.today ? "" : " for \(Day.short(day))").", undo: undo)
         await ctx.didWrite(r)
         return r.summary
@@ -228,16 +264,18 @@ public struct SaveNoteTool: LocalTool {
             "explicit": explicitProperty,
         ], "required": ["text", "explicit"], "additionalProperties": false]
     }
+    static let maxText = 20_000
+
     public func run(_ input: JSONValue) async throws -> String {
         let text = input["text"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !text.isEmpty else { return "Nothing to save." }
-        let topicName = input["topic"]?.string ?? "Journal"
+        guard text.count <= Self.maxText else { return "That's too long for one note (at most \(Self.maxText) characters). Save it in parts, or they can add it in Chronicles." }
+        let topicName = String((input["topic"]?.string ?? "Journal").prefix(ExportParser.maxName))
         guard input["explicit"]?.bool == true else { return askFirst("save that to \(topicName)") }
         guard let writer = await ctx.writer() else { return "Smith is locked; unlock first." }
         guard let topic = await ctx.topicID([topicName]) else { return "There's no \(topicName) topic in Chronicles yet." }
         if ExportParser.kind(of: topicName) != nil { return "\(topicName) has its own fields; use the matching tool instead." }
-        // A note in a topic kept from AI couldn't be hidden by Smith (only Chronicles can mark it)
-        if await ctx.hiddenTopicIDs().contains(topic) {
+        if await ctx.isKeptFromAI(topic: topic) {
             return "They keep \(topicName) from AI, so you can't save there. They can add it in Chronicles."
         }
         let id = try await writer.createEntry(content: ChroniclesShapes.html(text), metadata: ["_taxonomyId": .number(Double(topic))], now: ctx.now())
@@ -277,7 +315,7 @@ public struct SaveConversationTool: LocalTool {
         guard let writer = await ctx.writer() else { return "Smith is locked; unlock first." }
         guard let topic = await ctx.topicID([topicName]) else { return "There's no \(topicName) topic in Chronicles yet." }
         if ExportParser.kind(of: topicName) != nil { return "\(topicName) has its own fields; choose another topic." }
-        if await ctx.hiddenTopicIDs().contains(topic) {
+        if await ctx.isKeptFromAI(topic: topic) {
             return "They keep \(topicName) from AI, so you can't save there. They can add it in Chronicles."
         }
         let text = Self.format(lines)
@@ -313,16 +351,23 @@ public struct AddTaskTool: LocalTool {
     public func run(_ input: JSONValue) async throws -> String {
         let title = input["title"]?.string?.trimmingCharacters(in: .whitespaces) ?? ""
         guard !title.isEmpty else { return "No task given." }
+        // Checked like edit_task's: nothing the model sends is saved as it came
+        var date: String?, deadline: String?, time: String?
+        if let v = input["date"]?.string { guard let d = validDay(v) else { return "date must be a real date, YYYY-MM-DD." }; date = d }
+        if let v = input["deadline"]?.string { guard let d = validDay(v) else { return "deadline must be a real date, YYYY-MM-DD." }; deadline = d }
+        if let v = input["time"]?.string { guard let t = normalTime(v) else { return "time must be HH:MM (24-hour)." }; time = t }
+        let priority = input["priority"]?.string.flatMap { taskPriorities.contains($0) ? $0 : nil }
+        // A time with no day: the deadline's day, or today (Chronicles' editor does the same)
+        if time != nil, date == nil { date = deadline ?? ctx.today }
         guard input["explicit"]?.bool == true else { return askFirst("add \"\(title)\" as a task") }
         guard let writer = await ctx.writer() else { return "Smith is locked; unlock first." }
         guard let topic = await ctx.topicID(["Task", "Tasks"]) else { return "There's no Task topic in Chronicles yet." }
+        if await ctx.isKeptFromAI(topic: topic) { return "They keep tasks from AI, so you can't add one. They can add it in Chronicles." }
         var goalID: Int?
         if let g = input["goal"]?.string, let snap = await ctx.snapshot() {
             goalID = bestMatch(snap.goals, name: \.title, query: g).match.flatMap { Int($0.id) }
         }
-        let valid = { (s: String?) in s.flatMap { Day.isValid($0) && $0.count == 10 ? $0 : nil } }
-        let shape = ChroniclesShapes.task(title: title, date: valid(input["date"]?.string), time: input["time"]?.string,
-                                          deadline: valid(input["deadline"]?.string), priority: input["priority"]?.string,
+        let shape = ChroniclesShapes.task(title: title, date: date, time: time, deadline: deadline, priority: priority,
                                           goalID: goalID, topicID: topic)
         let id = try await writer.createEntry(content: shape.content, metadata: shape.metadata, now: ctx.now())
         let r = WriteResult(summary: "Added the task \"\(title)\".", undo: .deleteEntry(id: id))
@@ -340,19 +385,29 @@ public struct SetTaskStatusTool: LocalTool {
     public var inputSchema: JSONValue {
         ["type": "object", "properties": [
             "task": ["type": "string", "description": "Words from the task's title"],
+            "task_id": ["type": "string", "description": "The task's id from find_tasks, when words aren't enough (two tasks with the same title)"],
             "status": ["type": "string", "enum": ["done", "in_progress", "todo"]],
             "explicit": explicitProperty,
-        ], "required": ["task", "status", "explicit"], "additionalProperties": false]
+        ], "required": ["status", "explicit"], "additionalProperties": false]
     }
     public func run(_ input: JSONValue) async throws -> String {
         let query = input["task"]?.string ?? ""
-        let status = input["status"]?.string ?? "done"
+        guard let status = input["status"]?.string, ["done", "in_progress", "todo"].contains(status) else { return "status must be done, in_progress or todo." }
         guard let snap = await ctx.snapshot() else { return "No Chronicles data yet." }
-        let pool = status == "done" ? snap.tasks.filter(\.isOpen) : snap.tasks
-        let (task, candidates) = bestMatch(pool, name: \.title, query: query)
-        guard let task, let id = Int(task.id) else {
-            return candidates.isEmpty ? "No task matches \"\(query)\"." : "Which one? \(candidates.joined(separator: ", "))."
+        var picked: PlanTask?
+        if let wanted = input["task_id"]?.int.map(String.init) ?? input["task_id"]?.string, !wanted.isEmpty {
+            picked = snap.tasks.first { $0.id == wanted }
+            if picked == nil { return "No task has that id." }
+        } else {
+            let pool = status == "done" ? snap.tasks.filter(\.isOpen) : snap.tasks
+            let (match, candidates) = bestMatch(pool, name: \.title, query: query)
+            if match == nil {
+                return candidates.isEmpty ? "No task matches \"\(query)\"."
+                    : "Which one? \(candidates.joined(separator: ", ")). (find_tasks gives each one's id.)"
+            }
+            picked = match
         }
+        guard let task = picked, let id = Int(task.id) else { return "No such task." }
         let label = status == "done" ? "done" : status == "in_progress" ? "in progress" : "to do"
         guard input["explicit"]?.bool == true else { return askFirst("mark \"\(task.title)\" \(label)") }
         guard let writer = await ctx.writer() else { return "Smith is locked; unlock first." }
@@ -411,11 +466,15 @@ public struct UpdateWellnessTool: LocalTool {
         if let v = input["dreamed"]?.bool { set["dreamed"] = .bool(v); said.append(v ? "dreamed" : "no dreams") }
         guard !set.isEmpty || add != 0 else { return "Nothing to update on the wellness card." }
         let what = said.joined(separator: ", ")
+        var day = ctx.today
+        if let asked = input["day"]?.string {
+            guard let d = validDay(asked) else { return "day must be a real date, YYYY-MM-DD." }
+            day = d
+        }
         guard input["explicit"]?.bool == true else { return askFirst("update your wellness card (\(what))") }
         let topic = await ctx.topicID(["Wellness"])
-        if let topic, await ctx.hiddenTopicIDs().contains(topic) { return "They've kept Wellness from AI in Chronicles, so it can't be changed from here." }
+        if let topic, await ctx.isKeptFromAI(topic: topic) { return "They've kept Wellness from AI in Chronicles, so it can't be changed from here." }
         guard let writer = await ctx.writer() else { return "Smith is locked; unlock first." }
-        let day = input["day"]?.string.flatMap { Day.isValid($0) ? String($0.prefix(10)) : nil } ?? ctx.today
         let undo = try await writer.saveWellness(entryID: await ctx.wellnessEntryID(day), day: day, set: set, addWater: add, topicID: topic)
         if case .deleteEntry(let id) = undo { await ctx.noteWellnessEntry(day, id) }
         let r = WriteResult(summary: "Updated \(day == ctx.today ? "today's" : Day.short(day) + "'s") wellness card: \(what).", undo: undo)
@@ -439,13 +498,23 @@ public struct MarkBillPaidTool: LocalTool {
     public func run(_ input: JSONValue) async throws -> String {
         let query = input["bill"]?.string ?? ""
         guard let snap = await ctx.snapshot() else { return "No Chronicles data yet." }
-        let (bill, candidates) = bestMatch(snap.bills.filter { !$0.paused }, name: \.name, query: query)
+        // A bill marked private is found by its name like any other, but its name is never
+        // said back: not among the candidates, in the question, or in what was done
+        let secret = await ctx.privateBillIDs()
+        let active = snap.bills.filter { !$0.paused }
+        let (bill, candidates) = bestMatch(active, name: \.name, query: query)
         guard let bill else {
-            return candidates.isEmpty ? "No bill matches \"\(query)\"." : "Which one? \(candidates.joined(separator: ", "))."
+            if candidates.isEmpty { return "No bill matches \"\(query)\"." }
+            let shown = Set(active.filter { !secret.contains($0.id) }.map(\.name))
+            let named = candidates.filter(shown.contains)
+            let unnamed = candidates.count - named.count
+            let list = named + (unnamed == 0 ? [] : [unnamed == 1 ? "a bill they keep private" : "\(unnamed) bills they keep private"])
+            return "Which one? \(list.joined(separator: ", "))."
         }
-        guard input["explicit"]?.bool == true else { return askFirst("mark \(bill.name) paid") }
+        let isSecret = secret.contains(bill.id)
+        guard input["explicit"]?.bool == true else { return askFirst("mark \(isSecret ? "that bill" : bill.name) paid") }
         guard let writer = await ctx.writer() else { return "Smith is locked; unlock first." }
-        let done = try await writer.markBillPaid(billID: bill.id, today: ctx.today)
+        let done = try await writer.markBillPaid(billID: bill.id, today: ctx.today, named: !isSecret)
         let r = WriteResult(summary: done.summary, undo: done.undo)
         await ctx.didWrite(r)
         return r.summary
@@ -456,7 +525,7 @@ public enum ChroniclesActionTools {
     public static func all(_ ctx: ChroniclesActionContext) -> [LocalTool] {
         [LogMealTool(ctx), LogDoseTool(ctx), CheckHabitTool(ctx), SaveNoteTool(ctx), AddTaskTool(ctx), SetTaskStatusTool(ctx),
          EditTaskTool(ctx), TaskBlockersTool(ctx), DeleteTaskTool(ctx), EditPrioritiesTool(ctx), EditEventTool(ctx), TagEntryTool(ctx),
-         MarkBillPaidTool(ctx), UpdateWellnessTool(ctx), UndoChangeTool(ctx)]
+         MarkBillPaidTool(ctx), UpdateWellnessTool(ctx), ApplyPlanTool(ctx), UndoChangeTool(ctx)]
     }
 
     /// Added to the persona when Smith is connected to Chronicles.
@@ -473,6 +542,16 @@ public enum ChroniclesActionTools {
         keeps a copy for two weeks. You can't delete anything else, or change anything not listed here; if they ask, \
         say you can't and that they can do it in Chronicles. When they ask you to undo or put back something you \
         changed in the last two minutes, use undo_change.
+        Planning: plan_review gives the whole picture for a stretch of days, read from Chronicles, which is the only \
+        record of their plan. apply_plan changes several things as one change: tasks, events, and the roadmap (a \
+        goal's or milestone's status and dates). Each item carries its reason. When they tell you to rearrange or \
+        clear their days, work the plan out from plan_review and apply it; when the plan is your own idea, show it \
+        and wait for their yes. Afterwards say what changed and why, what you left alone, and anything now out of \
+        order. A plan can be undone in one step for as long as Smith stays unlocked (up to 12 hours), and it is \
+        recorded in Chronicles under "Smith changes", where they can read it and change anything by hand.
+        Where a thing stands is Chronicles' to hold: wanted (no day yet), committed (a day or a deadline), working \
+        on, set aside (backlog, or a paused goal) and done; how much it matters is its priority. When that changes \
+        in conversation, it is changed there.
         """
 }
 
@@ -484,7 +563,7 @@ public struct UndoChangeTool: LocalTool {
     public var changesData: Bool { true }
     public var name: String { "undo_change" }
     public var description: String {
-        "Undo a change you made in Chronicles in the last two minutes. With no words, the most recent one; with words, the newest change they match."
+        "Undo a change you made in Chronicles in the last two minutes, or a plan you applied with apply_plan (the whole plan at once, while Smith has stayed unlocked). With no words, the most recent one; with words, the newest change they match."
     }
     public var inputSchema: JSONValue {
         ["type": "object", "properties": [
@@ -494,10 +573,10 @@ public struct UndoChangeTool: LocalTool {
     }
     public func run(_ input: JSONValue) async throws -> String {
         let recent = await ctx.recentChanges()
-        guard !recent.isEmpty else { return "Nothing you changed in the last two minutes; older changes are made in Chronicles." }
+        guard !recent.isEmpty else { return "Nothing you changed can still be undone here; older changes are made in Chronicles." }
         var index = 0
         if let q = input["change"]?.string, !q.trimmingCharacters(in: .whitespaces).isEmpty {
-            let (match, candidates) = bestMatch(Array(recent.enumerated()), name: { $0.element }, query: q)
+            let (match, candidates) = bestMatch(Array(recent.enumerated()), name: { $0.element }, query: q, firstOnExactTie: true)
             guard let match else {
                 return candidates.isEmpty ? "No recent change matches \"\(q)\". Recent changes: \(recent.joined(separator: " | "))"
                                           : "Which one? \(candidates.joined(separator: " | "))"

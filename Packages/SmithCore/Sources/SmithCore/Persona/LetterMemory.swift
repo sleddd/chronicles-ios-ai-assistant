@@ -2,9 +2,8 @@ import Foundation
 
 /// What earlier letters have already said, so a new letter never says it again.
 ///
-/// Letters kept circling the same few details (the chocolate bars, the glasses):
-/// every request carried the same list of facts, and earlier letters were shown
-/// only in part. This works out, on the device, which specific details the
+/// Letters tend to circle the same few details when every request carries the same
+/// list of facts and earlier letters are shown only in part. This works out, on the device, which specific details the
 /// letters have already used, so that:
 ///  - facts already written about are left out of the next request,
 ///  - those details are named to the model as off limits, and
@@ -14,14 +13,27 @@ public enum LetterMemory {
     /// simple stem and keyed to the first form seen, so it can be named back as written.
     public static func details(in text: String) -> [String: String] {
         var out: [String: String] = [:]
-        for raw in text.lowercased().split(whereSeparator: { !$0.isLetter && $0 != "'" }) {
-            let word = raw.replacingOccurrences(of: "'s", with: "").replacingOccurrences(of: "'", with: "")
+        let lower = straightApostrophes(text.lowercased())
+        for raw in lower.split(whereSeparator: { !$0.isLetter && $0 != "'" }) {
+            let word = withoutContraction(String(raw))
             guard word.count >= 4, !generic.contains(word) else { continue }
             let s = stem(word)
             guard s.count >= 3, !generic.contains(s) else { continue }
             if out[s] == nil { out[s] = word }
         }
         return out
+    }
+
+    /// "didn't" → "did", "they're" → "they", "garden's" → "garden": the word a contraction
+    /// or possessive is built on, so "wouldn't" is read as "would" (an ordinary word) and
+    /// never as a detail of its own.
+    static func withoutContraction(_ raw: String) -> String {
+        var word = raw.trimmingCharacters(in: CharacterSet(charactersIn: "'"))
+        for ending in ["n't", "'re", "'ve", "'ll", "'d", "'s", "'m"] where word.hasSuffix(ending) {
+            word.removeLast(ending.count)
+            break
+        }
+        return word.replacingOccurrences(of: "'", with: "")
     }
 
     static func stem(_ w: String) -> String {
@@ -48,7 +60,8 @@ public enum LetterMemory {
     ///   two letters or more (a motif the letters invented and kept returning to).
     /// - What they wrote today is never off limits: a reply should answer it.
     public static func review(letters: [String], facts: [String], context: String?, theirMessage: String?) -> Review {
-        let perLetter = letters.map(details(in:))
+        // The closing ("Yours," and the name signed) is on every letter: never a detail
+        let perLetter = letters.map { details(in: splitClosing($0).body) }
         var seen: [String: Int] = [:]          // stem → how many letters used it
         var surface: [String: String] = [:]
         for d in perLetter {
@@ -77,126 +90,8 @@ public enum LetterMemory {
 
     /// Off-limits details a new letter brought back anyway, as written in it.
     public static func repeats(in letter: String, review: Review) -> [String] {
-        details(in: letter).filter { review.offLimitStems.contains($0.key) }.map(\.value).sorted()
+        details(in: splitClosing(letter).body).filter { review.offLimitStems.contains($0.key) }.map(\.value).sorted()
     }
-
-    /// What a letter must never have, each with the reason given to the model when a draft
-    /// has it: a term of endearment, or "dear". (Their name and a greeting are checked in
-    /// `faults(in:theirName:)`. The rules about what a letter may be "about" are gone: the
-    /// letter's instructions are the ones from the night of Nov 25.)
-    static let faults: [(reason: String, regex: NSRegularExpression)] = [
-        ("used the word dear, or opened with a greeting", #"\bdear(est|ly)?\b"#),
-        ("used a term of endearment", #"\bmy (love|darling|heart|sweet|angel|beloved|dear|dearest|sweetheart|baby|babe|honey|girl|boy|queen|king|treasure|sunshine|one and only)\b|\b(darling|sweetheart|sweetie|sweet pea|babe|baby|beloved|honey|sugar|angel|gorgeous|beautiful|handsome|love)[,.!?]|\b(darling|sweetheart|sweetie|babe|beloved)\b"#),
-        ("flattered them", #"\byou('re| are)( (so|such|truly|simply|just|really|absolutely))? (an? )?(amazing|incredible|beautiful|gorgeous|stunning|perfect|wonderful|extraordinary|remarkable|brilliant|special|magnificent|radiant|enough|everything)\b"#),
-        ("flattered them", #"\byou deserve (the world|everything|the best|all the|so much)\b|\b(smartest|kindest|most beautiful|most amazing|most incredible|most wonderful) (person|woman|man|soul)\b"#),
-        ("used a platitude", #"\b(everything happens for a reason|this too shall pass|brighter days|better days|one day at a time|light at the end of the tunnel|silver lining|it('ll| will) all (work out|be okay|be fine|be alright)|everything will (be|work out)( okay| fine| alright)?|stronger than you know|meant to be|you('ve)? got this|(something|good things?|great things?|the best) (is|are) (coming|ahead|yet to come)|when one door closes)\b"#),
-    ].map { ($0.0, try! NSRegularExpression(pattern: $0.1, options: [.caseInsensitive])) }
-
-    /// The faults in a draft, plus their name if it appears. Each reason once.
-    public static func faults(in letter: String, theirName: String?) -> [String] {
-        let range = NSRange(letter.startIndex..., in: letter)
-        var out: [String] = []
-        for (reason, re) in faults where re.firstMatch(in: letter, range: range) != nil && !out.contains(reason) { out.append(reason) }
-        // A letter, not an interview
-        if letter.filter({ $0 == "?" }).count > 1 { out.append("asked more than one question") }
-        if greeting(in: letter) != nil && !out.contains("used the word dear, or opened with a greeting") {
-            out.append("opened with a greeting")
-        }
-        for part in nameParts(theirName) where letter.range(of: "\\b\(NSRegularExpression.escapedPattern(for: part))\\b", options: [.regularExpression, .caseInsensitive]) != nil {
-            out.append("used their name")
-            break
-        }
-        return out
-    }
-
-    /// Their name taken out, whatever else: dropped where it is an aside ("…, Name." or
-    /// "Name, …"), otherwise "you". Never a term of endearment in its place.
-    public static func withoutName(_ letter: String, theirName: String?) -> String {
-        var s = letter
-        for part in nameParts(theirName) {
-            let name = NSRegularExpression.escapedPattern(for: part)
-            s = s.replacingOccurrences(of: ",[ \\t]*\\b\(name)\\b(?=[,.!?;:]|\\s*$)", with: "", options: [.regularExpression, .caseInsensitive])
-            // "Name, …" opening a sentence or a line
-            s = s.replacingOccurrences(of: "(^|(?<=[.!?]\\s)|(?<=\\n))\(name)\\b,[ \\t]*", with: "", options: [.regularExpression, .caseInsensitive])
-            s = s.replacingOccurrences(of: "\\b\(name)\\b", with: "you", options: [.regularExpression, .caseInsensitive])
-        }
-        return s
-    }
-
-    /// A greeting at the top of a letter: a short opening line of its own ending in a
-    /// comma, colon or dash ("My love,", "Darling —"), or "Dear …," / "Dearest …," run
-    /// into the first sentence. Letters have none: they start with their first sentence.
-    static let greetingLine = try! NSRegularExpression(
-        pattern: #"\A\s*(?:[^\s.!?,:;—–-]+[ \t]+){0,5}[^\s.!?,:;—–-]+[ \t]*[,:—–-]+[ \t]*\n\s*"#)
-    static let greetingInline = try! NSRegularExpression(
-        pattern: #"\A\s*(?:my[ \t]+)?(?:dear(?:est)?|darling|beloved|sweetheart)\b[^,.!?\n]{0,40},[ \t]*"#, options: [.caseInsensitive])
-
-    static func greeting(in letter: String) -> NSRange? {
-        let range = NSRange(letter.startIndex..., in: letter)
-        for re in [greetingLine, greetingInline] {
-            if let m = re.firstMatch(in: letter, range: range) { return m.range }
-        }
-        return nil
-    }
-
-    /// The greeting taken off, whatever else: the letter starts with its first sentence.
-    public static func withoutGreeting(_ letter: String) -> String {
-        guard let found = greeting(in: letter), let range = Range(found, in: letter) else { return letter }
-        let rest = String(letter[range.upperBound...])
-        guard let first = rest.first, !rest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return letter }
-        return first.uppercased() + rest.dropFirst()
-    }
-
-    static func nameParts(_ name: String?) -> [String] {
-        (name ?? "").split(whereSeparator: { $0.isWhitespace }).map(String.init).filter { $0.count >= 2 }
-    }
-
-    /// Allergens from what they wrote ("Allergic to eggs and coffee" → egg, coffee), with the
-    /// foods made from them (eggs → mayonnaise, omelette, custard…; Chronicles' own table).
-    public static func allergenWords(_ written: [String]) -> [String] {
-        var out: [String] = []
-        for line in written {
-            let words = line.lowercased().split(whereSeparator: { !$0.isLetter && $0 != "-" }).map(String.init)
-                .filter { !allergyFiller.contains($0) }
-            for w in words {
-                // "eggs" → "egg" (short words too, which `stem` leaves alone)
-                let s = w.count > 3 && w.hasSuffix("s") && !w.hasSuffix("ss") && !w.hasSuffix("us") ? String(w.dropLast()) : w
-                out.append(s)
-                if let key = allergenAlias[s] ?? allergenAlias[w] { out += allergenFoods[key] ?? [] }
-            }
-        }
-        var seen = Set<String>()
-        return out.filter { $0.count >= 3 && seen.insert($0).inserted }
-    }
-
-    /// Foods from the list in a letter, as written.
-    public static func allergens(in letter: String, words: [String]) -> [String] {
-        words.filter { w in
-            letter.range(of: "\\b\(NSRegularExpression.escapedPattern(for: w))(s|es)?\\b", options: [.regularExpression, .caseInsensitive]) != nil
-        }
-    }
-
-    static let allergyFiller: Set<String> = [
-        "allergic", "allergy", "allergies", "allergen", "intolerant", "intolerance", "sensitive", "sensitivity", "to", "and",
-        "or", "is", "am", "im", "i", "she", "he", "they", "are", "severe", "severely", "mild", "very", "has", "have", "an",
-        "a", "the", "of", "can", "cant", "can't", "eat", "drink", "no", "any", "all", "with", "reaction", "anaphylaxis",
-    ]
-    static let allergenAlias: [String: String] = [
-        "dairy": "milk", "lactose": "milk", "milk": "milk", "egg": "egg", "gluten": "wheat", "wheat": "wheat",
-        "peanut": "peanut", "nut": "tree nut", "shellfish": "shellfish", "seafood": "shellfish", "crustacean": "shellfish",
-        "fish": "fish", "soy": "soy", "soya": "soy", "sesame": "sesame",
-    ]
-    static let allergenFoods: [String: [String]] = [
-        "milk": ["milk", "dairy", "cheese", "butter", "cream", "yogurt", "yoghurt", "latte", "cappuccino", "ice cream", "custard", "whey"],
-        "egg": ["egg", "mayonnaise", "mayo", "meringue", "aioli", "omelette", "omelet", "frittata", "quiche", "custard", "hollandaise", "souffle", "soufflé"],
-        "wheat": ["bread", "pasta", "flour", "toast", "croissant", "bagel", "pancake", "waffle", "pastry", "noodle", "cake"],
-        "peanut": ["peanut", "groundnut"],
-        "tree nut": ["almond", "cashew", "walnut", "pecan", "pistachio", "hazelnut", "macadamia", "praline", "marzipan", "nutella"],
-        "shellfish": ["shrimp", "prawn", "crab", "lobster", "scallop", "clam", "mussel", "oyster", "squid", "calamari"],
-        "fish": ["salmon", "tuna", "cod", "anchovy", "trout", "sardine", "mackerel", "halibut"],
-        "soy": ["soy", "tofu", "tempeh", "edamame", "miso", "tamari"],
-        "sesame": ["sesame", "tahini", "hummus"],
-    ]
 
     /// Kept to a size that reads as a list, not a wall.
     static let maxOffLimits = 40
@@ -238,5 +133,29 @@ public enum LetterMemory {
         "real", "simple", "ordinary", "small", "tiny", "endless", "everyday", "favourite", "favorite", "special",
         "precious", "wonderful", "perfect", "lucky", "grateful", "thank", "thanks", "adore", "cherish", "treasure",
         "together", "with", "always", "yours", "thing", "person", "people", "kiss", "kisses", "hold", "holding",
+        // ordinary words any writing uses, which are nobody's particular detail
+        "able", "across", "actually", "ahead", "alone", "although", "anyway", "anywhere", "apart", "aside", "asked",
+        "asking", "became", "become", "becomes", "began", "begin", "begins", "behind", "believe", "believed", "beside",
+        "besides", "beyond", "bring", "brings", "brought", "call", "called", "calls", "cannot", "care", "cared",
+        "cares", "carry", "carried", "catch", "caught", "certain", "certainly", "change", "changed", "changes",
+        "clear", "clearly", "completely", "course", "different", "done", "doubt", "early", "easy", "either", "entire",
+        "entirely", "especially", "exactly", "except", "fact", "fall", "fell", "fast", "fine", "finally", "follow",
+        "forget", "forgot", "forgotten", "forward", "full", "further", "gets", "getting", "gotten", "happen",
+        "happened", "happens", "hard", "hardly", "held", "help", "helped", "helps", "high", "however", "idea",
+        "important", "indeed", "inside", "instead", "itself", "large", "late", "later", "lately", "leave", "leaves",
+        "left", "likely", "live", "lived", "living", "longer", "lost", "mind", "minute", "minutes", "mostly", "move",
+        "moved", "name", "nearly", "neither", "notice", "noticed", "often", "okay", "open", "others", "otherwise",
+        "ourselves", "outside", "past", "place", "places", "please", "point", "possible", "probably", "question",
+        "quick", "quickly", "reason", "reasons", "rest", "right", "round", "second", "seen", "sense", "several",
+        "shall", "short", "show", "showed", "shown", "side", "simply", "slow", "slowly", "sometimes", "soon", "sorry",
+        "sound", "sounds", "stand", "start", "started", "stay", "stayed", "stop", "stopped", "stuff", "suddenly",
+        "suppose", "talk", "talked", "talking", "themselves", "therefore", "thus", "toward", "towards", "tried",
+        "tries", "true", "truth", "trying", "turn", "turned", "turns", "under", "understand", "understood", "unless",
+        "usual", "usually", "wait", "waited", "waiting", "whether", "whom", "whose", "wide", "wrong", "yesterday",
+        "young", "hour", "hours", "month", "months", "matter", "matters", "three", "four", "five", "seven", "eight",
+        "nine", "hundred", "thousand", "bring", "sent", "send", "sending", "read", "reading", "work", "worked",
+        "working", "works", "used", "using", "tend", "kind", "kinds", "lots", "plenty", "couple", "none", "nobody",
+        "everybody", "somebody", "anybody", "nowhere", "everywhere", "about", "above", "happens", "ready", "busy",
+        "whole", "sure", "surely", "exactly", "simply", "barely", "merely", "mostly", "partly", "fully", "truly",
     ]
 }

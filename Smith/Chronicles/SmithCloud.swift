@@ -22,6 +22,12 @@ final class SmithCloud {
     /// Chronicles' copy as last seen (entry ids, who made each), for changes made between syncs.
     private var lastRemote: [RemoteSmithRecord] = []
     private var topicIDs: [String: Int] = [:]
+    /// Chronicles' copy has been read since this unlock. Until it has, `lastRemote` is
+    /// empty because nothing was fetched, not because Chronicles holds nothing: comparing
+    /// against it would read every record here as "deleted elsewhere".
+    private var remoteKnown = false
+    /// A newer copy from Chronicles that arrived while a pass was under way.
+    private var queued: (remote: [RemoteSmithRecord], topics: [String: Int])?
     private var running = false
     private var again = false
     private var pending: Task<Void, Never>?
@@ -50,13 +56,17 @@ final class SmithCloud {
         pending?.cancel()
         pending = Task { [weak self] in
             try? await Task.sleep(for: .seconds(2))
-            guard !Task.isCancelled, let self else { return }
+            // Before the first sync of this unlock there is nothing to compare with: the
+            // change stays here, and goes with that sync
+            guard !Task.isCancelled, let self, self.remoteKnown else { return }
             await self.reconcile(remote: self.lastRemote, topics: self.topicIDs)
         }
     }
 
     /// After a Chronicles sync: what Chronicles has now.
     func synced(remote: [RemoteSmithRecord], topics: [String: Int]) async {
+        remoteKnown = true
+        if running { queued = (remote, topics); again = true; return }
         await reconcile(remote: remote, topics: topics)
     }
 
@@ -69,10 +79,12 @@ final class SmithCloud {
         pending?.cancel(); pending = nil
         epoch += 1
         state = State(); lastRemote = []; topicIDs = [:]
+        remoteKnown = false; queued = nil
     }
 
     func signedOut() {
         lastRemote = []; topicIDs = [:]
+        remoteKnown = false; queued = nil
         state = State(); stateLoaded = false
         epoch += 1
         pending?.cancel(); pending = nil
@@ -103,13 +115,14 @@ final class SmithCloud {
         topicIDs = topics
         lastRemote = remote
 
-        let plan = SmithMerge.plan(remote: remote, local: store.smithRecords, base: state.base)
+        let localAtPlan = store.smithRecords
+        let plan = SmithMerge.plan(remote: remote, local: localAtPlan, base: state.base)
+        // What Chronicles holds, kept up to date as each change below goes through
+        var inChronicles = Dictionary(remote.map { ($0.record.id, $0.record) }, uniquingKeysWith: { a, _ in a })
         var entryOf = Dictionary(remote.map { ($0.record.id, $0.entryID) }, uniquingKeysWith: { a, _ in a })
         var base = Dictionary(remote.map { ($0.record.id, $0.record.fingerprint) }, uniquingKeysWith: { a, _ in a })
         var problem: String?
         var keep = plan.keep
-        // Changes that didn't reach Chronicles: its copy is still the old one
-        var unsent = Set<UUID>()
         let remoteByEntry = Dictionary(remote.map { ($0.entryID, $0) }, uniquingKeysWith: { a, _ in a })
         // Chronicles wouldn't take a change to one of the person's own entries: its copy
         // comes back here (so the two agree and it isn't tried for ever), and they're told
@@ -133,6 +146,7 @@ final class SmithCloud {
             do {
                 entryOf[rec.id] = try await writer.createSmithRecord(rec, topicID: topic)
                 base[rec.id] = rec.fingerprint
+                inChronicles[rec.id] = rec
             } catch { problem = error.localizedDescription }   // stays "new here": tried again next time
         }
         for (entryID, rec) in plan.update {
@@ -141,9 +155,10 @@ final class SmithCloud {
             do {
                 try await writer.updateSmithRecord(entryID: entryID, rec, topicID: topic, theirs: theirs)
                 base[rec.id] = rec.fingerprint
+                inChronicles[rec.id] = rec
             } catch ChroniclesError.refused where theirs {
                 if let r = remoteByEntry[entryID] { putBack(r) }
-            } catch { problem = error.localizedDescription; unsent.insert(rec.id) }   // base unchanged: tried again next time
+            } catch { problem = error.localizedDescription }   // base unchanged: tried again next time
         }
         let deleted = Set(plan.delete)
         for entryID in plan.delete {
@@ -158,7 +173,7 @@ final class SmithCloud {
                 problem = error.localizedDescription
                 continue
             }
-            if let id = remote.first(where: { $0.entryID == entryID })?.record.id { base[id] = nil; entryOf[id] = nil }
+            if let id = remoteByEntry[entryID]?.record.id { base[id] = nil; entryOf[id] = nil; inChronicles[id] = nil }
         }
         // A delete that didn't go through stays agreed-on, so it's tried again
         for r in remote where deleted.contains(r.entryID) && entryOf[r.record.id] != nil {
@@ -175,26 +190,42 @@ final class SmithCloud {
 
         // Erased or signed out while this was under way: nothing from it is applied
         guard epoch == self.epoch else { return }
+        // Changed here while the requests above were under way (an edit, something new, a
+        // delete): this device's newer version stays as it is, and the next pass sends it.
+        // Applying the plan as made would quietly put the old version back.
+        let before = Dictionary(localAtPlan.map { ($0.id, $0.fingerprint) }, uniquingKeysWith: { a, _ in a })
+        let localNow = store.smithRecords
+        let now = Dictionary(localNow.map { ($0.id, $0.fingerprint) }, uniquingKeysWith: { a, _ in a })
+        let changedMeanwhile = Set(before.keys).union(now.keys).filter { before[$0] != now[$0] }
+        if !changedMeanwhile.isEmpty {
+            keep.removeAll { changedMeanwhile.contains($0.id) }
+            keep += localNow.filter { changedMeanwhile.contains($0.id) }
+            again = true
+        }
         store.applySmithRecords(keep)
         state.base = base.filter { entryOf[$0.key] != nil }
         state.remote = entryOf
         EncryptedFile.write(state, Self.file)
 
-        // Chronicles as it now is, for the next change made here
-        // (Where a change or a delete didn't go through, Chronicles still has what it had:
-        // recording this device's version as "agreed" would revert the change next time)
-        let remoteByID = Dictionary(remote.map { ($0.record.id, $0) }, uniquingKeysWith: { a, _ in a })
-        lastRemote = keep.compactMap { rec in
-            if unsent.contains(rec.id), let old = remoteByID[rec.id] { return old }
-            return entryOf[rec.id].map { RemoteSmithRecord(entryID: $0, record: rec, owned: remoteByID[rec.id]?.owned ?? true) }
-        } + remote.filter { r in deleted.contains(r.entryID) && entryOf[r.record.id] != nil && !keep.contains { $0.id == r.record.id } }
+        // Chronicles as it now is, for the next change made here. (Where a change or a
+        // delete didn't go through, it still has what it had: recording this device's
+        // version as "agreed" would revert the change next time.)
+        let owned = Dictionary(remote.map { ($0.record.id, $0.owned) }, uniquingKeysWith: { a, _ in a })
+        let order = remote.map(\.record.id) + plan.create.map(\.id)
+        lastRemote = order.compactMap { id in
+            guard let entry = entryOf[id], let record = inChronicles[id] else { return nil }
+            return RemoteSmithRecord(entryID: entry, record: record, owned: owned[id] ?? true)
+        }
         lastProblem = problem
         // Everything agreed with Chronicles: files that couldn't be opened are whole again
         if problem == nil { store.smithRecordsRecovered() }
 
         if again {
             again = false
-            await reconcile(remote: lastRemote, topics: topicIDs)
+            let next = queued ?? (lastRemote, topicIDs)
+            queued = nil
+            running = false
+            await reconcile(remote: next.remote, topics: next.topics)
         }
     }
 }

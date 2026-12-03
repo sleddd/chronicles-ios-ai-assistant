@@ -12,8 +12,8 @@ import LocalAuthentication
 ///
 /// Two locks:
 ///  - `device`: opens without a prompt (Smith's storage key, sync key, API key)
-///  - `presence`: needs Face ID / Touch ID or the device passcode each time
-///    (the quick-unlock copy of the Chronicles key)
+///  - `presence`: needs Face ID / Touch ID each time; the device passcode is not
+///    enough (the quick-unlock copy of the Chronicles key)
 nonisolated enum SecureEnclaveVault {
     enum Lock: String { case device, presence }
 
@@ -41,14 +41,26 @@ nonisolated enum SecureEnclaveVault {
     }
 
     /// The lock's key: loaded from its handle, or made (once) inside the chip.
+    ///
+    /// A new key is only ever made when no handle was saved. A handle that is there but
+    /// can't be read right now is an error: making a new one over it would leave
+    /// everything sealed to the old key unopenable for good.
     private static func key(_ lock: Lock, context: LAContext? = nil) throws -> SecureEnclave.P256.KeyAgreement.PrivateKey {
-        if let handle = try? Data(contentsOf: handleURL(lock)) {
-            return try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: handle, authenticationContext: context)
+        let url = handleURL(lock)
+        func saved() throws -> SecureEnclave.P256.KeyAgreement.PrivateKey? {
+            guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+            return try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation: Data(contentsOf: url), authenticationContext: context)
         }
-        let k = try SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: accessControl(lock), authenticationContext: context)
-        try write(k.dataRepresentation, to: handleURL(lock))
-        return k
+        if let k = try saved() { return k }
+        // Making the key is serialised, so two first uses can't each write a handle
+        return try makeLock.withLock {
+            if let k = try saved() { return k }
+            let k = try SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: accessControl(lock), authenticationContext: context)
+            try write(k.dataRepresentation, to: url)
+            return k
+        }
     }
+    private static let makeLock = NSLock()
 
     private static func write(_ data: Data, to url: URL) throws {
         #if os(iOS)
@@ -70,7 +82,7 @@ nonisolated enum SecureEnclaveVault {
         return ephemeral.publicKey.x963Representation + box.combined!
     }
 
-    /// Opens inside the chip. With the presence lock, the system asks for Face ID / Touch ID / passcode.
+    /// Opens inside the chip. With the presence lock, the system asks for Face ID / Touch ID.
     static func open(_ sealed: Data, lock: Lock, reason: String? = nil, context given: LAContext? = nil) throws -> Data {
         guard sealed.count > 65 + 28 else { throw CocoaError(.coderReadCorrupt) }
         // A context that has already been through Touch ID / Face ID isn't asked again
@@ -99,6 +111,15 @@ nonisolated enum SecureEnclaveVault {
     }
 
     static func exists(_ name: String) -> Bool { FileManager.default.fileExists(atPath: fileURL(name).path) }
+
+    /// "Erase everything": every sealed secret and both key handles go.
+    static func eraseAll() {
+        let folder = EncryptedFile.folder
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        for name in names where name.hasSuffix(".se") || name.hasSuffix(".handle") {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        }
+    }
 
     /// A short check that sealing and opening work on this device (no prompt).
     static func selfTest() -> Bool {

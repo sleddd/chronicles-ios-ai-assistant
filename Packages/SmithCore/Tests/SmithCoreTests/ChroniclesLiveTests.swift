@@ -77,6 +77,8 @@ final class FakeChronicles: ChroniclesTransport, @unchecked Sendable {
         }
         guard token == String(repeating: "a", count: 44) else { return HTTPResponse(status: 401, body: ["error": "Invalid session"]) }
         if mode == "rekey" { return HTTPResponse(status: 409, body: ["error": "Chronicles is moving your journal to a new key. Try again once it has finished."]) }
+        // "noDoses": the dose list fails (a refresh that gets part way and stops)
+        if mode == "noDoses", p == "/api/doses/all" { return HTTPResponse(status: 500, body: ["error": "busy"]) }
         if mode == "limit", method == "POST", path.split(separator: "?").first == "/api/entries" {
             return HTTPResponse(status: 429, body: ["error": "The Chronicles AI app has added as many entries as it may in a day"])
         }
@@ -100,7 +102,7 @@ final class FakeChronicles: ChroniclesTransport, @unchecked Sendable {
             entries[id] = .object(row); created.append(id)
             return HTTPResponse(status: 201, body: .object(row))
         case ("GET", "/api/topics"):
-            let names = [1: "Task", 2: "Journal", 3: "Meals", 4: "Medication", 5: "Habits", 6: "Therapy notes", 7: "Idea", 8: "Events", 9: "Priorities", 11: "Wins", 12: "Shopping list", 13: "Exercise Routine", 14: "Exercise", 15: "Media"]
+            let names = [1: "Task", 2: "Journal", 3: "Meals", 4: "Medication", 5: "Habits", 6: "Therapy notes", 7: "Idea", 8: "Events", 9: "Priorities", 11: "Wins", 12: "Shopping list", 13: "Exercise Routine", 14: "Exercise", 15: "Media", 16: "Goal", 17: "Milestone", 18: "Smith changes"]
             return HTTPResponse(status: 200, body: .array(try names.sorted { $0.key < $1.key }.map { id, name in
                 let s = try ChroniclesCrypto.sealRecord(kind: "topic", id: String(id), record: ["name": .string(name), "icon": .null], key: mk)
                 return ["id": .number(Double(id)), "payload": .string(s.payload), "iv": .string(s.iv), "color": .null]
@@ -223,8 +225,8 @@ func seededServer() throws -> FakeChronicles {
         #expect(r.anthropicKey == "sk-ant-TEST-KEY")
         // Chronicles' home city, for the weather
         #expect(r.homePlace == HomePlace(name: "Portland", latitude: 45.52, longitude: -122.68, timezone: "America/Los_Angeles"))
-        #expect(ChroniclesLiveSync.anthropicKey(["enabled": false, "provider": "anthropic", "apiKey": "k"]) == nil)
-        #expect(ChroniclesLiveSync.anthropicKey(["enabled": true, "provider": "openai", "apiKey": "k"]) == nil)
+        #expect(ChroniclesAI.from(["enabled": false, "provider": "anthropic", "apiKey": "k"]) == nil)
+        #expect(ChroniclesAI.from(["enabled": true, "provider": "openai", "model": "m", "apiKey": "k"])?.provider != .anthropic)
         // Journal text only as transient entries for the on-device summary; the hidden one never arrives
         #expect(r.journal.map(\.id) == ["20"])
         let json = String(data: try JSONEncoder().encode(r.snapshot), encoding: .utf8)!

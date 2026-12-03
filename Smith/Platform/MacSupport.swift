@@ -5,6 +5,7 @@ import Carbon.HIToolbox
 import ServiceManagement
 import Speech
 import AVFoundation
+import SmithCore
 
 /// The floating, borderless glass panel (about 420 × 640) opened by the hotkey or the menu bar orb.
 @MainActor
@@ -113,7 +114,7 @@ final class WakeWatcher {
     private var handledDay: String?
 
     private func check() {
-        let today = Self.todayKey()
+        let today = Day.key()
         guard handledDay != today, lastGreetingDay?() != today, Calendar.current.component(.hour, from: Date()) >= 4,
               !Self.screenIsLocked else { return }
         // Marked only when the greeting really started: locked this time, it gets another chance
@@ -126,47 +127,95 @@ final class WakeWatcher {
     static var screenIsLocked: Bool {
         (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool ?? false
     }
-
-    static func todayKey() -> String {
-        let c = Calendar.current.dateComponents([.year, .month, .day], from: Date())
-        return String(format: "%04d-%02d-%02d", c.year!, c.month!, c.day!)
-    }
 }
 
 /// Optional: Smith's own "Hey Smith" listener while he's in the menu bar.
 /// Audio is handled on the Mac; nothing is sent until the phrase is heard.
+///
+/// It has the microphone only while Smith himself is neither listening nor speaking
+/// (`hold` and `release`, from VoiceIO.onBusyChanged): two recognizers on one microphone
+/// would hear each other's turn, and it would hear Smith's own voice.
 @MainActor
 final class WakeWordListener {
     static let shared = WakeWordListener()
-    private let engine = AVAudioEngine()
+    private let mic = MicInput()
     private var task: SFSpeechRecognitionTask?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
     private var restartTimer: Timer?
+    /// Switched on. The microphone may still be let go for now (see `held`).
     private(set) var isRunning = false
+    /// Smith is listening or speaking: the microphone is his until he is idle again.
+    private var held = false
+    private var resumeTask: Task<Void, Never>?
     private var pausedUntil: Date?
     private var fired = false
     private var waitAfterWake: Timer?
+    /// Each `start` and `stop`, so a permission answer that arrives late starts nothing.
+    private var starts = 0
+    /// Failures in a row, each making the wait before the next try longer.
+    private var failures = 0
+    /// Why "Hey Smith" isn't listening, when it should be (for Settings to show).
+    private(set) var problem: String?
     /// Called with whatever was said after "Hey Smith" (may be empty).
     var onWake: ((String) -> Void)?
 
     func start() {
-        guard !isRunning, let recognizer, recognizer.supportsOnDeviceRecognition else { return }
+        guard !isRunning else { return }
+        // Speech stays on the Mac, or it isn't listened to at all
+        guard let recognizer, recognizer.supportsOnDeviceRecognition else {
+            problem = "On-device speech recognition isn't available on this Mac, so “Hey Smith” can't listen."
+            return
+        }
         if let pausedUntil, pausedUntil > Date() { return }
         isRunning = true
-        begin()
+        failures = 0
+        starts += 1
+        let mine = starts
+        Task {
+            // Asked (once) or simply read: without both, the engine would be restarted for ever to no end
+            let speech = await VoiceIO.authorizeSpeech()
+            let microphone = speech ? await AVAudioApplication.requestRecordPermission() : false
+            guard self.starts == mine, self.isRunning else { return }
+            guard speech, microphone else {
+                self.isRunning = false
+                self.problem = speech ? "The microphone is off for Smith (System Settings → Privacy & Security → Microphone), so “Hey Smith” can't listen."
+                    : "Speech Recognition is off for Smith (System Settings → Privacy & Security), so “Hey Smith” can't listen."
+                return
+            }
+            self.problem = nil
+            self.begin()
+        }
     }
 
     func stop() {
         isRunning = false
-        round += 1
-        restartTimer?.invalidate()
-        // Stopped just after the phrase was heard: nothing is handed over a moment later
-        waitAfterWake?.invalidate(); waitAfterWake = nil
-        task?.cancel(); task = nil
-        request?.endAudio(); request = nil
-        if engine.isRunning { engine.stop() }
-        engine.inputNode.removeTap(onBus: 0)
+        starts += 1
+        resumeTask?.cancel(); resumeTask = nil
+        teardown()
+    }
+
+    /// Smith is about to listen or speak: the microphone is let go, and a phrase heard
+    /// a moment ago is not handed over on top of what they are now saying.
+    func hold() {
+        guard !held else { return }
+        held = true
+        resumeTask?.cancel(); resumeTask = nil
+        teardown()
+    }
+
+    /// Smith is idle again. After a short wait (a reply is often followed at once by
+    /// listening), the phrase is listened for again.
+    func release() {
+        guard held else { return }
+        held = false
+        resumeTask?.cancel()
+        resumeTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled, let self else { return }
+            self.resumeTask = nil
+            self.begin()
+        }
     }
 
     func pause(hours: Double = 1) {
@@ -189,65 +238,92 @@ final class WakeWordListener {
     /// cancel the next, restarting the microphone over and over.
     private var round = 0
 
+    /// The microphone and the recognizer let go. Whether it is switched on is untouched.
+    private func teardown() {
+        round += 1   // whatever the old request still reports is ignored
+        restartTimer?.invalidate(); restartTimer = nil
+        // Stopped just after the phrase was heard: nothing is handed over a moment later
+        waitAfterWake?.invalidate(); waitAfterWake = nil
+        task?.cancel(); task = nil
+        request?.endAudio(); request = nil
+        mic.stop()
+    }
+
+    /// A fresh request on the microphone, replacing any there was. Nothing while it is
+    /// switched off or held.
     private func begin() {
-        guard isRunning, let recognizer else { return }
-        round += 1
+        guard isRunning, !held, let recognizer else { return }
+        teardown()
         let mine = round
         let req = SFSpeechAudioBufferRecognitionRequest()
         req.requiresOnDeviceRecognition = true
         req.shouldReportPartialResults = true
         req.contextualStrings = ["Hey Smith", "Smith"]
+        do {
+            try mic.start(bufferSize: 2048, block: VoiceIO.tap(req) { @Sendable _ in })
+        } catch {
+            let none = (error as? MicInput.Problem) == .noMicrophone
+            retryLater(why: none ? "“Hey Smith” can't find a microphone." : "“Hey Smith” couldn't start the microphone.")
+            return
+        }
         request = req
-        let input = engine.inputNode
-        let inputFormat = input.outputFormat(forBus: 0)
-        // No microphone: a tap with an empty format would stop the app
-        guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else { isRunning = false; return }
-        input.removeTap(onBus: 0)
-        input.installTap(onBus: 0, bufferSize: 2048, format: input.outputFormat(forBus: 0), block: VoiceIO.tap(req) { @Sendable _ in })
-        engine.prepare()
-        try? engine.start()
         fired = false
         task = recognizer.recognitionTask(with: req, resultHandler: VoiceIO.results { @Sendable [weak self] transcript, _, failed in
             Task { @MainActor in
                 guard let self, self.round == mine, self.isRunning else { return }
-                if let text = transcript?.lowercased(),
-                   let r = text.range(of: "hey smith", options: .backwards) ?? text.range(of: "hi smith", options: .backwards) {
-                    let after = String(text[r.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
-                    self.fired = true
-                    // Give them a moment to finish the sentence, then hand it over.
-                    self.waitAfterWake?.invalidate()
-                    self.waitAfterWake = Timer.scheduledTimer(withTimeInterval: 1.4, repeats: false) { _ in
-                        Task { @MainActor in
-                            self.stop()
-                            self.onWake?(after)
+                if let text = transcript?.lowercased() {
+                    // Words are arriving: it works
+                    if !text.isEmpty { self.failures = 0; self.problem = nil }
+                    if let r = text.range(of: "hey smith", options: .backwards) ?? text.range(of: "hi smith", options: .backwards) {
+                        let after = String(text[r.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+                        self.fired = true
+                        // Give them a moment to finish the sentence, then hand it over.
+                        self.waitAfterWake?.invalidate()
+                        self.waitAfterWake = Timer.scheduledTimer(withTimeInterval: 1.4, repeats: false) { _ in
+                            Task { @MainActor in
+                                // Stopped or held meanwhile (the timer was dropped, or this is a later round): nothing is handed over
+                                guard self.round == mine, self.isRunning else { return }
+                                self.stop()
+                                self.onWake?(after)
+                            }
                         }
                     }
                 }
-                if failed != nil && !self.fired {
-                    // A real failure: start again after a breath, not in a tight loop
+                guard let failed, !self.fired else { return }
+                if failed.isNoSpeech {
+                    // An ordinary silence ended the request: start again after a breath, not in a tight loop
                     self.round += 1
+                    let next = self.round
                     try? await Task.sleep(for: .seconds(1))
-                    if self.round == mine + 1, self.isRunning { self.recycle() }
+                    if self.round == next { self.begin() }
+                } else {
+                    self.retryLater(why: "“Hey Smith” couldn't listen. Apple said: \(failed.text) (\(failed.code))")
                 }
             }
         })
         // Recycle the recognizer regularly so it doesn't build up a long transcript.
-        restartTimer?.invalidate()
         restartTimer = Timer.scheduledTimer(withTimeInterval: 45, repeats: false) { _ in
             Task { @MainActor in
                 let me = WakeWordListener.shared
-                if me.round == mine, !me.fired { me.recycle() }
+                if me.round == mine, !me.fired { me.begin() }
             }
         }
     }
 
-    private func recycle() {
-        round += 1   // whatever the old request still reports is ignored
-        task?.cancel(); task = nil
-        request?.endAudio(); request = nil
-        if engine.isRunning { engine.stop() }
-        engine.inputNode.removeTap(onBus: 0)
-        if isRunning { begin() }
+    /// Something is wrong (no microphone, speech-to-text failing): let go, and try again
+    /// after a wait that doubles each time, up to a minute, instead of every second.
+    private func retryLater(why: String) {
+        teardown()
+        failures += 1
+        problem = why
+        let wait = min(60, pow(2, Double(min(failures, 6))))
+        let mine = round
+        restartTimer = Timer.scheduledTimer(withTimeInterval: wait, repeats: false) { _ in
+            Task { @MainActor in
+                let me = WakeWordListener.shared
+                if me.round == mine { me.begin() }
+            }
+        }
     }
 }
 #endif

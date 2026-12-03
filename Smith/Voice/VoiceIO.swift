@@ -3,7 +3,13 @@ import AVFoundation
 import Speech
 import Observation
 
-/// Listening (on-device speech recognition) and speaking (Apple voices).
+/// Listening (on-device speech recognition) and speaking (Apple voices, or ElevenLabs).
+///
+/// This file holds what shares `state`: listening, the speech queue with its two
+/// back-ends, and the audio session. Beside it:
+///  - MicInput.swift: the microphone engine and its tap
+///  - SpeechCapture.swift: what Apple's audio and speech threads call into
+///  - VoiceText.swift: text in and out of speech, and the list of voices
 @MainActor @Observable
 final class VoiceIO: NSObject {
     enum State: Equatable { case idle, listening, speaking }
@@ -13,7 +19,7 @@ final class VoiceIO: NSObject {
     private(set) var partialTranscript = ""
     private(set) var permissionProblem: String?
 
-    private let engine = AVAudioEngine()
+    private let mic = MicInput()
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
     private let recognizer = SFSpeechRecognizer(locale: Locale.current) ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
@@ -26,6 +32,29 @@ final class VoiceIO: NSObject {
     var rate: Float = 0.5
     /// Seconds of silence before Smith decides you're done. 0 = wait until you tap.
     var pauseWait: Double = 3
+
+    // MARK: what the owner is told
+
+    /// True when Smith starts to listen or speak (before the microphone is taken), false
+    /// once he is idle again. The Mac's "Hey Smith" listener lets go of the microphone meanwhile.
+    @ObservationIgnored var onBusyChanged: ((Bool) -> Void)?
+    /// A call, Siri or an alarm cut in, or the headphones went away while Smith was speaking:
+    /// he has stopped, and a conversation that was going back and forth is over.
+    @ObservationIgnored var onInterrupted: (() -> Void)?
+    /// Listening was cancelled from outside (`cancelListening`), so `listen`'s `done` will never be called.
+    @ObservationIgnored var onListenCancelled: (() -> Void)?
+
+    @ObservationIgnored private var saidBusy = false
+    private func reportBusy(_ busy: Bool) {
+        guard busy != saidBusy else { return }
+        saidBusy = busy
+        onBusyChanged?(busy)
+    }
+
+    private func become(_ new: State) {
+        state = new
+        reportBusy(new != .idle)
+    }
 
     override init() {
         super.init()
@@ -44,14 +73,6 @@ final class VoiceIO: NSObject {
 
     // MARK: listening
 
-    /// The microphone feeds whichever recognition request is current, so a new
-    /// one can take over mid-sentence without stopping the microphone.
-    nonisolated final class RequestBox: @unchecked Sendable {
-        private let lock = NSLock()
-        private var request: SFSpeechAudioBufferRecognitionRequest?
-        func set(_ r: SFSpeechAudioBufferRecognitionRequest?) { lock.withLock { request = r } }
-        func append(_ b: AVAudioPCMBuffer) { lock.withLock { request?.append(b) } }
-    }
     private let box = RequestBox()
     /// What was heard in earlier pieces of this turn (Apple's recognizer ends a
     /// piece after about a minute, or at a long pause; the next piece carries on).
@@ -64,6 +85,10 @@ final class VoiceIO: NSObject {
     private var failuresInARow = 0
     /// The loudest the microphone got this turn, to tell "you didn't speak" from "no sound arrives".
     private var peakLevel: Float = 0
+    /// When listening last began (the microphone often changes in its first moment).
+    private var listenStarted = Date.distantPast
+    /// Times the microphone was put back after it changed just as listening began.
+    private var inputRestarts = 0
 
     /// Listens until you pause (your pause setting) or tap the orb, however long
     /// you talk, then calls `done` with everything that was said.
@@ -77,10 +102,13 @@ final class VoiceIO: NSObject {
             permissionProblem = "On-device speech recognition isn't available for this device's language, so Smith can't listen. You can still type."
             return
         }
-        cancelListening()
+        stopListening()
         onFinal = done
         partialTranscript = ""
-        committed = ""; pieceText = ""; restarts = 0; failuresInARow = 0; peakLevel = 0
+        committed = ""; pieceText = ""; restarts = 0; failuresInARow = 0; peakLevel = 0; inputRestarts = 0
+
+        // Said before the microphone is taken, so nothing else of Smith's is still on it
+        reportBusy(true)
 
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
@@ -88,21 +116,26 @@ final class VoiceIO: NSObject {
         try? session.setActive(true, options: .notifyOthersOnDeactivation)
         #endif
 
-        let input = engine.inputNode
-        let format = input.outputFormat(forBus: 0)
-        // No microphone (or it was unplugged): installing a tap with an empty format stops the app
-        guard format.sampleRate > 0, format.channelCount > 0 else { permissionProblem = "Smith can't find a microphone."; return }
-        input.removeTap(onBus: 0)
-        input.installTap(onBus: 0, bufferSize: 1024, format: format,
-                         block: Self.tap(box) { @Sendable [weak self] lvl in
-                             Task { @MainActor in self?.level = lvl; if let s = self, lvl > s.peakLevel { s.peakLevel = lvl } }
-                         })
-        engine.prepare()
-        do { try engine.start() } catch { permissionProblem = "Couldn't start the microphone."; return }
-        state = .listening
+        do {
+            try startMicrophone()
+        } catch {
+            permissionProblem = (error as? MicInput.Problem) == .noMicrophone ? "Smith can't find a microphone." : "Couldn't start the microphone."
+            onFinal = nil
+            reportBusy(false)
+            releaseSessionWhenIdle()
+            return
+        }
+        become(.listening)
         listenStarted = Date()
         startPiece()
         restartSilenceTimer(initial: true)
+    }
+
+    /// The tap (in the input's format as it is now) and the engine.
+    private func startMicrophone() throws {
+        try mic.start(bufferSize: 1024, block: Self.tap(box) { @Sendable [weak self] lvl in
+            Task { @MainActor in self?.level = lvl; if let s = self, lvl > s.peakLevel { s.peakLevel = lvl } }
+        })
     }
 
     /// A new recognition request, fed by the same microphone.
@@ -130,12 +163,7 @@ final class VoiceIO: NSObject {
         if let failure, !failure.isNoSpeech, (text ?? "").isEmpty, pieceText.isEmpty {
             failuresInARow += 1
             if failuresInARow >= 3 {
-                let heardSoFar = committed
-                cancelListening()
-                permissionProblem = Self.explain(failure)
-                let callback = onFinal
-                onFinal = nil
-                callback?(heardSoFar)
+                deliver(committed, problem: Self.explain(failure))
                 return
             }
         }
@@ -152,19 +180,17 @@ final class VoiceIO: NSObject {
         // The piece ended (time limit, a long pause, or an error) while you may still be
         // talking: keep its words and carry straight on. Only your pause or a tap ends the turn.
         if isFinal || failed {
-            committed = Self.join(committed, pieceText)
-            pieceText = ""
-            partialTranscript = committed
+            commitPiece()
             restarts += 1
             if restarts < 200 { startPiece() } else { finishListening() }
         }
     }
 
-    static func join(_ a: String, _ b: String) -> String {
-        let a = a.trimmingCharacters(in: .whitespaces), b = b.trimmingCharacters(in: .whitespaces)
-        if a.isEmpty { return b }
-        if b.isEmpty { return a }
-        return a + " " + b
+    /// The current piece's words join what was heard before it.
+    private func commitPiece() {
+        committed = Self.join(committed, pieceText)
+        pieceText = ""
+        partialTranscript = committed
     }
 
     private func restartSilenceTimer(initial: Bool = false) {
@@ -177,97 +203,69 @@ final class VoiceIO: NSObject {
         }
     }
 
+    /// Your pause or a tap: listening ends, and `done` gets everything that was said.
     func finishListening() {
         guard state == .listening else { return }
         let text = Self.join(committed, pieceText).trimmingCharacters(in: .whitespacesAndNewlines)
         let silentMic = text.isEmpty && peakLevel < 0.002 && Date().timeIntervalSince(listenStarted) > 3
-        cancelListening()
-        if silentMic { permissionProblem = Self.noSoundMessage }
+        deliver(text, problem: silentMic ? Self.noSoundMessage : nil)
+    }
+
+    /// Listening ends here and `done` is called, once, with what was heard.
+    private func deliver(_ text: String, problem: String? = nil) {
+        stopListening()
+        if let problem { permissionProblem = problem }
         let callback = onFinal
         onFinal = nil
         callback?(text)
     }
 
+    /// Stops listening without handing anything over: `done` is never called. (Take
+    /// `partialTranscript` first to keep what was said.)
     func cancelListening() {
+        let wasListening = state == .listening
+        stopListening()
+        let waiting = onFinal != nil
+        onFinal = nil
+        if wasListening, waiting { onListenCancelled?() }
+    }
+
+    /// The microphone and the recognizer let go; who was waiting for the words is untouched.
+    private func stopListening() {
         silenceTimer?.invalidate()
         box.set(nil)
         task?.cancel(); task = nil
         request?.endAudio(); request = nil
-        if engine.isRunning { engine.stop() }
-        engine.inputNode.removeTap(onBus: 0)
-        if state == .listening { state = .idle }
+        mic.stop()
+        if state == .listening { become(.idle) }
         level = 0
         releaseSessionWhenIdle()
     }
 
-    // Apple calls these from its own audio and speech threads, so they're built
-    // outside the main actor (otherwise Swift stops the app with a queue assertion).
-
-    nonisolated static func authorizeSpeech() async -> Bool {
-        await withCheckedContinuation { c in
-            SFSpeechRecognizer.requestAuthorization { c.resume(returning: $0 == .authorized) }
+    /// The input changed under the engine, which stops itself when that happens.
+    private func inputChanged() {
+        guard state == .listening else { return }
+        // Well into listening: it ends here, with what was heard kept and sent
+        guard Date().timeIntervalSince(listenStarted) <= 2 else { finishListening(); return }
+        // In the first moment the change is usually the start itself (headphones switching
+        // to their microphone). Still running on the same format: nothing happened.
+        guard !mic.isCurrent else { return }
+        // Otherwise the engine has stopped and the tap's format is stale: both are put
+        // back, so the microphone is never dead while the screen says "listening"
+        inputRestarts += 1
+        box.set(nil)
+        var restarted = false
+        if inputRestarts <= 3 {
+            do { try startMicrophone(); restarted = true } catch {}
         }
-    }
-
-    nonisolated static func tap(_ box: RequestBox, level: @escaping @Sendable (Float) -> Void) -> AVAudioNodeTapBlock {
-        { buffer, _ in
-            box.append(buffer)
-            level(rms(buffer))
+        guard restarted else {
+            deliver(Self.join(committed, pieceText).trimmingCharacters(in: .whitespacesAndNewlines),
+                    problem: "The microphone changed and Smith couldn't pick it up again. Tap to try again.")
+            return
         }
-    }
-
-    nonisolated static func tap(_ req: SFSpeechAudioBufferRecognitionRequest,
-                                level: @escaping @Sendable (Float) -> Void) -> AVAudioNodeTapBlock {
-        { buffer, _ in
-            req.append(buffer)
-            level(rms(buffer))
-        }
-    }
-
-    /// Why a recognition piece failed, as Apple put it.
-    struct Failure: Sendable {
-        let domain: String
-        let code: Int
-        let text: String
-        /// "No speech detected": an ordinary pause, not a fault.
-        var isNoSpeech: Bool { domain == "kAFAssistantErrorDomain" && code == 1110 }
-    }
-
-    /// (transcript or nil, is final, the failure if it failed)
-    nonisolated static func results(_ handle: @escaping @Sendable (String?, Bool, Failure?) -> Void)
-        -> @Sendable (SFSpeechRecognitionResult?, Error?) -> Void {
-        { result, error in
-            if let result { handle(result.bestTranscription.formattedString, result.isFinal, nil) }
-            else if let error {
-                let e = error as NSError
-                handle(nil, false, Failure(domain: e.domain, code: e.code, text: e.localizedDescription))
-            } else { handle(nil, false, nil) }
-        }
-    }
-
-    /// What to show when speech-to-text keeps failing: where to look, and Apple's own words.
-    static func explain(_ f: Failure) -> String {
-        #if os(iOS)
-        let where_ = "Check that Dictation is on (Settings → General → Keyboard → Enable Dictation) and that Smith is allowed Speech Recognition (Settings → Privacy & Security)."
-        #else
-        let where_ = "Check that Dictation is on (System Settings → Keyboard → Dictation) and that Smith is allowed Speech Recognition (System Settings → Privacy & Security)."
-        #endif
-        return "Smith couldn't turn your speech into text. \(where_) Apple said: \(f.text) (\(f.code))"
-    }
-
-    #if os(iOS)
-    static let noSoundMessage = "Smith didn't pick up any sound from the microphone. Check that Smith is allowed the Microphone (Settings → Privacy & Security) and that nothing is covering it."
-    #else
-    static let noSoundMessage = "Smith didn't pick up any sound from the microphone. Check that Smith is allowed the Microphone and the right input is chosen and not muted (System Settings → Sound → Input)."
-    #endif
-
-    nonisolated static func rms(_ buffer: AVAudioPCMBuffer) -> Float {
-        guard let data = buffer.floatChannelData?[0] else { return 0 }
-        let n = Int(buffer.frameLength)
-        guard n > 0 else { return 0 }
-        var sum: Float = 0
-        for i in 0..<n { sum += data[i] * data[i] }
-        return min(1, sqrt(sum / Float(n)) * 12)
+        // A fresh request for the new format (the old one's words are kept)
+        commitPiece()
+        startPiece()
     }
 
     // MARK: speaking
@@ -287,10 +285,9 @@ final class VoiceIO: NSObject {
     /// Smith's voice, set from Settings.
     var smithVoice: Speaker = .apple(nil)
 
-    /// Sentences waiting to be spoken. While one piece plays, the next
-    /// sentences gather here and are spoken together, so the voice keeps its
-    /// natural rise and fall instead of resetting at every full stop.
-    /// What's waiting to be said, each with its subtitle ("show this now").
+    /// Sentences waiting to be spoken, each with its subtitle ("show this now"). While
+    /// one piece plays, the next sentences gather here and are spoken together, so the
+    /// voice keeps its natural rise and fall instead of resetting at every full stop.
     private struct Piece { let text: String; let show: Subtitle? }
     private var pending: [Piece] = []
     /// Shows for each Apple utterance, keyed by the utterance.
@@ -316,15 +313,6 @@ final class VoiceIO: NSObject {
     /// The first piece is shorter, so the voice starts quickly.
     static let firstPieceLimit = 200
 
-    /// Splits text into sentences (and lines), keeping each sentence's punctuation.
-    static func sentences(_ text: String) -> [String] {
-        var out: [String] = []
-        text.enumerateSubstrings(in: text.startIndex..., options: [.bySentences, .localized]) { sub, _, _, _ in
-            if let t = sub?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty { out.append(t) }
-        }
-        return out.isEmpty ? [text] : out
-    }
-
     // ElevenLabs: one request at a time (more and it answers 429), audio played in order
     private var elevenFetching = false
     private var fetchTask: Task<Void, Never>?
@@ -337,6 +325,13 @@ final class VoiceIO: NSObject {
     private var elevenDownUntil = Date.distantPast
     private var generation = 0
     private(set) var lastVoiceError: String?
+    /// The utterances handed to the synthesizer and not yet finished or stopped. A
+    /// "finished" that arrives late, for speech already stopped, is not counted
+    /// against whatever is being said now.
+    private var liveUtterances: Set<ObjectIdentifier> = []
+    /// The same for ElevenLabs audio: players started and not yet finished or stopped.
+    private var livePlayers: Set<ObjectIdentifier> = []
+
     #if DEBUG
     /// Debug: shows the listening state with this transcript (for screenshots).
     func fakeListening(_ text: String) { state = .listening; partialTranscript = text }
@@ -368,7 +363,7 @@ final class VoiceIO: NSObject {
         let parts = clean.count > Self.firstPieceLimit ? Self.sentences(clean) : [clean]
         for (i, part) in parts.enumerated() { pending.append(Piece(text: part, show: i == 0 ? show : nil)) }
         if let show { safetyNet(show) }
-        state = .speaking
+        become(.speaking)
         guard inFlight == 0, gatherTask == nil else { return }
         // A short gather at the start lets the first two sentences flow together.
         gatherTask = Task { [weak self] in
@@ -392,15 +387,6 @@ final class VoiceIO: NSObject {
             }
             show.fire()
         }
-    }
-
-    private func prepareSession() {
-        #if os(iOS)
-        if inFlight == 0 {
-            try? AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .spokenAudio, options: [.defaultToSpeaker, .duckOthers])
-            try? AVAudioSession.sharedInstance().setActive(true)
-        }
-        #endif
     }
 
     /// The next piece: whole sentences up to about `pieceLimit` characters (at least one).
@@ -454,6 +440,8 @@ final class VoiceIO: NSObject {
         if case .apple(let id) = pendingVoice { speakWithApple(text, voiceID: id, shows: shows) } else { speakWithApple(text, voiceID: nil, shows: shows) }
     }
 
+    // Back-end 1: Apple's voices
+
     private func speakWithApple(_ text: String, voiceID: String?, shows: [Subtitle] = []) {
         prepareSession()
         let u = AVSpeechUtterance(string: text)
@@ -470,21 +458,16 @@ final class VoiceIO: NSObject {
         synth.speak(u)
     }
 
-    /// The utterances handed to the synthesizer and not yet finished or stopped. A
-    /// "finished" that arrives late, for speech already stopped, is not counted
-    /// against whatever is being said now.
-    private var liveUtterances: Set<ObjectIdentifier> = []
-    /// The same for ElevenLabs audio: players started and not yet finished or stopped.
-    private var livePlayers: Set<ObjectIdentifier> = []
-    /// When listening last began (a microphone change in its first moment is the start itself).
-    private var listenStarted = Date.distantPast
+    // Back-end 2: ElevenLabs audio, played in order
 
     private func playNext() {
         guard player?.isPlaying != true, !audioQueue.isEmpty else { return }
         let (data, shows) = audioQueue.removeFirst()
         // The text appears as its audio starts
         defer { shows.forEach { $0.fire() } }
-        guard let p = try? AVAudioPlayer(data: data) else { note("player failed"); utteranceEnded(); return }
+        // Audio that can't be opened: no "finished" will ever arrive for it, so move on to
+        // whatever is queued behind it rather than leave that waiting for good
+        guard let p = try? AVAudioPlayer(data: data) else { note("player failed"); elevenPieceEnded(); return }
         p.delegate = self
         p.isMeteringEnabled = true
         p.enableRate = true
@@ -541,9 +524,29 @@ final class VoiceIO: NSObject {
         elevenFetching = false
         spokenSoFar = ""
         inFlight = 0
-        if state == .speaking { state = .idle }
+        if state == .speaking { become(.idle) }
         level = 0
         releaseSessionWhenIdle()
+    }
+
+    /// Hear a voice (Settings), or a letter in Henry's voice.
+    func preview(_ voice: Speaker, text: String) {
+        stopSpeaking()
+        speak(text, as: voice)
+    }
+
+    // MARK: the audio session, and what cuts in
+
+    /// iPad: speaking uses the playback category, which goes to whatever they are
+    /// listening on (Bluetooth or wired headphones, else the speaker). The listening
+    /// category would send it to the built-in speaker unless told otherwise.
+    private func prepareSession() {
+        #if os(iOS)
+        if inFlight == 0 {
+            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+            try? AVAudioSession.sharedInstance().setActive(true)
+        }
+        #endif
     }
 
     /// iPad: once Smith has been quiet for a moment, the audio session is given back,
@@ -554,7 +557,7 @@ final class VoiceIO: NSObject {
         releaseTask?.cancel()
         releaseTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(1.5))
-            guard !Task.isCancelled, let self, self.state == .idle, !self.engine.isRunning, self.inFlight == 0 else { return }
+            guard !Task.isCancelled, let self, self.state == .idle, !self.mic.isRunning, self.inFlight == 0 else { return }
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
         #endif
@@ -569,78 +572,41 @@ final class VoiceIO: NSObject {
         center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
             let began = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.began.rawValue
             guard began else { return }
-            // What they had said so far is kept and sent, not thrown away
-            MainActor.assumeIsolated { self?.stopSpeaking(); self?.finishListening() }
+            MainActor.assumeIsolated { self?.interrupted() }
+        }
+        // Headphones unplugged or switched off mid-reply: what Smith was saying (doses,
+        // bills) must not carry on out loud through the speaker
+        center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
+            let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt).flatMap { AVAudioSession.RouteChangeReason(rawValue: $0) }
+            guard reason == .oldDeviceUnavailable else { return }
+            // Only a private route (headphones, Bluetooth, a car) giving way to the device's
+            // own speaker: a change from one private route to another is left alone
+            let builtIn: Set<AVAudioSession.Port> = [.builtInSpeaker, .builtInReceiver]
+            let before = (note.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription)?.outputs ?? []
+            let now = AVAudioSession.sharedInstance().currentRoute.outputs
+            let wasPrivate = before.contains { !builtIn.contains($0.portType) }
+            let isPrivate = now.contains { !builtIn.contains($0.portType) }
+            guard wasPrivate, !isPrivate else { return }
+            MainActor.assumeIsolated { self?.outputWentAway() }
         }
         #endif
-        center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated {
-                // The input changed mid-sentence: the tap's format is stale, so listening ends here
-                // Starting to listen changes the audio route by itself (headphones switching
-                // to their microphone): that first moment is not a change to act on.
-                guard let self, self.state == .listening, Date().timeIntervalSince(self.listenStarted) > 2 else { return }
-                // Later: the tap no longer matches the input, so listening ends, with what was heard kept
-                self.finishListening()
-            }
+        center.addObserver(forName: .AVAudioEngineConfigurationChange, object: mic.engine, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.inputChanged() }
         }
     }
 
-    /// Emotes in asterisks → ElevenLabs audio tags, which the v4 models perform:
-    /// *laughs* → [laughs], *sighs* → [sighs]. A few become how to say it (*grins* → [playfully]).
-    static func withAudioTags(_ s: String) -> String {
-        let delivery: [String: String] = [
-            "smiles": "warmly", "smiling": "warmly", "grins": "playfully", "grinning": "playfully",
-            "beams": "happily", "beaming": "happily", "laughs softly": "chuckles", "laughing": "laughs",
-            "giggles": "giggles", "winces": "wincing", "rolls eyes": "playfully exasperated",
-        ]
-        var out = ""
-        // **bold** is emphasis, not an emote: its words are said
-        let s = s.replacingOccurrences(of: "**", with: "")
-        var rest = Substring(s)
-        while let r = rest.range(of: #"\*[^*\n]{1,40}\*"#, options: .regularExpression) {
-            out += rest[..<r.lowerBound]
-            let cue = rest[r].dropFirst().dropLast().trimmingCharacters(in: .whitespaces).lowercased()
-            let tag = delivery[cue] ?? cue
-            // Only words make a tag (nothing that could be read out as something else)
-            if tag.range(of: #"^[a-z][a-z ,'-]{2,38}$"#, options: .regularExpression) != nil { out += "[\(tag)] " }
-            rest = rest[r.upperBound...]
-        }
-        return (out + rest).replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression)
-    }
-
-    static func speakable(_ s: String) -> String {
-        // **bold** keeps its words; an *emote* is on one line (two "* " bullets are not one)
-        var t = s.replacingOccurrences(of: "**", with: "")
-        t = t.replacingOccurrences(of: #"\*[^*\n]{1,60}\*"#, with: "", options: .regularExpression)
-        t = t.replacingOccurrences(of: #"[#*_`>]"#, with: "", options: .regularExpression)
-        t = t.unicodeScalars.filter { !$0.properties.isEmojiPresentation }.map(String.init).joined()
-        return t.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    /// Premium, then Enhanced, then any voice in the current language.
-    static func bestDefaultVoice() -> AVSpeechSynthesisVoice? {
-        let lang = AVSpeechSynthesisVoice.currentLanguageCode()
-        let voices = AVSpeechSynthesisVoice.speechVoices().filter { $0.language == lang }
-        return voices.first { $0.quality == .premium } ?? voices.first { $0.quality == .enhanced } ?? AVSpeechSynthesisVoice(language: lang)
-    }
-
-    /// Listing and sorting every installed voice is slow, and Settings asks on every
-    /// redraw: the list is kept for a minute (long enough to type, short enough to
-    /// notice a voice downloaded in System Settings).
-    static var choosableVoices: [AVSpeechSynthesisVoice] {
-        if let c = voiceCache, Date().timeIntervalSince(c.at) < 60 { return c.voices }
-        let voices = AVSpeechSynthesisVoice.speechVoices()
-            .filter { $0.language.hasPrefix(String(AVSpeechSynthesisVoice.currentLanguageCode().prefix(2))) }
-            .sorted { ($0.quality.rawValue, $0.name) > ($1.quality.rawValue, $1.name) }
-        voiceCache = (Date(), voices)
-        return voices
-    }
-    private static var voiceCache: (at: Date, voices: [AVSpeechSynthesisVoice])?
-
-    /// Hear a voice (Settings), or a letter in Henry's voice.
-    func preview(_ voice: Speaker, text: String) {
+    private func interrupted() {
+        guard state != .idle else { return }
+        // Told first, so what was heard so far (kept and sent, below) doesn't start another round of listening
+        onInterrupted?()
         stopSpeaking()
-        speak(text, as: voice)
+        finishListening()
+    }
+
+    private func outputWentAway() {
+        guard state == .speaking else { return }
+        onInterrupted?()
+        stopSpeaking()
     }
 }
 
@@ -667,7 +633,8 @@ extension VoiceIO: AVSpeechSynthesizerDelegate {
         guard inFlight == 0, gatherTask == nil, !elevenFetching, audioQueue.isEmpty else { return }
         spokenSoFar = ""
         preparing = false
-        state = .idle
+        // Stopped meanwhile and now listening: that state is not this speech's to end
+        if state == .speaking { become(.idle) }
         level = 0
         let done = onSpeechDone
         onSpeechDone = nil
@@ -695,8 +662,4 @@ extension VoiceIO: AVAudioPlayerDelegate {
             if self.player.map(ObjectIdentifier.init) == key { self.elevenPieceEnded() } else { self.utteranceEnded() }
         }
     }
-}
-
-extension AVSpeechSynthesisVoiceQuality {
-    var label: String { switch self { case .premium: "Premium"; case .enhanced: "Enhanced"; default: "Default" } }
 }

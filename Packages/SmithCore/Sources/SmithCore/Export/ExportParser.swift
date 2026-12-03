@@ -29,6 +29,12 @@ public enum ExportParser {
 
     public static func parse(_ data: Data, now: Date = Date()) throws -> Result {
         guard let root = try? JSONValue.parse(data) else { throw ParseError.notJSON }
+        return try parse(root, now: now)
+    }
+
+    /// The same, from a document already in memory (the live connection builds one
+    /// in the export's shape, so the same privacy filters apply to it).
+    public static func parse(_ root: JSONValue, now: Date = Date()) throws -> Result {
         guard root["app"]?.string == "chronicles", root["kind"]?.string == "full-export" else {
             throw ParseError.notChroniclesExport
         }
@@ -41,14 +47,14 @@ public enum ExportParser {
         let kept = ChroniclesLiveSync.keptFromAI(settings.object ?? [:])
         if kept.features.contains("habits"), case .object(var o) = settings { o["habitLog"] = nil; settings = .object(o) }
         if kept.features.contains("vision"), case .object(var o) = settings { o["goalCategories"] = nil; settings = .object(o) }
-        snap.displayName = settings["displayName"]?.string
+        snap.displayName = nonEmpty(settings["displayName"])
         let types = (settings["taskTypes"]?.array ?? []).compactMap(\.string).map { String($0.prefix(40)) }.filter { !$0.isEmpty }
         snap.customTaskTypes = types.isEmpty ? nil : Array(types.prefix(50))
         snap.timeZone = settings["timezone"]?.string
 
         // Topics: id → name; an entry's kind comes from its topic's name.
         for t in root["topics"]?.array ?? [] {
-            if let id = idString(t["id"]), let name = t["name"]?.string { snap.topics[id] = name }
+            if let id = idString(t["id"]), let name = t["name"]?.string { snap.topics[id] = String(name.prefix(maxName)) }
         }
 
         let habitLog = settings["habitLog"]?.object ?? [:]
@@ -62,7 +68,7 @@ public enum ExportParser {
             let meta = e["metadata"] ?? [:]
             // Hidden from AI (the entry's own switch or a topic on the list): never taken
             if meta["_aiHidden"]?.bool == true { continue }
-            if let t = meta["_taxonomyId"]?.int ?? meta["_taxonomyId"]?.string.flatMap(Int.init), kept.topics.contains(t) { continue }
+            if let t = topicNumber(meta), kept.topics.contains(t) { continue }
             let cf = meta["_customFields"] ?? [:]
             let topicID = idString(meta["_taxonomyId"])
             let topicName = topicID.flatMap { snap.topics[$0] }
@@ -153,7 +159,7 @@ public enum ExportParser {
                                      creator: nonEmpty(cf["creator"]) ?? "", album: nonEmpty(cf["album"]) ?? "",
                                      season: nonEmpty(cf["season"]) ?? "", year: nonEmpty(cf["year"]) ?? cf["year"]?.int.map(String.init) ?? "",
                                      genre: nonEmpty(cf["genre"]) ?? "", rating: max(0, min(5, rating)), shelf: cf["shelf"]?.string ?? "",
-                                     progress: max(0, min(100, progress)), notes: nonEmpty(cf["notes"]) ?? "",
+                                     progress: max(0, min(100, progress)), notes: nonEmpty(cf["notes"], max: maxText) ?? "",
                                      tags: EntryTags.of(cf))
                 snap.media = (snap.media ?? []) + [item]
             case "allergy":
@@ -161,14 +167,13 @@ public enum ExportParser {
                 if !a.isEmpty { snap.allergyList = (snap.allergyList ?? []) + [a] }
             case "medication":
                 snap.medications.append(Medication(
-                    id: id, name: name(cf["medicationName"], content), dosage: cf["dosage"]?.string ?? "",
+                    id: id, name: name(cf["medicationName"], content), dosage: String((cf["dosage"]?.string ?? "").prefix(maxName)),
                     frequency: cf["frequency"]?.string ?? "custom",
                     scheduleTimes: (cf["scheduleTimes"]?.array ?? []).compactMap(\.string),
                     isActive: cf["isActive"]?.bool != false))
             case "priorities":
-                let items = (cf["priorities"]?.array ?? []).compactMap { i -> PriorityList.Item? in
-                    guard let t = i["text"]?.string, !t.isEmpty else { return nil }
-                    return .init(text: t, done: i["done"]?.bool ?? false, id: i["id"]?.string)
+                let items = PriorityList.items(from: cf["priorities"]).map { i in
+                    PriorityList.Item(text: String(i.text.prefix(maxText)), done: i.done, id: i.id)
                 }
                 if created > (newestPriorities?.created ?? "") {
                     newestPriorities = (created, PriorityList(day: createdDay ?? "", items: items, entryID: id))
@@ -176,7 +181,7 @@ public enum ExportParser {
             case "wins":
                 let items = (cf["wins"]?.array ?? []).compactMap { i -> WinsList.Item? in
                     guard let id = i["id"]?.string, let t = i["text"]?.string, !t.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
-                    return .init(id: id, text: t)
+                    return .init(id: id, text: String(t.prefix(maxText)))
                 }
                 if created > (newestWins?.created ?? "") {
                     newestWins = (created, WinsList(entryID: id, day: createdDay ?? "", items: items))
@@ -184,7 +189,7 @@ public enum ExportParser {
             case "shopping_list":
                 let items = (cf["items"]?.array ?? []).compactMap { i -> ShoppingList.Item? in
                     guard let id = i["id"]?.string, let n = i["name"]?.string, !n.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
-                    return .init(id: id, name: n, category: i["category"]?.string ?? "other", checked: i["checked"]?.bool ?? false)
+                    return .init(id: id, name: String(n.prefix(maxName)), category: String((i["category"]?.string ?? "other").prefix(maxName)), checked: i["checked"]?.bool ?? false)
                 }
                 // Active, as Chronicles counts it: empty, or something still to get
                 if items.isEmpty || items.contains(where: { !$0.checked }) {
@@ -249,7 +254,7 @@ public enum ExportParser {
                 byDue[forDue] = entry
             }
             let paid = Set(byDue.filter { $0.value.full || $0.value.sum >= amount }.keys)
-            return BillSchedule(id: id, name: name, isSubscription: b["kind"]?.string == "subscription", frequency: freq,
+            return BillSchedule(id: id, name: String(name.prefix(maxName)), isSubscription: b["kind"]?.string == "subscription", frequency: freq,
                                 anchorDue: due, autopay: b["autopay"]?.bool ?? false, paused: status == "paused",
                                 paidDues: paid)
         }
@@ -291,6 +296,12 @@ public enum ExportParser {
         return nil
     }
 
+    /// The topic an entry is in, from its metadata. Chronicles saves the id as a number;
+    /// a string is read too, so every reader agrees on which topic an entry belongs to.
+    static func topicNumber(_ metadata: JSONValue) -> Int? {
+        metadata["_taxonomyId"]?.int ?? metadata["_taxonomyId"]?.string.flatMap(Int.init)
+    }
+
     static func idString(_ v: JSONValue?) -> String? {
         switch v {
         case .number(let n)?: return Int64(exactly: n.rounded(.towardZero)).map { String($0) }
@@ -299,9 +310,15 @@ public enum ExportParser {
         }
     }
 
-    static func nonEmpty(_ v: JSONValue?) -> String? {
+    /// The longest title, name or other one-line field kept from a file or the server.
+    /// Everything here can end up in the model's context, so nothing is taken unbounded.
+    static let maxName = 200
+    /// The longest free-text field kept (media notes, a list item).
+    static let maxText = 2000
+
+    static func nonEmpty(_ v: JSONValue?, max: Int = maxName) -> String? {
         guard let s = v?.string?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty else { return nil }
-        return s
+        return String(s.prefix(max))
     }
 
     static func day(_ v: JSONValue?) -> String? {
@@ -320,12 +337,19 @@ public enum ExportParser {
     public static func plainText(fromHTML html: String) -> String {
         var s = html
         s = s.replacingOccurrences(of: #"<(br|/p|/h[1-6]|/li|/blockquote|/pre)\s*/?>"#, with: "\n", options: [.regularExpression, .caseInsensitive])
-        s = s.replacingOccurrences(of: #"<[^>]+>"#, with: "", options: .regularExpression)
-        // "&amp;" last, so "&amp;lt;" stays "&lt;".
-        let entities = [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&apos;", "'"), ("&nbsp;", " "), ("&amp;", "&")]
-        for (k, v) in entities { s = s.replacingOccurrences(of: k, with: v) }
+        s = withoutTags(s)
         return s.split(separator: "\n", omittingEmptySubsequences: true)
             .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    /// Whatever tags are left taken out, and the entities Chronicles' editor writes turned
+    /// back into characters. The one place this is done, for every HTML-to-text reader.
+    static func withoutTags(_ html: String) -> String {
+        var s = html.replacingOccurrences(of: #"<[^>]+>"#, with: "", options: .regularExpression)
+        // "&amp;" last, so "&amp;lt;" stays "&lt;".
+        let entities = [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&#x27;", "'"), ("&apos;", "'"), ("&nbsp;", " "), ("&amp;", "&")]
+        for (k, v) in entities { s = s.replacingOccurrences(of: k, with: v) }
+        return s
     }
 
     static func parseISO(_ s: String) -> Date? {
