@@ -5,19 +5,20 @@ import Foundation
 public enum DayReview {
     /// How a review is given. It says what to cover and how much, never the wording.
     public static let style = """
-        A review of their day is about today and only today. Nothing that belongs to another day comes into it: \
-        no tomorrow, no later this week, no upcoming deadlines, no other weekday by name. The one exception is \
-        something already overdue, because it needs them today. The rest of the week is reviewed only when they \
-        ask for the week.
-        Keep it short and human: a few sentences, the most important thing first. Put today's tasks on the screen \
-        with show_day_list and say the list is there for them to look over; do not read tasks, dates or times \
-        out. Say only what needs them today:
+        How to share their day when they ask for it. This shapes that one part of a reply; it is never the whole \
+        reply, and it sets no limit on the rest of the conversation. Greet them, talk, answer whatever else they \
+        said, carry on afterwards as you would: the day is something you tell them along the way.
+        The day's part is about today: what is on today and what is already overdue. Other days come in only \
+        when they ask about them.
+        Put today's tasks on the screen with show_day_list and say the list is there, so they can look it over; \
+        there is no need to read tasks, dates or times out one by one. In your own words, tell them what needs \
+        them today:
         - a medication dose that was due and isn't marked taken, by its name, and the next one coming;
-        - a bill that is due today or has already gone past and isn't marked paid, by its name, asked as a question;
+        - a bill that is due today or has already gone past and isn't marked paid, by its name;
         - the one or two things that matter most today;
-        - the weather, only when it changes what they should do or take with them.
-        Leave out counts, clock times (unless the time is the point) and anything that only fills the picture in. \
-        If a lot is waiting, name what matters most and leave the rest to the list.
+        - the weather, when it changes what they should do or take with them.
+        Counts, clock times (unless the time is the point) and whatever only fills the picture in can stay on \
+        the list.
         """
 
     /// A titled group of lines for the on-screen list.
@@ -44,6 +45,19 @@ public enum DayReview {
     }
 }
 
+/// The morning briefing, as a tool like any other: what a briefing is made from, fetched
+/// when one is asked for. Nothing about it is sent otherwise.
+public struct MorningBriefingTool: LocalTool {
+    let material: @Sendable () async -> String
+    public init(material: @escaping @Sendable () async -> String) { self.material = material }
+    public var name: String { "morning_briefing" }
+    public var description: String {
+        "What a morning briefing is made from: the weather, today's events, tasks, medication doses, bills due and priorities. Use it when they ask for their briefing or a review of their day. The briefing is one part of your reply, told in your own voice, not the whole of it."
+    }
+    public var inputSchema: JSONValue { ["type": "object", "properties": [:], "additionalProperties": false] }
+    public func run(_ input: JSONValue) async throws -> String { await material() }
+}
+
 /// Puts today's tasks on the screen, so a review doesn't have to read them out.
 public struct ShowDayListTool: LocalTool {
     /// Shows the list; answers how many lines are in each group.
@@ -51,13 +65,13 @@ public struct ShowDayListTool: LocalTool {
     public init(show: @escaping @Sendable () async -> [DayReview.Section]) { self.show = show }
     public var name: String { "show_day_list" }
     public var description: String {
-        "Put today's task list on their screen (priorities, overdue, today; nothing from other days) for them to look over. Only for a review of their day: the morning briefing, or when they ask to see their list, their tasks or what's on today. Never to make conversation, keep them company or fill a quiet moment.\n" + DayReview.style
+        "Put today's task list on their screen (priorities, overdue, today; nothing from other days) for them to look over. Use it when they ask for their briefing, a review of their day, their list, their tasks or what's on today; not as a way to start or fill a conversation.\n" + DayReview.style
     }
     public var inputSchema: JSONValue { ["type": "object", "properties": [:], "additionalProperties": false] }
     public func run(_ input: JSONValue) async throws -> String {
         let sections = await show()
         guard !sections.isEmpty else { return "Nothing is on today's list, so nothing was put on the screen. Say so." }
         return "The list is on their screen now: " + sections.map { "\($0.title) (\($0.items.count))" }.joined(separator: ", ")
-            + ". Tell them it is there; don't read it out."
+            + ". Mention that it is there, as one part of what you say; no need to read it out."
     }
 }

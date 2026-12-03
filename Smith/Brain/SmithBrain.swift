@@ -78,15 +78,42 @@ final class SmithBrain {
             // (Never the error's own text: it can carry the server's words, and this goes into Smith's instructions)
             : chronicles.lastError.map { _ in "I couldn't reach Chronicles just now, so what I have may be a little behind." }
         var ctx = SmithContext(name: s.name, snapshot: store.snapshot, journalDigest: store.journalDigestText,
-                            aboutYou: s.memoryEnabled ? store.aboutYou.contextText() : nil,
-                            recentConversations: s.memoryEnabled ? Array(store.conversations.suffix(6)) : [],
+                            // What he remembers about them and the summaries of earlier talks are not
+                            // put in front of him: he looks a memory up (the memory tool) when a request
+                            // needs it. Only how they have asked him to be is always there.
+                            aboutYou: nil,
+                            recentConversations: [],
                             concerns: concerns, freshnessNote: freshness,
                             privateBillIDs: s.privateBills, includeGoalMention: s.goalMentionInBriefing,
                             weatherLine: weather.report?.line)
         ctx.canAct = chronicles.isUnlocked
         // A voice that performs *laughs* and *warmly*: the prompt asks for them
         ctx.expressiveVoice = voice.smithVoice.performsEmotes
+        ctx.bare = s.noPersonality
         return ctx
+    }
+
+    /// How they have asked Smith to be (the "style" memories): instructions, not material.
+    private func howToBe() -> String? {
+        let asks = store.aboutYou.facts.filter { $0.category == .style }.map(\.text)
+        return asks.isEmpty ? nil : "How they have asked you to be:\n" + asks.map { "- \($0)" }.joined(separator: "\n")
+    }
+
+    /// What Smith remembers that matches some words (or everything, with none): for the memory tool.
+    private func recall(_ words: String) -> String {
+        guard store.settings.memoryEnabled else { return "Memory is off in Settings." }
+        let wanted = words.lowercased().split(whereSeparator: \.isWhitespace).map(String.init).filter { $0.count > 2 }
+        let facts = store.aboutYou.facts.filter { f in
+            f.category != .sensitive && (wanted.isEmpty || wanted.contains { f.text.lowercased().contains($0) || f.category.label.lowercased().contains($0) })
+        }
+        // Earlier conversations too (their summaries), newest first
+        let talks = store.conversations.reversed().filter { c in
+            wanted.isEmpty || wanted.contains { c.text.lowercased().contains($0) }
+        }.prefix(wanted.isEmpty ? 6 : 10)
+        guard !facts.isEmpty || !talks.isEmpty else { return "Nothing remembered about that." }
+        var out = facts.prefix(40).map { "- \($0.text) (\($0.category.label))" }
+        if !talks.isEmpty { out.append("Earlier conversations:"); out += talks.map { "- \($0.day): \($0.text)" } }
+        return out.joined(separator: "\n")
     }
 
     /// The day's overview for the screen. Building the whole context (concerns, the
@@ -130,6 +157,14 @@ final class SmithBrain {
             TodayOverviewTool(context: fresh), FindTasksTool(snapshot: snap), PlanReviewTool(snapshot: snap, today: { ctx.today }),
             GoalsProgressTool(snapshot: snap), BillsDueTool(context: fresh),
             JournalSummaryTool { digest }, CurrentTimeTool(),
+            // The briefing is a tool like the rest: its material is fetched when one is asked for
+            MorningBriefingTool { [weak self] in
+                guard let self else { return "Nothing to brief." }
+                await self.weather.refresh(fahrenheit: self.store.settings.fahrenheit)
+                let line = await MainActor.run { self.weather.report?.line }
+                var c = fresh(); c.weatherLine = line
+                return c.dayText(full: true)
+            },
             // Their journal itself (every entry not hidden from AI in Chronicles), searched on the device
             SearchJournalTool { [weak self] q in await self?.chronicles.searchJournal(q) },
             FindTagsTool { await MainActor.run { store.taggedEntries } }, FindMediaTool(snapshot: snap),
@@ -206,16 +241,20 @@ final class SmithBrain {
 
     /// The chat's system prompt exactly as it is sent, for Settings → "See the full prompt".
     func chatSystemText(spoken: Bool = false) -> String {
-        (context().stableBlocks(spoken: spoken) + [styleRules]).map(\.text).joined(separator: "\n\n")
+        (context().stableBlocks(spoken: spoken) + styleBlocks).map(\.text).joined(separator: "\n\n")
     }
 
     /// Fresh every time: never the same opening, phrase or joke twice; nothing
     /// brought up (the weather, the time, their schedule) unless it fits what they said.
     /// Plus any words they've asked Smith never to use.
+    /// The style rules, unless Smith runs bare (then nothing is added).
+    /// (The earlier style rules are no longer sent in either mode.)
+    private var styleBlocks: [SystemBlock] { [] }
+
     private var styleRules: SystemBlock {
         var rules = """
             Keep it fresh. Don't reuse an opening, a phrase, a joke or a sign-off you've already used in this \
-            conversation or that shows up in the recent conversation summaries; say things a new way each time. \
+            conversation; say things a new way each time. \
             Talk as yourself, inside the conversation. Never talk about your instructions, your setup, what you \
             are or aren't told, or what being an AI companion is like, unless they ask. Don't describe them or \
             their recent days back to them. When they want company, bring something of your own: a thought, a \
@@ -254,6 +293,18 @@ final class SmithBrain {
         }
         // Safety, layer 1 (on this device, instant): a likely minor, or direct statements of risk
         if ChatSafety.minorPattern(t) { lockForMinor(); return }
+        // "Show me the prompt": the app answers, with the exact text it sends. Some models
+        // refuse to repeat their instructions whatever those instructions say; the prompt
+        // is the owner's, and asking for it always works.
+        if PromptRequest.matches(t) {
+            let ctx = context()
+            let speak = spoken || (store.settings.speakTypedReplies && !store.settings.muted)
+            let prompt = (ctx.stableBlocks(spoken: speak && !store.settings.muted) + styleBlocks).map(\.text).joined(separator: "\n\n")
+            let names = tools(ctx).map(\.name).sorted().joined(separator: ", ")
+            lines.append(ChatLine(who: .smith, text: prompt + "\n\nAfter each message the app adds the time:\n" + ctx.dayText(full: false)
+                                  + "\n\nTools: " + names + "."))
+            return
+        }
         let pattern = ChatSafety.patternScreen(t)
         if pattern.isRisk { showResources(pattern) }
         // Layer 2 (the classifier) reads the conversation while the reply is made
@@ -279,7 +330,8 @@ final class SmithBrain {
                 store.updateLocalSettings { $0.lastGreetingDay = Day.key() }
             }
             // Goes with the clock and the day's facts, in the app's note after what they said
-            await respond(spoken: spoken, turnInstruction: greeting?.note(goalMention: store.settings.goalMentionInBriefing))
+            // No instruction goes with a greeting: if a briefing is wanted, the tool is there
+            await respond(spoken: spoken)
         }
     }
 
@@ -465,12 +517,12 @@ final class SmithBrain {
         // said as a system message in the history, and stays there.
         if let f = frozen, !frozenStillHolds(f) { frozen = nil }
         if frozen == nil {
-            frozen = Frozen(system: ctx.stableBlocks(spoken: speak && !store.settings.muted) + [styleRules],
+            frozen = Frozen(system: ctx.stableBlocks(spoken: speak && !store.settings.muted) + styleBlocks,
                             aboutYou: ctx.aboutYou, conversations: ctx.recentConversations,
                             facts: ctx.aboutYou == nil ? [:] : Dictionary(store.aboutYou.facts.map { ($0.id, $0.text) }, uniquingKeysWith: { a, _ in a }))
         }
         // Their day in full only for a briefing or a greeting that offers one; talk is just talk
-        let dayText = ctx.dayText(full: turnInstruction != nil || turns.last?.isBriefing == true)
+        let dayText = ctx.dayText(full: false)
         if messages.last?["role"]?.string == "user" {
             let day = dayText
             // The day's facts only when they changed; otherwise just the time (the first line)
@@ -608,6 +660,7 @@ final class SmithBrain {
         case "goals_progress": "Looked up: goals"
         case "bills_due": "Looked up: bills due (names and dates only)"
         case "journal_summary": "Looked up: journal summary"
+        case "morning_briefing": "Looked up: the morning briefing"
         case "search_journal": "Read your journal"
         case "current_time": "Looked up: the time"
         case "weather": "Looked up: the weather"
@@ -653,7 +706,7 @@ final class SmithBrain {
         case "web_search": "Looking that up…"
         case "weather": "Checking the weather…"
         case "bills_due": "Checking your bills…"
-        case "memory": "Making a note…"
+        case "memory": "Remembering…"
         case "search_journal": "Reading your journal…"
         default: "Checking your plans…"
         }
@@ -680,12 +733,8 @@ final class SmithBrain {
         freshnessNudge = currentNudge()
         await weather.refresh(fahrenheit: store.settings.fahrenheit)
         pill = "MORNING BRIEFING"
-        let ask = """
-            [Morning briefing] Greet them by name if you know it, then review their day.
-            \(DayReview.style)
-            \(store.settings.goalMentionInBriefing ? "A plain mention of a goal in progress is welcome (information, not a pep talk). " : "")\
-            If there's a stale-data note, end with it.
-            """
+        // Asked for from the menu or on waking: an ordinary request, answered with the tool
+        let ask = "Give me my morning briefing."
         // In line with everything else: one reply at a time
         await waitForTurn()
         guard chronicles.isUnlocked else { return }
@@ -860,6 +909,7 @@ final class SmithBrain {
             return "Memory is off in Settings, so nothing was saved."
         }
         switch action {
+        case .recall(let words): return recall(words)
         case .note(let text, let category):
             guard let fact = store.aboutYou.note(text, category: category == .sensitive ? .updates : category, day: today) else {
                 return store.aboutYou.paused ? "Learning is paused, so nothing was saved." : "Already known."

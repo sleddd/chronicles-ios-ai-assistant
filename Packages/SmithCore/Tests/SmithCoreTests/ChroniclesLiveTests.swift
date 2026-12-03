@@ -554,7 +554,7 @@ func seededServer() throws -> FakeChronicles {
         #expect(a.note("Doctor's appointment went well; follow-up in March", category: .updates, day: "2026-11-25") == nil) // don't learn it again
         a.paused = true
         #expect(a.note("Loves jazz", category: .likes) == nil)
-        #expect(PersonaPrompt.system(spoken: false).contains("save it right"))
+        #expect(PersonaPrompt.system(spoken: false).contains("save it quietly"))
     }
 
     @Test func habitDigitsAndShapes() {

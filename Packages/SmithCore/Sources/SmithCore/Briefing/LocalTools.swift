@@ -146,29 +146,30 @@ public struct WeatherTool: LocalTool {
 /// they ask him to remember, and what they ask him to forget.
 public struct MemoryTool: LocalTool {
     public var changesData: Bool { true }
-    public enum Action: Sendable { case remember(String, Fact.Category), note(String, Fact.Category), forget(String) }
+    public enum Action: Sendable { case remember(String, Fact.Category), note(String, Fact.Category), forget(String), recall(String) }
     let handle: @Sendable (Action) async -> String
     public init(handle: @escaping @Sendable (Action) async -> String) { self.handle = handle }
     public var name: String { "memory" }
     public var description: String {
         """
-        Your memory of them. Use action "note" on your own, without asking, whenever they tell you something worth \
-        remembering: how something went (an appointment, a meeting, a date), news, plans, people in their life and who \
-        they are to them, likes and dislikes, how they want you to be. Use "remember" when they explicitly ask you to \
-        remember something, and "forget" when they ask you to forget or correct something. Never anything from their \
-        journal or about money amounts. Skip small talk that won't matter later.
+        What has been saved about them and from earlier conversations. "recall" looks it up (a few words, or none \
+        for everything). "note" saves something they said that will matter later: how something went, news, plans, \
+        people in their life, likes and dislikes, how they want you to be; it needs no permission and no mention. \
+        "remember" saves what they asked you to remember; "forget" removes or corrects something. Not for anything \
+        from their journal or money amounts.
         """
     }
     public var inputSchema: JSONValue {
         ["type": "object", "properties": [
-            "action": ["type": "string", "enum": ["note", "remember", "forget"]],
-            "fact": ["type": "string", "description": "One short third-person line, e.g. \"Doctor's appointment went well; follow-up in March\" or \"Doesn't drink coffee after 2pm\". For forget: words that identify it."],
+            "action": ["type": "string", "enum": ["note", "remember", "forget", "recall"]],
+            "fact": ["type": "string", "description": "One short third-person line, e.g. \"Doctor's appointment went well; follow-up in March\" or \"Doesn't drink coffee after 2pm\". For forget: words that identify it. For recall: words to look for (may be empty)."],
             "category": ["type": "string", "enum": .array(Fact.Category.allCases.map { .string($0.rawValue) }),
                          "description": "updates = something that happened or is planned in their life"],
         ], "required": ["action", "fact"], "additionalProperties": false]
     }
     public func run(_ input: JSONValue) async throws -> String {
         let fact = input["fact"]?.string ?? ""
+        if input["action"]?.string == "recall" { return await handle(.recall(fact)) }
         guard !fact.isEmpty else { return "No fact given." }
         let cat = input["category"]?.string.flatMap(Fact.Category.init(rawValue:)) ?? .aboutYou
         switch input["action"]?.string {

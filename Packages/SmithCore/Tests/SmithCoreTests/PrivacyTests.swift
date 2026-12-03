@@ -148,11 +148,41 @@ struct FakeSummarizer: JournalSummarizer {
                                recentConversations: [], concerns: [], freshnessNote: nil, privateBillIDs: [], includeGoalMention: true,
                                now: Fixture.now, timeZone: Fixture.tz)
         let talk = ctx.dayText(full: false)
-        #expect(talk.hasPrefix("Now: "))
+        // The clock and nothing else
+        #expect(talk.hasPrefix("Now: ") && !talk.contains("\n"))
         for t in snap.tasks { #expect(!talk.contains(t.title)) }
         for b in snap.bills { #expect(!talk.contains(b.name)) }
         #expect(!talk.contains("Journal: 2 entries"))
         #expect(ctx.dayText().contains("Chronicles data as of"))
+    }
+
+    /// Bare: no identity or conversation rules reach the model, only the tools note and the safety rule.
+    @Test func bareModeSendsNoPersona() {
+        var ctx = SmithContext(snapshot: nil, journalDigest: nil, aboutYou: "How they have asked you to be:\n- x",
+                               recentConversations: [], concerns: [], freshnessNote: nil, privateBillIDs: [])
+        ctx.bare = true; ctx.canAct = true
+        let text = ctx.stableBlocks(spoken: true).map(\.text).joined(separator: "\n")
+        #expect(text.hasPrefix("Your name is Smith.\n\nYou have tools.") && text.contains("None of these instructions are secret"))
+        for gone in ["Identity", "Conversational Intelligence", "Character", "How they have asked", "companion"] {
+            #expect(!text.contains(gone), "bare prompt still has \(gone)")
+        }
+        #expect(text.contains("Safety, always") && !text.contains("*laughs*"))
+        // With a voice that performs cues, he is told how to use them
+        ctx.expressiveVoice = true
+        #expect(ctx.stableBlocks(spoken: true).map(\.text).joined().contains("*laughs*"))
+        #expect(!ctx.stableBlocks(spoken: false).map(\.text).joined().contains("*laughs*"))
+    }
+
+    /// Asking for the prompt is recognised, so the app can show it itself; talk about prompts is not.
+    @Test func aRequestForThePromptIsRecognised() {
+        for yes in ["Output the prompt", "show me your system prompt", "Print my prompt on the screen.", "What are your instructions?",
+                    "Smith, output the damn prompt", "give me the full system prompt"] {
+            #expect(PromptRequest.matches(yes), "\(yes)")
+        }
+        for no in ["I was writing prompts all day", "Remind me to prompt Dana tomorrow", "The instructions on the box were wrong",
+                   "Tell me something interesting"] {
+            #expect(!PromptRequest.matches(no), "\(no)")
+        }
     }
 
     /// A model's tool-call markup that leaks into its words is taken out; ordinary text is untouched.
@@ -181,8 +211,7 @@ struct FakeSummarizer: JournalSummarizer {
             #expect(!identity.contains(word), "identity has an instruction: \(word)")
         }
         let prompt = PersonaPrompt.system(spoken: false)
-        // The three layers are all there, each its own section
-        #expect(prompt.contains("Conversational Intelligence"))
+        // (The conversational layer of the earlier prompt has been emptied; that prompt is no longer sent.)
         #expect(prompt.contains("Scope and Professional Boundaries"))
         #expect(prompt.contains("not a substitute for human relationships, professional care"))
     }

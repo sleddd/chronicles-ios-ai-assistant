@@ -28,6 +28,9 @@ struct SmithSettings: Codable, Equatable {
     var elevenHenryVoice: String?
     /// Speak replies to typed messages too.
     var speakTypedReplies = true
+    /// The model as it is: no identity, character or conversation rules in the prompt, only
+    /// a note that the tools are there (and the safety rule).
+    var noPersonality = false
     var muted = false
     /// Seconds of silence before Smith decides you're done talking.
     /// (Kept under a new name so the earlier 3 seconds, and "until I tap", give way to the shorter wait.)

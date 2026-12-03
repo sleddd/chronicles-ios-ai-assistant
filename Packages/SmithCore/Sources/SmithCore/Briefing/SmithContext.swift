@@ -19,6 +19,8 @@ public struct SmithContext: Sendable {
     public var canAct: Bool = false
     /// Replies are read by a voice that performs cues in asterisks (a real laugh, a softer tone).
     public var expressiveVoice: Bool = false
+    /// No persona at all: the model as it is, told only that the tools are there.
+    public var bare: Bool = false
 
     public init(name: String = "Smith", snapshot: ChroniclesSnapshot?, journalDigest: String?, aboutYou: String?,
                 recentConversations: [ConversationSummary], concerns: [Concern], freshnessNote: String?,
@@ -47,9 +49,19 @@ public struct SmithContext: Sendable {
     /// day's facts go in the messages instead), so the prefix stays cached and the
     /// model's earlier reasoning, which is tied to the system prompt, stays valid.
     public func stableBlocks(spoken: Bool) -> [SystemBlock] {
-        var persona = PersonaPrompt.system(name: name, spoken: spoken, expressive: expressiveVoice)
-        if canAct { persona += "\n\n" + ChroniclesActionTools.persona }
-        persona += "\n\n" + ChatSafety.baseline
+        if bare {
+            // The tools note and the safety rule; nothing about who to be or how to talk
+            let called = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            return [SystemBlock("Your name is \(called.isEmpty ? "Smith" : called).\n\n" + PersonaPrompt.toolsOnly
+                                + (spoken ? "\n\n" + (expressiveVoice ? PersonaPrompt.voiceCues : PersonaPrompt.plainSpeech) : "")
+                                + "\n\n" + PersonaPrompt.openness + "\n\n" + ChatSafety.baseline, cache: true)]
+        }
+        // The companion prompt, how the tools are reached, the voice cues when a voice
+        // performs them, and the safety rule. (The earlier, longer prompt, PersonaPrompt.system,
+        // is kept in the source but no longer sent.)
+        let persona = PersonaPrompt.companion(name: name) + "\n\n" + PersonaPrompt.toolsOnly
+            + (spoken ? "\n\n" + (expressiveVoice ? PersonaPrompt.voiceCues : PersonaPrompt.plainSpeech) : "")
+            + "\n\n" + PersonaPrompt.openness + "\n\n" + ChatSafety.baseline
         var blocks = [SystemBlock(persona)]
 
         var memory: [String] = []
@@ -75,14 +87,12 @@ public struct SmithContext: Sendable {
         f.locale = Locale(identifier: "en_GB")
         f.dateFormat = "EEEE d MMMM yyyy, HH:mm"
         var parts = ["Now: \(f.string(from: now)) (\(timeZone.identifier))."]
+        // Ordinary talk: the clock and nothing else about them. Everything they keep in
+        // Chronicles, and everything remembered, is reached through the tools when they ask.
+        guard full else { return parts.joined(separator: "\n\n") }
         if let n = snapshot?.displayName { parts.append("Their name: \(n).") }
         if let a = snapshot?.allergies, !a.isEmpty {
             parts.append("Allergies: \(a.joined(separator: ", ")). Never suggest, offer or plan food or drink with these in it.")
-        }
-        guard full else {
-            parts.append("(If they ask about their tasks, plans, bills, goals or journal, look it up with the tools; "
-                         + "otherwise leave those alone. Never mention this note.)")
-            return parts.joined(separator: "\n\n")
         }
         if let weatherLine { parts.append("Weather (bring it up only if they ask, or in the morning briefing): \(weatherLine)") }
         if let snapshot, let o = overview {

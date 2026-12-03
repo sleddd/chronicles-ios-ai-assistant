@@ -194,7 +194,7 @@ import Testing
         #expect(DayGreeting.of("") == nil)
         // A review is short: the list goes on the screen, and only what needs them is said
         for note in [DayGreeting.morning.note(goalMention: false), DayGreeting.night.note(goalMention: false)] {
-            #expect(note.contains("show_day_list") && note.contains("today and only today") && note.contains("no tomorrow"))
+            #expect(note.contains("show_day_list") && note.contains("never the whole") && note.contains("about today"))
         }
         #expect(DayGreeting.morning.note(goalMention: true).contains("a goal in progress"))
         #expect(!DayGreeting.morning.note(goalMention: false).contains("a goal in progress"))
@@ -215,7 +215,7 @@ import Testing
         // Yesterday's open tasks, the most important first; no dates or times in the lines
         #expect(sections[1].items == ["Finish launch deck", "Book flights", "Get passport"])
         let tool = ShowDayListTool { sections }
-        #expect(try await tool.run([:]) == "The list is on their screen now: Priorities (2), Overdue (3). Tell them it is there; don't read it out.")
+        #expect(try await tool.run([:]) == "The list is on their screen now: Priorities (2), Overdue (3). Mention that it is there, as one part of what you say; no need to read it out.")
         #expect(try await ShowDayListTool { [] }.run([:]).hasPrefix("Nothing is on today's list"))
     }
 }

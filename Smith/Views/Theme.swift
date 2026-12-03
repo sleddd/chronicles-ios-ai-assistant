@@ -221,20 +221,15 @@ struct GlassCard<Content: View>: View {
     }
 }
 
-/// Text with emotes (*laughs*, *grins*) shown softly in italics, without the asterisks.
+/// A reply as it is read on the screen: the voice cues (*laughs*, *dryly*) are for the voice
+/// to perform, not words to read, so they are left out of the text.
 func emoteText(_ s: String, emote: Color) -> Text {
-    var out = AttributedString()
-    var rest = Substring(s)
-    while let r = rest.range(of: #"\*[^*\n]{1,40}\*"#, options: .regularExpression) {
-        out += AttributedString(String(rest[..<r.lowerBound]))
-        var inner = AttributedString(String(rest[r].dropFirst().dropLast()))
-        inner.inlinePresentationIntent = .emphasized
-        inner.foregroundColor = emote
-        out += inner
-        rest = rest[r.upperBound...]
-    }
-    out += AttributedString(String(rest))
-    return Text(out)
+    var t = s.replacingOccurrences(of: "**", with: "")
+    t = t.replacingOccurrences(of: #"\*[^*\n]{1,40}\*"#, with: " ", options: .regularExpression)
+    t = t.replacingOccurrences(of: #"[ \t]{2,}"#, with: " ", options: .regularExpression)
+    t = t.replacingOccurrences(of: #" +([.,;:!?…])"#, with: "$1", options: .regularExpression)
+    t = t.replacingOccurrences(of: #"(?m)^ +"#, with: "", options: .regularExpression)
+    return Text(t.trimmingCharacters(in: .whitespacesAndNewlines))
 }
 
 extension View {
