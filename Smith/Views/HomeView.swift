@@ -20,7 +20,7 @@ struct HomeView: View {
                 if app.page != .home {
                     pageContent
                 } else if app.showChat {
-                    ChatView()
+                    ChatView(sidePadding: sidePadding + (compact ? 2 : 14))
                 } else {
                     Spacer(minLength: 12)
                     let listening = app.voice.state == .listening
@@ -28,7 +28,7 @@ struct HomeView: View {
                         if listening {
                             HStack(spacing: 10) {
                                 Circle().fill(Theme.teal).frame(width: 8, height: 8)
-                                Text("LISTENING").font(Theme.rounded(12, .semibold)).tracking(2.4).foregroundStyle(Theme.text)
+                                Text("Listening").font(Theme.rounded(14, .semibold)).foregroundStyle(Theme.text)
                             }
                             .padding(.horizontal, 18).padding(.vertical, 9)
                             .background(Color.black.opacity(0.45), in: Capsule())
@@ -54,7 +54,7 @@ struct HomeView: View {
                         VStack(spacing: 0) {
                             Rectangle().fill(.white.opacity(0.1)).frame(height: 1)
                                 .frame(maxWidth: Self.contentWidth).padding(.horizontal, sidePadding)
-                            orbBlock.padding(.top, 16)
+                            notice.padding(.top, 12)
                             inputArea
                         }
                     } else {
@@ -113,19 +113,29 @@ struct HomeView: View {
     private var sidePadding: CGFloat { compact ? 18 : 40 }
 
     private var topBar: some View {
-        VStack(spacing: compact ? 20 : 46) {
+        VStack(spacing: 0) {
             HStack(spacing: 12) {
                 tabs
                 Spacer(minLength: 8)
                 if app.showChat {
-                    Button("Start over") { app.startOver() }.buttonStyle(.plain).font(Theme.rounded(13, .medium)).foregroundStyle(Theme.dim)
-                        .help("Clear this chat. Nothing from it is kept.")
-                    Button("Done") { app.endConversation() }.buttonStyle(.plain).font(Theme.rounded(13, .medium)).foregroundStyle(Theme.dim)
+                    Button { app.startOver() } label: {
+                        Image(systemName: "arrow.clockwise").font(.system(size: 14, weight: .medium)).frame(width: 30, height: 30).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.tap).foregroundStyle(Theme.dim)
+                    .help("Start over: clear this chat. Nothing from it is kept.").accessibilityLabel("Start over")
+                    Button { app.endConversation() } label: {
+                        Image(systemName: "xmark").font(.system(size: 14, weight: .medium)).frame(width: 30, height: 30).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.tap).foregroundStyle(Theme.dim)
+                    .help("Done: close this chat").accessibilityLabel("Done")
                         .padding(.trailing, 6)
                 }
                 chroniclesPill
                 gearMenu
             }
+            // Room under the tabs, then a hairline that sets them apart from the page
+            .padding(.bottom, compact ? 20 : 30)
+            Rectangle().fill(.white.opacity(0.08)).frame(height: 1)
         }
         .frame(maxWidth: Self.contentWidth)
         .padding(.horizontal, sidePadding).padding(.top, compact ? 12 : 22)
@@ -146,14 +156,14 @@ struct HomeView: View {
     private func tab(_ title: String, selected: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 8) {
-                Text(title.uppercased()).font(Theme.rounded(compact ? 11 : 13, .medium)).tracking(2.2)
+                Text(title).font(Theme.rounded(compact ? 14 : 16, .medium))
                     .foregroundStyle(selected ? Theme.text : Theme.dim)
                 Capsule().fill(selected ? Theme.teal : .clear).frame(height: 2.5)
             }
             .fixedSize()
             .padding(.top, 10)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.tap)
     }
 
     private var chroniclesPill: some View {
@@ -171,7 +181,7 @@ struct HomeView: View {
             .background(Color.black.opacity(0.25), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(.white.opacity(0.13)))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.tap)
         .help(connected ? "Chronicles connected" : "Connect to Chronicles")
         .accessibilityLabel(connected ? "Chronicles connected" : "Connect to Chronicles")
     }
@@ -210,57 +220,35 @@ struct HomeView: View {
 
     // MARK: orb and corners
 
-    /// The orb, any notice, and the hint under it.
+    /// The orb in the middle of the home screen, and any notice under it. (In a chat
+    /// the orb sits in the typing box instead.)
     private var orbBlock: some View {
         VStack(spacing: 6) {
-            OrbView(mode: orbMode, size: app.showChat ? (compact ? 40 : 50) : (compact ? 80 : 112))
-                .contentShape(Circle())
-                .onTapGesture { app.orbTapped() }
-                .onLongPressGesture(minimumDuration: 0.5) { app.orbHeld() }
-                // A button to VoiceOver and the keyboard too: Space or Return talks, and
-                // conversation mode (the hold) is offered by name
-                .accessibilityAddTraits(.isButton)
-                .accessibilityHint(hint)
-                .accessibilityAction { app.orbTapped() }
-                .accessibilityAction(named: "Conversation") { app.orbHeld() }
-                .focusable(interactions: .activate)
-                .onKeyPress(keys: [.space, .return], phases: .down) { press in
-                    if press.modifiers.contains(.shift) { app.orbHeld() } else { app.orbTapped() }
-                    return .handled
-                }
-            if let notice = app.safety.notice {
-                Text(notice).font(Theme.rounded(12)).foregroundStyle(Theme.amber).multilineTextAlignment(.center)
-                    .padding(.horizontal, 24)
-            }
-            Caps(hint, size: compact ? 9 : 11.5, color: Theme.dim).padding(.top, 8)
+            TalkOrb(size: compact ? 80 : 112)
+            notice
+        }
+    }
+
+    @ViewBuilder private var notice: some View {
+        if let notice = app.safety.notice {
+            Text(notice).font(Theme.rounded(12)).foregroundStyle(Theme.amber).multilineTextAlignment(.center)
+                .padding(.horizontal, 24)
         }
     }
 
     /// The typing box at the bottom.
     private var inputArea: some View {
         VStack(spacing: 6) {
-            InputBar(text: Bindable(app).draft, prompt: app.showChat ? "Talk or ask something…" : "Explain in detail", sidePadding: sidePadding) { send() }
-                .padding(.top, 22)
-            if app.showChat {
-                Caps("Anything you type or say here is sent to \(APIKeys.provider(app.store.settings).name)", size: 10, color: Theme.dim).padding(.top, 2)
-            }
+            InputBar(text: Bindable(app).draft, prompt: askPrompt, sidePadding: sidePadding, showsOrb: app.showChat) { send() }
+                .padding(.top, app.showChat ? 12 : 22)
             Color.clear.frame(height: compact ? 12 : 22)
         }
     }
 
-    private var hint: String {
-        if app.voice.state == .listening { return "Tap to finish" }
-        if app.draftFromVoice, app.hasDraft, !app.brain.isThinking { return "Tap to finish" }
-        if app.brain.conversationMode { return "Conversation · say \"that's all\" to finish" }
-        return "Tap to talk · hold for conversation"
-    }
-
-    private var orbMode: OrbView.Mode {
-        switch app.voice.state {
-        case .listening: .listening
-        case .speaking: .speaking
-        case .idle: app.brain.isThinking ? .thinking : .idle
-        }
+    /// "Ask Smith", with whatever name they gave him.
+    private var askPrompt: String {
+        let name = app.store.settings.name.trimmingCharacters(in: .whitespaces)
+        return "Ask \(name.isEmpty ? "Smith" : name)"
     }
 
     private func banner(_ msg: String) -> some View {

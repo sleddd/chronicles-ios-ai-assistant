@@ -349,12 +349,17 @@ final class SmithBrain {
         return wasSpeaking ? turns.last.flatMap { $0.text.isEmpty ? nil : $0.text } : nil
     }
 
-    /// Smith's latest reply, said again a different way. Not a briefing (it answers
-    /// nothing they said), and not a reply that changed something: asking again would
-    /// do it again (a second reminder, the meal logged twice).
+    /// Smith's latest reply, said again a different way. Not a briefing: it answers
+    /// nothing they said.
     var canRegenerate: Bool {
-        guard let turn = turns.last else { return false }
-        return !isThinking && lines.last?.who == .smith && !turn.isBriefing && !turn.wrote
+        guard let turn = turns.last, !isThinking, !turn.isBriefing else { return false }
+        return latestReplyID != nil
+    }
+
+    /// Smith's reply in the latest exchange (a note or a list may come after it).
+    var latestReplyID: UUID? {
+        guard let turn = turns.last, let start = lines.firstIndex(where: { $0.id == turn.lineID }) else { return nil }
+        return lines[start...].last { $0.who == .smith }?.id
     }
 
     func regenerate() async {
@@ -364,9 +369,14 @@ final class SmithBrain {
         // Back to just after what they said
         messages = Array(messages.prefix(turn.messageCount + 1))
         if let i = lines.firstIndex(where: { $0.id == turn.lineID }) { lines.removeSubrange((i + 1)...) }
-        // A different answer this time (an instruction for this turn only)
+        // A different answer this time (an instruction for this turn only). What the first
+        // answer changed stays changed: asking again must not do it a second time.
+        var instruction = "Answer their last message again, freshly: a different angle and different wording from any earlier attempt."
+        if turn.wrote {
+            instruction += " Your first answer already made the changes this message called for (whatever was to be saved, added, logged, ticked or removed is done). Do not make any of them again: use no tool that changes anything, and answer in words only."
+        }
         await runTurn { [self] in
-            await respond(spoken: !store.settings.muted, turnInstruction: "Answer their last message again, freshly: a different angle and different wording from any earlier attempt.")
+            await respond(spoken: !store.settings.muted, turnInstruction: instruction)
         }
     }
 
@@ -842,7 +852,6 @@ final class SmithBrain {
                 return store.aboutYou.paused ? "Learning is paused, so nothing was saved." : "Already known."
             }
             noted.append(fact)
-            noteWrite()
             return "Saved to memory."
         case .remember(let text, let category):
             let fact = store.aboutYou.remember(text, category: category)

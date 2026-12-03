@@ -8,7 +8,7 @@ struct DayListCard: View {
         VStack(alignment: .leading, spacing: 16) {
             ForEach(sections) { section in
                 VStack(alignment: .leading, spacing: 8) {
-                    Caps(section.title, size: 9.5)
+                    Caption(section.title, size: 9.5)
                     ForEach(Array(section.items.enumerated()), id: \.offset) { _, item in
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
                             Circle().fill(Theme.dim).frame(width: 4, height: 4).offset(y: -3)

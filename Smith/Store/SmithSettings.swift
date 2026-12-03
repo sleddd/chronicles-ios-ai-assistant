@@ -27,8 +27,9 @@ struct SmithSettings: Codable, Equatable {
     /// Speak replies to typed messages too.
     var speakTypedReplies = true
     var muted = false
-    /// Seconds of silence before Smith decides you're done talking. 0 = until you tap the orb.
-    var pauseWait: Double = 3
+    /// Seconds of silence before Smith decides you're done talking.
+    /// (Kept under a new name so the earlier 3 seconds, and "until I tap", give way to the shorter wait.)
+    var sendAfterPause: Double = 2
     var fahrenheit = Locale.current.measurementSystem == .us
     /// Where the weather is for: Chronicles' home city, this device's location, or a city typed here.
     var weatherSource: WeatherSource = .chronicles

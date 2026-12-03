@@ -40,26 +40,24 @@ struct LettersView: View {
             } else {
                 VStack(alignment: .leading, spacing: 22) {
                     HStack {
-                        Text("LETTERS FROM \(name.uppercased())").font(Theme.rounded(13, .semibold)).tracking(2.4).foregroundStyle(Theme.text)
+                        Text("Letters from \(name)").font(Theme.rounded(16, .semibold)).foregroundStyle(Theme.text)
                         Spacer()
                         Button { rulesOpen = true } label: {
                             HStack(spacing: 10) {
                                 Image(systemName: "list.bullet").foregroundStyle(Theme.teal)
                                 if !compact { Text("Rules").foregroundStyle(Theme.text) }
                             }
-                            .font(Theme.rounded(15)).padding(.horizontal, compact ? 14 : 18).frame(height: 44)
-                            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(.white.opacity(0.13)))
+                            .font(Theme.rounded(15)).padding(.horizontal, compact ? 8 : 10).frame(height: 44)
                         }
-                        .buttonStyle(.plain).help("The rules every letter follows").accessibilityLabel("Letter rules")
+                        .buttonStyle(.tap).help("The rules every letter follows").accessibilityLabel("Letter rules")
                         Button { app.lettersBoxOpen = true } label: {
                             HStack(spacing: 10) {
                                 Image(systemName: "tray").foregroundStyle(Theme.teal)
                                 Text("Letters box").foregroundStyle(Theme.text)
                             }
-                            .font(Theme.rounded(15)).padding(.horizontal, 18).frame(height: 44)
-                            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(.white.opacity(0.13)))
+                            .font(Theme.rounded(15)).padding(.leading, 10).frame(height: 44)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.tap)
                     }
                     ScrollView {
                         VStack(spacing: 14) {
@@ -75,7 +73,7 @@ struct LettersView: View {
                                 loading("\(name) is writing…")
                             } else {
                                 TextField("", text: $drafts.pageDrafts.letter, prompt: Text("Write to \(name)…").foregroundStyle(Theme.faint), axis: .vertical)
-                                    .textFieldStyle(.plain).font(Theme.serif(15)).lineSpacing(4).lineLimit(5...16)
+                                    .textFieldStyle(.plain).font(Theme.serif(15).italic()).lineSpacing(8).lineLimit(5...16)
                                     .focusEffectDisabled()
                                     .accessibilityLabel("Write to \(name)")
                                     .padding(.horizontal, 40).padding(.vertical, 30)
@@ -88,7 +86,7 @@ struct LettersView: View {
                     if let error { Text(error).font(Theme.rounded(13)).foregroundStyle(Theme.rose) }
                     VStack(spacing: 12) {
                         if let letter, !waitingForVoice {
-                            if savedID != nil { Caps("Saved in your Letters box", size: 9, color: Theme.faint) }
+                            if savedID != nil { Caption("Saved in your Letters box", size: 9, color: Theme.faint) }
                             HStack(spacing: 26) {
                                 HearButton(busy: hearing && app.voice.state == .speaking, loading: hearing && app.voice.preparing) {
                                     hear(letter)
@@ -101,17 +99,21 @@ struct LettersView: View {
                                 CopyButton(text: letter)
                                 Button { reset() } label: { Label("Write again", systemImage: "square.and.pencil") }
                             }
-                            .buttonStyle(.plain).font(Theme.rounded(15, .medium)).foregroundStyle(Theme.text)
+                            .buttonStyle(.tap).font(Theme.rounded(15, .medium)).foregroundStyle(Theme.text)
                             if hearing && app.voice.preparing { VoiceLoading(name: name) }
                         } else if letter == nil {
                             Button { receive() } label: {
-                                Text("Receive a letter")
-                                    .font(Theme.rounded(18, .semibold)).foregroundStyle(.white)
-                                    .padding(.horizontal, 36).frame(height: 54)
-                                    .background(LinearGradient(colors: [Theme.violet, Theme.magenta], startPoint: .leading, endPoint: .trailing), in: Capsule())
-                                    .shadow(color: Theme.magenta.opacity(0.35), radius: 18, y: 6)
+                                // The word, spaced out, over a sealed letter: an envelope with a heart where the flap closes
+                                VStack(spacing: 10) {
+                                    Text("SEND").font(Theme.rounded(12, .semibold)).tracking(7).padding(.leading, 7)
+                                        .foregroundStyle(Theme.soft)
+                                    LetterHeart().stroke(Theme.text, style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+                                        .frame(width: 48, height: 32)
+                                }
+                                .padding(12)
                             }
-                            .buttonStyle(.plain).disabled(writing).opacity(writing ? 0.45 : 1)
+                            .buttonStyle(.tap).disabled(writing).opacity(writing ? 0.45 : 1)
+                            .help("Receive a letter").accessibilityLabel("Receive a letter")
                         }
                     }
                     .frame(maxWidth: .infinity)
@@ -138,7 +140,7 @@ struct LettersView: View {
         let lines = text.components(separatedBy: "\n")
         return VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(lines.prefix(shownLines).enumerated()), id: \.offset) { _, l in
-                Text(l.isEmpty ? " " : l).font(Theme.serif(15)).lineSpacing(5)
+                Text(l.isEmpty ? " " : l).font(Theme.serif(15).italic()).lineSpacing(8)
                     .transition(.opacity)
             }
         }
@@ -146,6 +148,15 @@ struct LettersView: View {
         .padding(.horizontal, 40).padding(.vertical, 34)
         .frame(maxWidth: .infinity, alignment: .leading)
         .smithCard()
+        // Done reading: the letter is put away (it stays in the Letters box)
+        .overlay(alignment: .topTrailing) {
+            Button { reset() } label: {
+                Image(systemName: "xmark").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.dim)
+                    .frame(width: 34, height: 34)
+            }
+            .buttonStyle(.tap).padding(10)
+            .help("Close this letter").accessibilityLabel("Close this letter")
+        }
         // Lines fade in one by one, up to what's been reached in the reading
         .task(id: revealTo) {
             while shownLines < min(revealTo, lines.count) {

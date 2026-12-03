@@ -18,17 +18,16 @@ struct SettingsAICard: View {
     var body: some View {
         let store = app.store
         let s = store.settings
-        SectionLabel("AI")
-        GlassCard {
+        GlassCard(title: "AI") {
             Toggle("Use the AI chosen in Chronicles", isOn: Binding(get: { s.useChroniclesAIKey }, set: { v in
                 store.updateLocalSettings { $0.useChroniclesAIKey = v }; app.applyVoiceSettings(); app.brain.refreshHeadline() }))
             let provider = APIKeys.provider(s)
             if let ai = APIKeys.followed {
-                Caps("Chronicles is set to \(ai.aiProvider.name)" + (ai.model.isEmpty || ai.provider == .anthropic ? "" : " (\(ai.model))")
+                Caption("Chronicles is set to \(ai.aiProvider.name)" + (ai.model.isEmpty || ai.provider == .anthropic ? "" : " (\(ai.model))")
                      + ". \(s.name) uses the same, with its keys, held in memory only while \(s.name) is unlocked. Change it in Chronicles → In-App AI.",
                      size: 10, color: Theme.dim)
             } else {
-                Caps(s.useChroniclesAIKey
+                Caption(s.useChroniclesAIKey
                      ? "Chronicles has no AI set up (or \(s.name) is locked), so \(s.name) uses its own choice below."
                      : "\(s.name) uses its own choice below.",
                      size: 10, color: Theme.dim)
@@ -39,14 +38,14 @@ struct SettingsAICard: View {
                 })) { ForEach(AIProvider.ownChoices, id: \.self) { Text($0.name).tag($0) } }
             }
             // What leaves the device, and to whom: plain to read
-            Caps("What you say to \(s.name), and what \(s.name) sends with it, goes to \(provider.company) under its own terms."
+            Caption("What you say to \(s.name), and what \(s.name) sends with it, goes to \(provider.company) under its own terms."
                  + (provider.hasWebSearch ? "" : " Web search is only available with Claude."),
                  size: 10, color: Theme.dim)
             if provider == .anthropic { claudeSettings }
             else if APIKeys.followed == nil { otherProviderSettings }
             Button(RequestLogStore.isOn ? "Request log (recording)" : "Request log") { showRequestLog = true }
-                .buttonStyle(.plain).foregroundStyle(Theme.violet)
-            Caps("What \(s.name) sent to \(provider.name) and what came back, checked for your watch words.", size: 10, color: Theme.faint)
+                .buttonStyle(.tap).foregroundStyle(Theme.violet)
+            Caption("What \(s.name) sent to \(provider.name) and what came back, checked for your watch words.", size: 10, color: Theme.faint)
         }
         .sheet(isPresented: $showRequestLog) { RequestLogView().environment(\.pageClose, nil) }
         .onAppear(perform: checkSavedKeys)
@@ -62,13 +61,13 @@ struct SettingsAICard: View {
     /// Claude: the key from Chronicles or Smith's own, and Opus or Sonnet.
     @ViewBuilder private var claudeSettings: some View {
         if APIKeys.usingChronicles {
-            Caps("Using your Anthropic key from Chronicles. A key saved here is tried if that one is turned down.", size: 10, color: Theme.faint)
+            Caption("Using your Anthropic key from Chronicles. A key saved here is tried if that one is turned down.", size: 10, color: Theme.faint)
         }
         let what = APIKeys.usingChronicles ? "Fallback API key (optional)" : "Anthropic API key"
         SecureField("", text: $anthropicKey, prompt: Text(hasAnthropicKey ? "Key saved ✓ — paste a new one to replace it" : what).foregroundStyle(Theme.faint))
-            .textFieldStyle(.plain).onSubmit(saveAnthropicKey).accessibilityLabel(what)
+            .textFieldStyle(.plain).onSubmit(saveAnthropicKey).accessibilityLabel(what).fieldBox()
         HStack(spacing: 16) {
-            Button("Save key", action: saveAnthropicKey).buttonStyle(.plain).foregroundStyle(Theme.violet)
+            Button("Save key", action: saveAnthropicKey).buttonStyle(.tap).foregroundStyle(Theme.violet)
                 .disabled(anthropicKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             if hasAnthropicKey {
                 Button("Remove key") {
@@ -77,11 +76,11 @@ struct SettingsAICard: View {
                     anthropicStatus = hasAnthropicKey ? "The key couldn’t be removed from this device." : "Key removed."
                     app.brain.refreshHeadline()
                 }
-                .buttonStyle(.plain).foregroundStyle(Theme.dim)
+                .buttonStyle(.tap).foregroundStyle(Theme.dim)
             }
         }
-        if let anthropicStatus { Caps(anthropicStatus, size: 10, color: Theme.dim) }
-        Caps("\(Keychain.storageDescription). Never synced.", size: 10, color: Theme.faint)
+        if let anthropicStatus { Caption(anthropicStatus, size: 10, color: Theme.dim) }
+        Caption("\(Keychain.storageDescription). Never synced.", size: 10, color: Theme.faint)
         Picker("Model", selection: app.store.setting(\.model)) { ForEach(ClaudeModel.allCases, id: \.self) { Text($0.label).tag($0) } }
     }
 
@@ -101,23 +100,23 @@ struct SettingsAICard: View {
         let provider = app.store.settings.aiProvider
         SecureField("", text: $otherKey, prompt: Text(hasOtherKey ? "\(provider.company) API key (saved)" : "\(provider.company) API key")
             .foregroundStyle(Theme.faint)).textFieldStyle(.plain)
-            .onSubmit { saveOtherKey(provider) }.accessibilityLabel("\(provider.company) API key")
+            .onSubmit { saveOtherKey(provider) }.accessibilityLabel("\(provider.company) API key").fieldBox()
         HStack(spacing: 16) {
-            Button("Save key") { saveOtherKey(provider) }.buttonStyle(.plain).foregroundStyle(Theme.violet)
+            Button("Save key") { saveOtherKey(provider) }.buttonStyle(.tap).foregroundStyle(Theme.violet)
                 .disabled(otherKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             if hasOtherKey {
                 Button("Remove key") { setOtherKey(nil, provider); models = []; modelStatus = "Key removed." }
-                    .buttonStyle(.plain).foregroundStyle(Theme.dim)
+                    .buttonStyle(.tap).foregroundStyle(Theme.dim)
             }
         }
-        Caps("\(Keychain.storageDescription). Never synced.", size: 10, color: Theme.faint)
+        Caption("\(Keychain.storageDescription). Never synced.", size: 10, color: Theme.faint)
         // Saved when they finish typing: a half-typed model name is never used for a request
         CommitField(title: "Model", value: provider == .openai ? app.store.settings.openAIModel : app.store.settings.geminiModel,
                     prompt: "Model name") { name in setModel(name.trimmingCharacters(in: .whitespacesAndNewlines), provider) }
-            .textFieldStyle(.plain)
+            .textFieldStyle(.plain).fieldBox()
         HStack(spacing: 16) {
             Button(loadingModels ? "Loading…" : "Choose from my models") { loadModels(provider) }
-                .buttonStyle(.plain).foregroundStyle(Theme.violet).disabled(!hasOtherKey || loadingModels)
+                .buttonStyle(.tap).foregroundStyle(Theme.violet).disabled(!hasOtherKey || loadingModels)
             if !models.isEmpty {
                 Menu("\(models.count) models") {
                     ForEach(models, id: \.self) { m in Button(m) { setModel(m, provider) } }
@@ -125,7 +124,7 @@ struct SettingsAICard: View {
                 .menuStyle(.borderlessButton).fixedSize()
             }
         }
-        if let modelStatus { Caps(modelStatus, size: 10, color: Theme.dim) }
+        if let modelStatus { Caption(modelStatus, size: 10, color: Theme.dim) }
     }
 
     private func setModel(_ name: String, _ provider: AIProvider) {

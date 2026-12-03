@@ -110,7 +110,7 @@ struct WordList: View {
                 .accessibilityLabel(prompt)
                 .padding(.horizontal, 14).frame(height: 36)
                 .background(Color.black.opacity(0.4), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            Button("Add", action: submit).buttonStyle(.plain).foregroundStyle(Theme.teal)
+            Button("Add", action: submit).buttonStyle(.tap).foregroundStyle(Theme.teal)
                 .disabled(newWord.trimmingCharacters(in: .whitespaces).isEmpty)
         }
     }
@@ -168,4 +168,37 @@ struct PendingTicks<Value: Equatable> {
 
     /// Fresh from Chronicles: what it says now wins.
     mutating func clear() { shown = [:] }
+}
+
+extension View {
+    /// The box a typing field sits in on the settings pages: darker than its card, with an edge.
+    func fieldBox() -> some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        return padding(.horizontal, 14).padding(.vertical, 10)
+            .background(Color.black.opacity(0.4), in: shape).overlay(shape.stroke(.white.opacity(0.12)))
+    }
+}
+
+/// Smith's plain button: no chrome, and the whole of its label takes the click, with a
+/// little room around it. (The system's plain style only takes clicks on what is drawn,
+/// so a thin icon could be clicked only on its own strokes.)
+struct TapButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration) }
+
+    private struct Face: View {
+        let configuration: Configuration
+        @Environment(\.isEnabled) private var isEnabled
+        var body: some View {
+            configuration.label
+                // The room around it counts as the button, without moving anything
+                .padding(TapButtonStyle.reach).contentShape(Rectangle()).padding(-TapButtonStyle.reach)
+                .opacity(!isEnabled ? 0.5 : configuration.isPressed ? 0.6 : 1)
+        }
+    }
+
+    static let reach: CGFloat = 6
+}
+
+extension ButtonStyle where Self == TapButtonStyle {
+    static var tap: TapButtonStyle { TapButtonStyle() }
 }

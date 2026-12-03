@@ -30,8 +30,8 @@ struct LockView: View {
                         field { TextField("", text: $code, prompt: Text("123456").foregroundStyle(Theme.faint))
                             .textContentType(.oneTimeCode).focused($focus, equals: .code).onSubmit(submitCode) }
                         HStack(spacing: 16) {
-                            Button("Back") { c.cancelCode() }.buttonStyle(.plain).foregroundStyle(Theme.dim)
-                            Button("Unlock", action: submitCode).buttonStyle(.plain).foregroundStyle(Theme.violet)
+                            Button("Back") { c.cancelCode() }.buttonStyle(.tap).foregroundStyle(Theme.dim)
+                            Button("Unlock", action: submitCode).buttonStyle(.tap).foregroundStyle(Theme.violet)
                         }.font(Theme.rounded(15, .medium))
                     } else {
                         field { TextField("", text: $email, prompt: Text("Email").foregroundStyle(Theme.faint))
@@ -46,14 +46,14 @@ struct LockView: View {
                             Button { Task { await c.quickUnlock() } } label: {
                                 Label("Unlock with \(ChroniclesConnection.biometryName)", systemImage: "touchid")
                                     .font(Theme.rounded(15, .medium)).foregroundStyle(Theme.violet)
-                            }.buttonStyle(.plain).disabled(c.state == .unlocking)
+                            }.buttonStyle(.tap).disabled(c.state == .unlocking)
                         }
                         Button(action: submit) {
                             HStack { if c.state == .unlocking { ProgressView().controlSize(.small) }; Text("Unlock") }
                                 .font(Theme.rounded(16, .medium)).padding(.horizontal, 30).padding(.vertical, 11)
                                 .background(LinearGradient(colors: [Theme.violet, Theme.magenta.opacity(0.8)], startPoint: .leading, endPoint: .trailing), in: Capsule())
                         }
-                        .buttonStyle(.plain).disabled(c.state == .unlocking || email.isEmpty || password.isEmpty)
+                        .buttonStyle(.tap).disabled(c.state == .unlocking || email.isEmpty || password.isEmpty)
                     }
                     if let e = c.lastError { Text(e).font(Theme.rounded(13)).foregroundStyle(Theme.rose).multilineTextAlignment(.center) }
                 }
@@ -115,7 +115,7 @@ struct UndoChips: View {
                         Text(item.summary).font(Theme.rounded(13, .regular)).foregroundStyle(Theme.soft)
                             .lineSpacing(5).fixedSize(horizontal: false, vertical: true)
                         Button("Undo") { Task { await app.chronicles.undo(item) } }
-                            .buttonStyle(.plain).font(Theme.rounded(12, .medium)).foregroundStyle(Theme.violet)
+                            .buttonStyle(.tap).font(Theme.rounded(12, .medium)).foregroundStyle(Theme.violet)
                     }
                     .padding(.horizontal, 16).padding(.vertical, 11)
                     .background(ChatPill.fill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))

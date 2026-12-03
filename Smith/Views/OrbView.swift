@@ -124,3 +124,41 @@ struct OrbView: View {
         .accessibilityLabel(mode == .listening ? "Listening" : mode == .speaking ? "Speaking" : mode == .thinking ? "Thinking" : "Talk")
     }
 }
+
+/// The orb as the talk button: a tap starts listening (or sends what was heard). Its
+/// look follows what Smith is doing. The middle of the home screen and the typing box share it.
+struct TalkOrb: View {
+    var size: CGFloat
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        OrbView(mode: mode, size: size)
+            .contentShape(Circle())
+            .onTapGesture { app.orbTapped() }
+            // A button to VoiceOver and the keyboard too: Space or Return talks
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel("Talk to \(app.store.settings.name)")
+            .accessibilityHint(hint)
+            .accessibilityAction { app.orbTapped() }
+            .focusable(interactions: .activate)
+            .onKeyPress(keys: [.space, .return], phases: .down) { _ in
+                app.orbTapped()
+                return .handled
+            }
+            .help("Talk to \(app.store.settings.name)")
+    }
+
+    private var mode: OrbView.Mode {
+        switch app.voice.state {
+        case .listening: .listening
+        case .speaking: .speaking
+        case .idle: app.brain.isThinking ? .thinking : .idle
+        }
+    }
+
+    private var hint: String {
+        if app.voice.state == .listening { return "Listening. A pause sends what you said" }
+        if app.draftFromVoice, app.hasDraft, !app.brain.isThinking { return "Sends what is in the box" }
+        return "Starts listening"
+    }
+}

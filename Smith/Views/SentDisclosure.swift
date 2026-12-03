@@ -5,7 +5,7 @@ import SmithCore
 /// each part opens on its own.
 struct SentDisclosure<Leading: View>: View {
     let info: SentInfo
-    /// What sits to the left of the "What was sent" switch, on the same row.
+    /// The icons to the left of the arrow, on the same row.
     @ViewBuilder var leading: Leading
     @State private var open = false
     @State private var openParts: Set<UUID> = []
@@ -14,23 +14,21 @@ struct SentDisclosure<Leading: View>: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 18) {
                 leading
-                // The controls stay on the left; "Sent to …" sits at the far right of the row
-                Spacer(minLength: 12)
+                // Last in the row of icons: an arrow, no words; what was sent opens below
                 Button { withAnimation(.easeInOut(duration: 0.2)) { open.toggle() } } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
-                            .rotationEffect(.degrees(open ? 90 : 0))
-                        Text("Sent to \(info.to)").font(Theme.rounded(11, .medium))
-                    }
-                    .foregroundStyle(Theme.dim)
-                    .contentShape(Rectangle())
+                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .medium))
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                        .frame(width: 18, height: 16).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.tap).foregroundStyle(Theme.faint)
                 .help("See exactly what went to \(info.to) for this reply")
+                .accessibilityLabel("What was sent to \(info.to)")
                 .accessibilityValue(open ? "Open" : "Closed")
             }
             if open {
                 VStack(alignment: .leading, spacing: 6) {
+                    // Who it went to, above what went
+                    Caption("Sent to \(info.to)", size: 10, color: Theme.dim).padding(.bottom, 4)
                     ForEach(info.parts) { part in
                         let partOpen = openParts.contains(part.id)
                         VStack(alignment: .leading, spacing: 4) {
@@ -43,7 +41,7 @@ struct SentDisclosure<Leading: View>: View {
                                 }
                                 .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.tap)
                             if partOpen {
                                 Text(part.text)
                                     .font(Theme.mono(11)).foregroundStyle(Theme.dim).lineSpacing(3)

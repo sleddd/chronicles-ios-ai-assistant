@@ -38,8 +38,8 @@ struct RequestLogView: View {
             HStack(spacing: 18) {
                 Toggle("Only replies with a watch word", isOn: $onlyFlagged)
                 Spacer()
-                Button("Refresh", action: read).buttonStyle(.plain).foregroundStyle(Theme.violet)
-                Button("Clear") { confirmClear = true }.buttonStyle(.plain).foregroundStyle(Theme.rose).disabled(scanned.isEmpty)
+                Button("Refresh", action: read).buttonStyle(.tap).foregroundStyle(Theme.violet)
+                Button("Clear") { confirmClear = true }.buttonStyle(.tap).foregroundStyle(Theme.rose).disabled(scanned.isEmpty)
             }
             let shown = onlyFlagged ? scanned.filter { !$0.hits.isEmpty } : scanned
             if shown.isEmpty {
@@ -92,7 +92,7 @@ struct RequestLogView: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain).foregroundStyle(Theme.text)
+            .buttonStyle(.tap).foregroundStyle(Theme.text)
             .accessibilityValue(open == e.id ? "Open" : "Closed")
 
             if open == e.id {
@@ -101,7 +101,7 @@ struct RequestLogView: View {
                     PromptViewer(title: "Sent · \(part.label)") { part.text }
                 }
                 ShareLink(item: transcript(e)) { Label("Share this exchange", systemImage: "square.and.arrow.up") }
-                    .buttonStyle(.plain).foregroundStyle(Theme.violet)
+                    .buttonStyle(.tap).foregroundStyle(Theme.violet)
             }
         }
     }

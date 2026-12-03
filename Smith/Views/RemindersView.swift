@@ -24,29 +24,43 @@ struct RemindersView: View {
         let today = Day.key()
 
         GlassSheet(title: "Reminders") {
-            GlassCard {
-                HStack(spacing: 10) {
+            // The box to add one: what to remember, a clock for a day and time, and Add
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 12) {
                     Image(systemName: "plus").foregroundStyle(Theme.dim).frame(width: 20)
                     TextField("", text: $drafts.pageDrafts.reminder, prompt: Text("Remind me to…").foregroundStyle(Theme.faint))
                         .textFieldStyle(.plain).font(Theme.rounded(15, .regular))
                         .onSubmit(add)
                         .accessibilityLabel("Remind me to")
+                    // The clock: on a day and time (it starts an hour from now, not from when the page was opened)
+                    Button {
+                        if !hasDay && when < Date() { when = Self.anHourFromNow }
+                        withAnimation(.easeInOut(duration: 0.2)) { hasDay.toggle() }
+                    } label: {
+                        Image(systemName: hasDay ? "clock.fill" : "clock").font(.system(size: 17))
+                            .foregroundStyle(hasDay ? Theme.teal : Theme.dim)
+                            .frame(width: 30, height: 30)
+                    }
+                    .buttonStyle(.tap)
+                    .help(hasDay ? "No day or time" : "On a day and time")
+                    .accessibilityLabel("On a day and time").accessibilityValue(hasDay ? "On" : "Off")
+                    if !app.pageDrafts.reminder.trimmingCharacters(in: .whitespaces).isEmpty {
+                        Button(action: add) {
+                            Image(systemName: "arrow.up").font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+                                .frame(width: 30, height: 30).background(Theme.teal, in: Circle())
+                        }
+                        .buttonStyle(.tap).help("Add reminder").accessibilityLabel("Add reminder")
+                    }
                 }
-                // Switched on: the time starts an hour from now, not from when the page was opened
-                Toggle("On a day and time", isOn: Binding(get: { hasDay }, set: { on in
-                    if on && when < Date() { when = Self.anHourFromNow }
-                    hasDay = on
-                })).font(Theme.rounded(13)).tint(Theme.violet)
                 if hasDay {
                     DatePicker("When", selection: $when, in: Date()..., displayedComponents: [.date, .hourAndMinute])
-                        .font(Theme.rounded(13)).labelsHidden()
-                    if let pastNote { Text(pastNote).font(Theme.rounded(12)).foregroundStyle(Theme.amber) }
-                }
-                if !app.pageDrafts.reminder.trimmingCharacters(in: .whitespaces).isEmpty {
-                    Button("Add reminder", action: add)
-                        .buttonStyle(.plain).font(Theme.rounded(13, .medium)).foregroundStyle(Theme.violet)
+                        .font(Theme.rounded(13)).labelsHidden().padding(.leading, 32)
+                    if let pastNote { Text(pastNote).font(Theme.rounded(12)).foregroundStyle(Theme.amber).padding(.leading, 32) }
                 }
             }
+            .padding(.horizontal, 20).padding(.vertical, 14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .reminderBox()
             if ReminderNotifier.shared.turnedOff {
                 Text("Notifications are off for \(app.store.settings.name), so reminders only show here. You can turn them on in your device's Settings, under Notifications.")
                     .font(Theme.rounded(12)).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
@@ -70,7 +84,7 @@ struct RemindersView: View {
                 let more = all.count(where: \.done) - done.count
                 if more > 0 {
                     Button("Clear \(more) older finished \(more == 1 ? "reminder" : "reminders")") { clearOlderDone() }
-                        .buttonStyle(.plain).font(Theme.rounded(12, .medium)).foregroundStyle(Theme.dim)
+                        .buttonStyle(.tap).font(Theme.rounded(12, .medium)).foregroundStyle(Theme.dim)
                 }
             }
             Text("Kept in Chronicles, in the topic “\(SmithTopics.reminders)”. One with a day notifies you on this device (at \(Reminder.defaultTime) when it has no time).")
@@ -87,7 +101,7 @@ struct RemindersView: View {
             } label: {
                 Image(systemName: r.done ? "checkmark.circle.fill" : "circle").foregroundStyle(r.done ? Theme.teal : Theme.dim)
             }
-            .buttonStyle(.plain).help(r.done ? "Not done after all" : "Done")
+            .buttonStyle(.tap).help(r.done ? "Not done after all" : "Done")
             .accessibilityLabel(r.done ? "Done. Tap if not done after all" : "Mark done")
             VStack(alignment: .leading, spacing: 4) {
                 Text(r.text).font(Theme.rounded(15, .regular)).foregroundStyle(r.done ? Theme.dim : Theme.text)
@@ -100,11 +114,11 @@ struct RemindersView: View {
             Button { app.store.deleteReminder(r.id) } label: {
                 Image(systemName: "trash").font(.system(size: 12)).foregroundStyle(Theme.faint)
             }
-            .buttonStyle(.plain).help("Delete this reminder").accessibilityLabel("Delete this reminder")
+            .buttonStyle(.tap).help("Delete this reminder").accessibilityLabel("Delete this reminder")
         }
-        .padding(.horizontal, 20).padding(.vertical, 14)
+        .padding(.horizontal, 20).padding(.vertical, 16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .smithCard(radius: 16)
+        .reminderBox()
     }
 
     private func add() {
@@ -127,5 +141,14 @@ struct RemindersView: View {
     private func clearOlderDone() {
         let older = app.store.reminders.filter(\.done).sorted { $0.updatedAt > $1.updatedAt }.dropFirst(Self.doneShown)
         for r in older { app.store.deleteReminder(r.id) }
+    }
+}
+
+private extension View {
+    /// The box around the add field and around each reminder: darker than the page,
+    /// with an edge that can be seen, so each reads as its own thing.
+    func reminderBox() -> some View {
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        return background(Color.black.opacity(0.38), in: shape).overlay(shape.stroke(.white.opacity(0.14)))
     }
 }

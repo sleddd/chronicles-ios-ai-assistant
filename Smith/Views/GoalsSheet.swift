@@ -21,7 +21,7 @@ struct GoalsSheet: View {
                         HStack {
                             Text(g.title).font(Theme.rounded(16, .regular))
                             Spacer()
-                            Caps(g.status.replacingOccurrences(of: "_", with: " "), size: 8.5)
+                            Caption(g.status.replacingOccurrences(of: "_", with: " "), size: 8.5)
                         }
                         if !tasks.isEmpty {
                             ProgressView(value: Double(done), total: Double(tasks.count)).tint(Theme.violet)
@@ -35,7 +35,7 @@ struct GoalsSheet: View {
                                 if let t = m.targetDate { Text(Day.short(t)).font(Theme.rounded(12)).foregroundStyle(Theme.dim) }
                             }
                         }
-                        if let t = g.targetDate { Caps("Target \(Day.short(t))", size: 8.5, color: Theme.faint) }
+                        if let t = g.targetDate { Caption("Target \(Day.short(t))", size: 8.5, color: Theme.faint) }
                     }
                     .padding(.bottom, 8)
                 }
@@ -43,7 +43,7 @@ struct GoalsSheet: View {
                 if !areas.isEmpty {
                     SectionLabel("Areas")
                     ForEach(areas, id: \.name) { a in
-                        GlassCard { Caps(a.name, size: 9); Text(a.vision ?? "").font(Theme.rounded(14)) }.padding(.bottom, 6)
+                        GlassCard { Caption(a.name, size: 9); Text(a.vision ?? "").font(Theme.rounded(14)) }.padding(.bottom, 6)
                     }
                 }
             } else {

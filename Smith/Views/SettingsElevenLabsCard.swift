@@ -18,8 +18,7 @@ struct SettingsElevenLabsCard: View {
     var body: some View {
         let store = app.store
         let s = store.settings
-        SectionLabel("ElevenLabs voices")
-        GlassCard {
+        GlassCard(title: "ElevenLabs voices") {
             Toggle("Use ElevenLabs voices", isOn: Binding(get: { s.useElevenLabs }, set: { v in
                 store.updateSettings { $0.useElevenLabs = v }; app.applyVoiceSettings()
                 if v && elevenVoices.isEmpty { loadElevenVoices() }
@@ -27,14 +26,14 @@ struct SettingsElevenLabsCard: View {
             HStack {
                 SecureField("", text: $elevenKey, prompt: Text(hasElevenKey ? "Key saved ✓ — paste a new one to replace it" : "ElevenLabs API key").foregroundStyle(Theme.faint))
                     .textFieldStyle(.plain)
-                    .onSubmit(saveElevenKey).accessibilityLabel("ElevenLabs API key")
-                Button("Save", action: saveElevenKey).buttonStyle(.plain).foregroundStyle(Theme.violet)
+                    .onSubmit(saveElevenKey).accessibilityLabel("ElevenLabs API key").fieldBox()
+                Button("Save", action: saveElevenKey).buttonStyle(.tap).foregroundStyle(Theme.violet)
                     .disabled(elevenKey.trimmingCharacters(in: .whitespaces).isEmpty)
                 if hasElevenKey {
                     Button("Remove") {
                         ElevenLabs.apiKey = nil; hasElevenKey = false; elevenVoices = []; Self.loadedVoices = []; elevenStatus = "Key removed."
                         store.updateSettings { $0.useElevenLabs = false }; app.applyVoiceSettings()
-                    }.buttonStyle(.plain).foregroundStyle(Theme.dim)
+                    }.buttonStyle(.tap).foregroundStyle(Theme.dim)
                 }
             }
             if elevenLoading {
@@ -53,11 +52,11 @@ struct SettingsElevenLabsCard: View {
                     ForEach(ElevenLabs.Model.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
             } else if hasElevenKey && !elevenLoading {
-                Button("Load my voices") { loadElevenVoices() }.buttonStyle(.plain).foregroundStyle(Theme.violet)
+                Button("Load my voices") { loadElevenVoices() }.buttonStyle(.tap).foregroundStyle(Theme.violet)
             }
             if let e = elevenError ?? app.voice.lastVoiceError { Text(e).font(Theme.rounded(12)).foregroundStyle(Theme.rose) }
             // What leaves the device, and to whom: plain to read
-            Caps("What \(s.name) says aloud (and a letter when you press Hear it) is sent to ElevenLabs to become speech. If it can’t be reached, the Apple voice speaks instead. The key is \(Keychain.storageDescription.lowercased()).", size: 10, color: Theme.dim)
+            Caption("What \(s.name) says aloud (and a letter when you press Hear it) is sent to ElevenLabs to become speech. If it can’t be reached, the Apple voice speaks instead. The key is \(Keychain.storageDescription.lowercased()).", size: 10, color: Theme.dim)
         }
         .onAppear {
             hasElevenKey = ElevenLabs.apiKey != nil
@@ -75,7 +74,7 @@ struct SettingsElevenLabsCard: View {
             }
             Button {
                 if let id = selection.wrappedValue { app.voice.preview(.eleven(voice: id, model: model), text: sample) }
-            } label: { Image(systemName: "play.circle") }.buttonStyle(.plain).disabled(selection.wrappedValue == nil)
+            } label: { Image(systemName: "play.circle") }.buttonStyle(.tap).disabled(selection.wrappedValue == nil)
                 .help("Hear this voice").accessibilityLabel("Hear this voice")
         }
     }

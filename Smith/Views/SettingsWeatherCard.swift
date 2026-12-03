@@ -10,8 +10,7 @@ struct SettingsWeatherCard: View {
 
     var body: some View {
         let s = app.store.settings
-        SectionLabel("Weather")
-        GlassCard {
+        GlassCard(title: "Weather") {
             Picker("Weather for", selection: Binding(get: { s.weatherSource }, set: { v in
                 app.store.updateLocalSettings { $0.weatherSource = v }
                 Task { await app.weather.refresh(fahrenheit: s.fahrenheit, force: true) }
@@ -25,8 +24,8 @@ struct SettingsWeatherCard: View {
             case .city:
                 HStack {
                     TextField("", text: $cityQuery, prompt: Text(s.weatherCity?.name ?? "City, e.g. Portland, OR").foregroundStyle(Theme.faint))
-                        .textFieldStyle(.plain).onSubmit(findCity).accessibilityLabel("City")
-                    Button("Find", action: findCity).buttonStyle(.plain).foregroundStyle(Theme.violet).disabled(looking)
+                        .textFieldStyle(.plain).onSubmit(findCity).accessibilityLabel("City").fieldBox()
+                    Button("Find", action: findCity).buttonStyle(.tap).foregroundStyle(Theme.violet).disabled(looking)
                 }
                 if let c = cityStatus { Text(c).font(Theme.rounded(12)).foregroundStyle(Theme.dim) }
             case .device:
@@ -37,7 +36,7 @@ struct SettingsWeatherCard: View {
             } else if let p = app.weather.problem {
                 Text(p).font(Theme.rounded(12)).foregroundStyle(Theme.rose)
             }
-            Caps("Only the place’s coordinates go to Open-Meteo, the free weather service Chronicles uses.", size: 10, color: Theme.dim)
+            Caption("Only the place’s coordinates go to Open-Meteo, the free weather service Chronicles uses.", size: 10, color: Theme.dim)
         }
     }
 

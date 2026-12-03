@@ -30,8 +30,11 @@ final class VoiceIO: NSObject {
     private var onSpeechDone: (() -> Void)?
 
     var rate: Float = 0.5
-    /// Seconds of silence before Smith decides you're done. 0 = wait until you tap.
-    var pauseWait: Double = 3
+    /// Seconds of silence before Smith decides you're done and sends what was said.
+    var pauseWait: Double = 2
+
+    /// A saved pause as one of the choices offered.
+    static func pause(_ saved: Double) -> Double { [1.5, 2, 3, 4].contains(saved) ? saved : 2 }
 
     // MARK: what the owner is told
 
@@ -41,8 +44,6 @@ final class VoiceIO: NSObject {
     /// A call, Siri or an alarm cut in, or the headphones went away while Smith was speaking:
     /// he has stopped, and a conversation that was going back and forth is over.
     @ObservationIgnored var onInterrupted: (() -> Void)?
-    /// Listening was cancelled from outside (`cancelListening`), so `listen`'s `done` will never be called.
-    @ObservationIgnored var onListenCancelled: (() -> Void)?
 
     @ObservationIgnored private var saidBusy = false
     private func reportBusy(_ busy: Bool) {
@@ -65,6 +66,11 @@ final class VoiceIO: NSObject {
     // MARK: permissions
 
     func requestPermissions() async -> Bool {
+        // Already allowed (every time but the first): no waiting before the microphone starts
+        if SFSpeechRecognizer.authorizationStatus() == .authorized, AVAudioApplication.shared.recordPermission == .granted {
+            permissionProblem = nil
+            return true
+        }
         let speech = await Self.authorizeSpeech()
         let mic = await AVAudioApplication.requestRecordPermission()
         permissionProblem = !speech ? "Speech recognition is off for Smith in Settings." : !mic ? "The microphone is off for Smith in Settings." : nil
@@ -106,6 +112,7 @@ final class VoiceIO: NSObject {
         onFinal = done
         partialTranscript = ""
         committed = ""; pieceText = ""; restarts = 0; failuresInARow = 0; peakLevel = 0; inputRestarts = 0
+        roomLevel = 1; lastVoice = .distantPast; lastWords = Date()
 
         // Said before the microphone is taken, so nothing else of Smith's is still on it
         reportBusy(true)
@@ -134,8 +141,25 @@ final class VoiceIO: NSObject {
     /// The tap (in the input's format as it is now) and the engine.
     private func startMicrophone() throws {
         try mic.start(bufferSize: 1024, block: Self.tap(box) { @Sendable [weak self] lvl in
-            Task { @MainActor in self?.level = lvl; if let s = self, lvl > s.peakLevel { s.peakLevel = lvl } }
+            Task { @MainActor in self?.sound(lvl) }
         })
+    }
+
+    /// The quietest the microphone has been this turn, rising slowly: the room itself.
+    private var roomLevel: Float = 1
+    /// When a voice (sound well above the room) last reached the microphone.
+    private var lastVoice = Date.distantPast
+    /// When words last arrived from the recognizer (or listening began).
+    private var lastWords = Date.distantPast
+
+    /// Each buffer's loudness. Sound well above the room counts as them still talking,
+    /// even when the recognizer is slow to turn it into words.
+    private func sound(_ lvl: Float) {
+        level = lvl
+        if lvl > peakLevel { peakLevel = lvl }
+        guard state == .listening else { return }
+        roomLevel = min(lvl, roomLevel * 1.002 + 0.0001)
+        if lvl > max(0.1, roomLevel * 4) { lastVoice = Date() }
     }
 
     /// A new recognition request, fed by the same microphone.
@@ -173,6 +197,7 @@ final class VoiceIO: NSObject {
             if !pieceText.isEmpty, text.count < pieceText.count / 2, !text.hasPrefix(String(pieceText.prefix(12))) {
                 committed = Self.join(committed, pieceText)
             }
+            if text != pieceText { lastWords = Date() }
             pieceText = text
             partialTranscript = Self.join(committed, pieceText)
             restartSilenceTimer()
@@ -195,11 +220,26 @@ final class VoiceIO: NSObject {
 
     private func restartSilenceTimer(initial: Bool = false) {
         silenceTimer?.invalidate()
-        // Before the first word: a generous wait. After that: your pause setting,
-        // or, with "until I tap", a long safety limit.
-        let wait = initial ? max(8, pauseWait + 4) : (pauseWait > 0 ? pauseWait : 300)
+        // Before the first word: a generous wait. After that: your pause setting.
+        waitForSilence(initial ? pauseWait + 5 : pauseWait, full: initial ? pauseWait + 5 : pauseWait)
+    }
+
+    /// After `wait` seconds the turn ends, unless a voice was heard more recently than the
+    /// full pause: then they are still talking (the words are only late), and the wait runs
+    /// from that sound. Sound alone holds the turn open a few seconds at most, so a noisy
+    /// room or a television cannot keep Smith listening.
+    private func waitForSilence(_ wait: Double, full: Double) {
         silenceTimer = Timer.scheduledTimer(withTimeInterval: wait, repeats: false) { [weak self] _ in
-            Task { @MainActor in self?.finishListening() }
+            Task { @MainActor in
+                guard let self, self.state == .listening else { return }
+                let quiet = Date().timeIntervalSince(self.lastVoice)
+                let sinceWords = Date().timeIntervalSince(self.lastWords)
+                if quiet < full, sinceWords < full + 6 {
+                    self.waitForSilence(max(0.2, full - quiet), full: full)
+                } else {
+                    self.finishListening()
+                }
+            }
         }
     }
 
@@ -223,11 +263,8 @@ final class VoiceIO: NSObject {
     /// Stops listening without handing anything over: `done` is never called. (Take
     /// `partialTranscript` first to keep what was said.)
     func cancelListening() {
-        let wasListening = state == .listening
         stopListening()
-        let waiting = onFinal != nil
         onFinal = nil
-        if wasListening, waiting { onListenCancelled?() }
     }
 
     /// The microphone and the recognizer let go; who was waiting for the words is untouched.

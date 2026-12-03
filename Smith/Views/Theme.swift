@@ -29,6 +29,9 @@ enum Theme {
     /// Prompts and logs shown as sent.
     static func mono(_ size: CGFloat) -> Font { .system(size: scaled(size), design: .monospaced) }
 
+    /// Room between the lines of any text that wraps, on the pages of settings and rules.
+    static let readingSpacing: CGFloat = 6
+
     /// The smallest size any label is shown at.
     static let smallestText: CGFloat = 10
     /// How far the device's text size setting may enlarge the type before rows stop fitting.
@@ -85,14 +88,16 @@ extension View {
     func privacyCover() -> some View { modifier(PrivacyCover()) }
 }
 
-/// Tiny tracked caps for labels.
-struct Caps: View {
+/// Small print: the notes under settings, the labels over parts of a card. Written as
+/// ordinary sentences (no capitals, no letter spacing), two points up from the size asked
+/// for, which was chosen when these were set in capitals.
+struct Caption: View {
     let text: String
     var size: CGFloat = 10
     var color: Color = Theme.dim
     init(_ text: String, size: CGFloat = 10, color: Color = Theme.dim) { self.text = text; self.size = size; self.color = color }
     var body: some View {
-        Text(text.uppercased()).font(Theme.rounded(max(size, Theme.smallestText), .medium)).tracking(2).foregroundStyle(color)
+        Text(text).font(Theme.rounded(max(size + 2, 12))).foregroundStyle(color)
     }
 }
 
@@ -148,16 +153,16 @@ struct GlassSheet<Content: View>: View {
                 // what it is, and changing tabs closes it), so the content starts at the top
                 if !title.isEmpty {
                     HStack {
-                        Text(title.uppercased()).font(Theme.rounded(13, .semibold)).tracking(2.4).foregroundStyle(Theme.text)
+                        Text(title).font(Theme.rounded(16, .semibold)).foregroundStyle(Theme.text)
                         Spacer()
                         Button { pageClose() } label: {
                             Image(systemName: "xmark").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.soft)
                                 .frame(width: 44, height: 44).overlay(Circle().stroke(.white.opacity(0.13)))
                         }
-                        .buttonStyle(.plain).help("Back to Home").accessibilityLabel("Back to Home")
+                        .buttonStyle(.tap).help("Back to Home").accessibilityLabel("Back to Home")
                     }
                 }
-                ScrollView { VStack(alignment: .leading, spacing: 16) { content }.padding(.bottom, 32).frame(maxWidth: .infinity, alignment: .leading) }
+                ScrollView { VStack(alignment: .leading, spacing: 16) { content }.lineSpacing(Theme.readingSpacing).padding(.bottom, 32).frame(maxWidth: .infinity, alignment: .leading) }
                     .scrollIndicators(.hidden)
             }
             .foregroundStyle(Theme.text)
@@ -166,15 +171,15 @@ struct GlassSheet<Content: View>: View {
                 GlowBackground()
                 VStack(alignment: .leading, spacing: 0) {
                     HStack {
-                        Caps(title, size: 12, color: Theme.text)
+                        Caption(title, size: 12, color: Theme.text)
                         Spacer()
                         Button { dismiss() } label: {
                             Image(systemName: "xmark").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.dim)
                                 .padding(10).background(.ultraThinMaterial, in: Circle())
-                        }.buttonStyle(.plain).accessibilityLabel("Close")
+                        }.buttonStyle(.tap).accessibilityLabel("Close")
                     }
                     .padding(.horizontal, 24).padding(.top, 22).padding(.bottom, 12)
-                    ScrollView { VStack(alignment: .leading, spacing: 16) { content }.padding(.horizontal, 24).padding(.bottom, 32).frame(maxWidth: .infinity, alignment: .leading) }
+                    ScrollView { VStack(alignment: .leading, spacing: 16) { content }.lineSpacing(Theme.readingSpacing).padding(.horizontal, 24).padding(.bottom, 32).frame(maxWidth: .infinity, alignment: .leading) }
                 }
             }
             .environment(\.colorScheme, .dark)
@@ -192,16 +197,27 @@ struct GlassSheet<Content: View>: View {
 struct SectionLabel: View {
     let text: String
     init(_ text: String) { self.text = text }
-    var body: some View { Caps(text, size: 11).padding(.top, 34).padding(.bottom, 4) }
+    var body: some View { Text(text).font(Theme.rounded(15, .semibold)).foregroundStyle(Theme.soft).padding(.top, 34).padding(.bottom, 4) }
 }
 
 struct GlassCard<Content: View>: View {
+    /// A heading inside the card, with a hairline under it, before what the card holds.
+    var title: String?
     @ViewBuilder var content: Content
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) { content }
-            .padding(.horizontal, 26).padding(.vertical, 24)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .smithCard(radius: 20)
+        VStack(alignment: .leading, spacing: 18) {
+            if let title {
+                Text(title).font(Theme.rounded(16, .semibold)).foregroundStyle(Theme.text)
+                    .accessibilityAddTraits(.isHeader)
+                Rectangle().fill(.white.opacity(0.1)).frame(height: 1).padding(.bottom, 4)
+            }
+            content
+        }
+        .padding(.horizontal, 26).padding(.vertical, 24)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .smithCard(radius: 20)
+        // Titled cards follow one another down a page: room between them
+        .padding(.top, title == nil ? 0 : 14)
     }
 }
 

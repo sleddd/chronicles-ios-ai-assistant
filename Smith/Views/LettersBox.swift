@@ -31,13 +31,13 @@ struct LettersBox: View {
         let name = app.store.settings.letterName
         VStack(alignment: .leading, spacing: 22) {
             HStack {
-                Text("LETTERS BOX").font(Theme.rounded(13, .semibold)).tracking(2.4).foregroundStyle(Theme.text)
+                Text("Letters box").font(Theme.rounded(16, .semibold)).foregroundStyle(Theme.text)
                 Spacer()
                 Button(action: onClose) {
                     Image(systemName: "xmark").font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.soft)
                         .frame(width: 44, height: 44).overlay(Circle().stroke(.white.opacity(0.13)))
                 }
-                .buttonStyle(.plain).help("Back to letters").accessibilityLabel("Back to letters")
+                .buttonStyle(.tap).help("Back to letters").accessibilityLabel("Back to letters")
             }
             HStack(spacing: 14) {
                 SearchPill(text: $search, prompt: "Search letters", radius: 16)
@@ -53,7 +53,7 @@ struct LettersBox: View {
             }
             ScrollView {
                 // Built as they scroll into view: every letter ever received is kept
-                LazyVStack(spacing: 18) {
+                LazyVStack(spacing: 30) {
                     if shown.isEmpty {
                         Text(total == 0 ? "Letters you send and receive will be here." : "No letters match.")
                             .font(Theme.rounded(15)).foregroundStyle(Theme.dim).padding(.top, 8)
@@ -61,6 +61,8 @@ struct LettersBox: View {
                     }
                     ForEach(shown) { l in card(l, name: name) }
                 }
+                // A little room between the search row and the first letter
+                .padding(.top, 10)
             }
             .scrollIndicators(.hidden)
         }
@@ -80,7 +82,7 @@ struct LettersBox: View {
                 .padding(.horizontal, 12).frame(height: 32)
                 .background(on ? Color.white.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.tap)
     }
 
     /// The letter's paragraphs (split at blank lines).
@@ -91,14 +93,14 @@ struct LettersBox: View {
     private func card(_ l: Letter, name: String) -> some View {
         let open = expanded.contains(l.id)
         let paras = paragraphs(l.text)
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 20) {
-                Text(l.date.formatted(date: .abbreviated, time: .shortened).uppercased())
-                    .font(Theme.rounded(11, .medium)).tracking(1.6).foregroundStyle(Theme.dim)
+                Text(l.date.formatted(date: .abbreviated, time: .shortened))
+                    .font(Theme.rounded(13, .medium)).foregroundStyle(Theme.dim)
                 Spacer()
                 Button { app.store.setFavorite(l.id, !l.isFavorite) } label: {
                     Image(systemName: l.isFavorite ? "heart.fill" : "heart").foregroundStyle(l.isFavorite ? Theme.magenta : Theme.soft)
-                }.buttonStyle(.plain).help(l.isFavorite ? "Unfavorite" : "Favorite").accessibilityLabel(l.isFavorite ? "Unfavorite" : "Favorite")
+                }.buttonStyle(.tap).help(l.isFavorite ? "Unfavorite" : "Favorite").accessibilityLabel(l.isFavorite ? "Unfavorite" : "Favorite")
                 HearButton(busy: hearingID == l.id && app.voice.state == .speaking,
                            loading: hearingID == l.id && app.voice.preparing, compact: true) {
                     hearingID = l.id
@@ -106,31 +108,42 @@ struct LettersBox: View {
                 } stop: { app.voice.stopSpeaking() }
                 .foregroundStyle(hearingID == l.id && app.voice.state == .speaking ? Theme.teal : Theme.soft)
                 CopyButton(text: l.text, compact: true).foregroundStyle(Theme.soft)
-                Button { confirmDelete = l } label: { Image(systemName: "trash") }.buttonStyle(.plain).foregroundStyle(Theme.soft)
+                Button { confirmDelete = l } label: { Image(systemName: "trash") }.buttonStyle(.tap).foregroundStyle(Theme.soft)
                     .help("Delete").accessibilityLabel("Delete this letter")
             }
             .font(.system(size: 14))
+            // Room between the row of icons and where the letters begin
+            .padding(.bottom, 14)
             if let m = l.yourMessage {
-                Caps("You wrote", size: 9, color: Theme.faint)
-                Text(m).font(Theme.serif(14)).foregroundStyle(Theme.dim).lineSpacing(4)
+                Caption("You wrote", size: 9, color: Theme.faint)
+                Text(m).font(Theme.serif(14)).italic().foregroundStyle(Theme.dim).lineSpacing(9)
                     .lineLimit(open ? nil : 3)
-                Caps("\(name) wrote back", size: 9, color: Theme.faint).padding(.top, 2)
+                // Theirs above the line, the letter that came back below it
+                Rectangle().fill(.white.opacity(0.1)).frame(height: 1).padding(.vertical, 12)
+                Caption("\(name) wrote back", size: 9, color: Theme.faint)
             }
             if hearingID == l.id && app.voice.preparing { VoiceLoading(name: name) }
             // Closed: the greeting and the start of the letter; open: all of it
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 18) {
                 ForEach(Array((open ? paras : Array(paras.prefix(2))).enumerated()), id: \.offset) { i, p in
-                    Text(p).font(Theme.serif(15)).lineSpacing(5)
+                    Text(p).font(Theme.serif(15)).italic().lineSpacing(10)
                         .lineLimit(open || i == 0 ? nil : 2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .textSelection(.enabled)
             if paras.count > 1 || l.text.count > 200 {
-                Button(open ? "Show less" : "Read the whole letter") {
+                // An arrow, no words: down opens the whole letter, up closes it again
+                Button {
                     withAnimation(.easeInOut(duration: 0.25)) { if open { expanded.remove(l.id) } else { expanded.insert(l.id) } }
+                } label: {
+                    Image(systemName: open ? "chevron.up" : "chevron.down").font(.system(size: 14, weight: .semibold))
+                        .frame(width: 36, height: 28).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).font(Theme.rounded(13, .semibold)).foregroundStyle(Theme.teal)
+                .buttonStyle(.tap).foregroundStyle(Theme.teal)
+                .frame(maxWidth: .infinity)
+                .help(open ? "Show less" : "Read the whole letter")
+                .accessibilityLabel(open ? "Show less" : "Read the whole letter")
             }
         }
         .padding(.horizontal, 30).padding(.vertical, 26)

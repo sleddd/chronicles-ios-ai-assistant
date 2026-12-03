@@ -22,7 +22,7 @@ struct TodaySheet: View {
             if let o = app.brain.overviewForDisplay() {
                 let canTick = app.chronicles.isUnlocked
                 // The first heading sits at the top (no title row above it)
-                Caps("Schedule", size: 11).padding(.bottom, 4)
+                Caption("Schedule", size: 11).padding(.bottom, 4)
                 GlassCard {
                     if o.events.isEmpty { Text("Nothing on the calendar.").foregroundStyle(Theme.dim) }
                     ForEach(Array(o.events.enumerated()), id: \.offset) { _, e in
@@ -55,7 +55,7 @@ struct TodaySheet: View {
                                     .font(Theme.rounded(15, .regular)).strikethrough(taken, color: Theme.dim)
                                     .foregroundStyle(taken ? Theme.dim : Theme.text)
                                 Spacer()
-                                if d.status == "skipped" && doseTicks[key] == nil { Caps("skipped", size: 8.5) }
+                                if d.status == "skipped" && doseTicks[key] == nil { Caption("skipped", size: 8.5) }
                             }
                         }
                     }
@@ -179,7 +179,7 @@ struct TodaySheet: View {
             Image(systemName: on ? "checkmark.circle.fill" : "circle")
                 .font(.system(size: 17)).foregroundStyle(on ? Theme.teal : Theme.dim).frame(width: 20)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.tap)
         .accessibilityLabel(on ? "Done" : "Not done")
     }
 
@@ -246,7 +246,7 @@ struct TodaySheet: View {
                 }
             } label: {
                 HStack(spacing: 6) {
-                    Caps(list.title, size: 11)
+                    Caption(list.title, size: 11)
                     Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.dim)
                     Text("\(lists.count) lists").font(Theme.rounded(11)).foregroundStyle(Theme.faint)
                 }

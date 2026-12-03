@@ -26,7 +26,7 @@ struct AboutYouView: View {
                     .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(.white.opacity(0.13)))
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.tap)
                 Spacer()
                 Toggle("Learning", isOn: Binding(get: { !store.aboutYou.paused }, set: { store.aboutYou.paused = !$0 }))
                     .toggleStyle(.switch).font(Theme.rounded(12)).fixedSize()
@@ -51,9 +51,9 @@ struct AboutYouView: View {
             LazyVStack(spacing: 24) {
                 ForEach(store.conversations.reversed()) { c in
                     GlassCard {
-                        HStack { Caps(Day.short(c.day), size: 8.5); Spacer()
-                            Button("Edit") { editingSummary = c }.buttonStyle(.plain).foregroundStyle(Theme.violet)
-                            Button { store.deleteConversation(c.id) } label: { Image(systemName: "trash") }.buttonStyle(.plain).foregroundStyle(Theme.dim)
+                        HStack { Caption(Day.short(c.day), size: 8.5); Spacer()
+                            Button("Edit") { editingSummary = c }.buttonStyle(.tap).foregroundStyle(Theme.violet)
+                            Button { store.deleteConversation(c.id) } label: { Image(systemName: "trash") }.buttonStyle(.tap).foregroundStyle(Theme.dim)
                                 .help("Delete this summary").accessibilityLabel("Delete this summary")
                         }.font(Theme.rounded(12, .medium))
                         Text(c.text).font(Theme.rounded(14))
@@ -69,13 +69,13 @@ struct AboutYouView: View {
                         Text(d.marker).font(Theme.rounded(12)).foregroundStyle(Theme.dim)
                         Spacer()
                         Button { store.aboutYou.removeDontLearn(d.id) } label: { Image(systemName: "xmark.circle") }
-                            .buttonStyle(.plain).foregroundStyle(Theme.dim)
+                            .buttonStyle(.tap).foregroundStyle(Theme.dim)
                             .accessibilityLabel("Remove \(d.marker)")
                     }
                 }
             }
 
-            Button("Clear everything") { confirmClear = true }.buttonStyle(.plain).foregroundStyle(Theme.rose).font(Theme.rounded(13, .medium)).padding(.top, 24)
+            Button("Clear everything") { confirmClear = true }.buttonStyle(.tap).foregroundStyle(Theme.rose).font(Theme.rounded(13, .medium)).padding(.top, 24)
         }
         .overlay(alignment: .bottom) {
             if let u = undo {
@@ -99,18 +99,18 @@ struct AboutYouView: View {
         return HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 8) {
                 Text(f.text).font(Theme.rounded(14, .regular)).lineSpacing(3)
-                Caps("\(f.sourceLabel), \(f.updatedAt.formatted(.dateTime.day().month(.abbreviated)))", size: 8, color: Theme.faint)
+                Caption("\(f.sourceLabel), \(f.updatedAt.formatted(.dateTime.day().month(.abbreviated)))", size: 8, color: Theme.faint)
                 if !f.confirmed {
                     HStack(spacing: 14) {
                         Button("Keep") { store.aboutYou.confirm(f.id) }.foregroundStyle(Theme.violet)
                         Button("Not right") { store.aboutYou.delete(f.id) }.foregroundStyle(Theme.dim)
-                    }.buttonStyle(.plain).font(Theme.rounded(12, .medium))
+                    }.buttonStyle(.tap).font(Theme.rounded(12, .medium))
                 }
             }
             Spacer()
-            Button { editing = f } label: { Image(systemName: "pencil") }.buttonStyle(.plain).foregroundStyle(Theme.dim)
+            Button { editing = f } label: { Image(systemName: "pencil") }.buttonStyle(.tap).foregroundStyle(Theme.dim)
                 .help("Edit").accessibilityLabel("Edit")
-            Button { undo = store.aboutYou.delete(f.id) } label: { Image(systemName: "trash") }.buttonStyle(.plain).foregroundStyle(Theme.dim)
+            Button { undo = store.aboutYou.delete(f.id) } label: { Image(systemName: "trash") }.buttonStyle(.tap).foregroundStyle(Theme.dim)
                 .help("Delete").accessibilityLabel("Delete")
         }
         .padding(.horizontal, 20).padding(.vertical, 16)

@@ -9,15 +9,16 @@ struct SettingsSmithCard: View {
     var body: some View {
         let store = app.store
         let s = store.settings
-        SectionLabel("Smith")
-        GlassCard {
-            HStack {
+        GlassCard(title: "Smith") {
+            // The label, with its field directly under it
+            VStack(alignment: .leading, spacing: 8) {
                 Text("Name")
                 // Saved when they finish typing, not for each letter
                 CommitField(value: s.name, prompt: "Smith") { v in store.updateSettings { $0.name = v } }
-                    .textFieldStyle(.plain).multilineTextAlignment(.trailing).accessibilityLabel("Name")
+                    .textFieldStyle(.plain).accessibilityLabel("Name")
+                    .fieldBox().frame(maxWidth: 360)
             }
-            Caps("What your companion is called: how it thinks of itself, and how you can address it.", size: 10, color: Theme.faint)
+            Caption("What your companion is called: how it thinks of itself, and how you can address it.", size: 10, color: Theme.faint)
             VoicePicker(title: "Voice", selection: Binding(get: { s.smithVoiceID }, set: { v in store.updateLocalSettings { $0.smithVoiceID = v }; app.applyVoiceSettings() }),
                         sample: "Good morning. Here's what's on today.")
             HStack {
@@ -27,20 +28,18 @@ struct SettingsSmithCard: View {
                 }
                 .accessibilityLabel("Speaking speed")
             }
-            Picker("When I pause, wait", selection: Binding(get: { s.pauseWait }, set: { v in store.updateSettings { $0.pauseWait = v }; app.applyVoiceSettings() })) {
-                Text("2 seconds").tag(2.0); Text("3 seconds").tag(3.0); Text("5 seconds").tag(5.0); Text("Until I tap").tag(0.0)
+            Picker("When I pause, wait", selection: Binding(get: { VoiceIO.pause(s.sendAfterPause) }, set: { v in store.updateSettings { $0.sendAfterPause = v }; app.applyVoiceSettings() })) {
+                Text("1.5 seconds").tag(1.5); Text("2 seconds").tag(2.0); Text("3 seconds").tag(3.0); Text("4 seconds").tag(4.0)
             }
-            Caps("Tap the orb anytime to say you're done.", size: 10, color: Theme.faint)
             Toggle("Mute \(s.name) (text only)", isOn: Binding(get: { s.muted }, set: { app.setMuted($0) }))
             Toggle("Speak replies to typed messages", isOn: store.setting(\.speakTypedReplies))
             Toggle("Mention a goal in the morning briefing", isOn: store.setting(\.goalMentionInBriefing))
             Toggle("Temperatures in °F", isOn: Binding(get: { s.fahrenheit }, set: { v in store.updateSettings { $0.fahrenheit = v }; app.applyVoiceSettings() }))
-            Caps("Voices: download Enhanced or Premium voices in System Settings → Accessibility → Spoken Content.", size: 10, color: Theme.faint)
+            Caption("Voices: download Enhanced or Premium voices in System Settings → Accessibility → Spoken Content.", size: 10, color: Theme.faint)
             PromptViewer(title: "See the full chat prompt") { app.brain.chatSystemText() }
         }
 
-        SectionLabel("Words \(s.name) never uses")
-        GlassCard {
+        GlassCard(title: "Words \(s.name) never uses") {
             Text("Add any word or phrase you never want to hear from \(s.name), in chat or in letters. It's added to the built-in list (things like \"I'm proud of you\" and \"haha\").")
                 .font(Theme.rounded(13)).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
             WordList(words: s.customBannedPhrases, prompt: "Add a word or phrase",
@@ -64,7 +63,7 @@ struct VoicePicker: View {
                 ForEach(VoiceIO.choosableVoices, id: \.identifier) { v in Text(v.name.contains("(") ? v.name : "\(v.name) (\(v.quality.label))").tag(Optional(v.identifier)) }
             }
             Button { app.voice.preview(.apple(selection.wrappedValue), text: sample) } label: { Image(systemName: "play.circle") }
-                .buttonStyle(.plain).help("Hear this voice").accessibilityLabel("Hear this voice")
+                .buttonStyle(.tap).help("Hear this voice").accessibilityLabel("Hear this voice")
         }
     }
 }

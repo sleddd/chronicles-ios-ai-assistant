@@ -8,10 +8,11 @@ import SmithCore
 
 /// The buttons under a letter (and under a reply in the chat): hear it, copy it.
 
-/// Copies the letter; says "Copied" for a moment.
+/// Copies a letter or a chat bubble; says "Copied" for a moment.
 struct CopyButton: View {
     let text: String
     var compact = false
+    var what = "Copy the letter"
     @State private var copied = false
     var body: some View {
         Button {
@@ -27,7 +28,7 @@ struct CopyButton: View {
             let icon = copied ? "checkmark" : "doc.on.doc"
             if compact { Image(systemName: icon) } else { Label(copied ? "Copied" : "Copy", systemImage: icon) }
         }
-        .buttonStyle(.plain).help("Copy the letter").accessibilityLabel(copied ? "Copied" : "Copy the letter")
+        .buttonStyle(.tap).help(what).accessibilityLabel(copied ? "Copied" : what)
     }
 }
 
@@ -62,7 +63,7 @@ struct HearButton: View {
                 if compact { Image(systemName: "speaker.wave.2") } else { Label("Hear it", systemImage: "speaker.wave.2") }
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.tap)
         .help(loading ? "Loading the voice…" : busy ? "Stop" : "Hear it")
         .accessibilityLabel(loading ? "Loading the voice" : busy ? "Stop" : "Hear it")
     }

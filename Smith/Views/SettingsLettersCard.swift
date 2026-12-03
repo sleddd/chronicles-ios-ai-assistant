@@ -13,19 +13,18 @@ struct SettingsLettersCard: View {
         let store = app.store
         let h = store.settings.henry
         let name = store.settings.name
-        SectionLabel("Letters")
-        GlassCard {
+        GlassCard(title: "Letters") {
             Text("Signed by").font(Theme.rounded(13, .medium))
             // Both saved when they finish typing, not for each letter
             CommitField(value: h.name, prompt: name) { v in store.updateSettings { $0.henry.name = v } }
                 .textFieldStyle(.plain).accessibilityLabel("Signed by")
-                .padding(8).background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+                .fieldBox()
             Text("Leave blank to have \(name) write them, or give any name you like.").font(Theme.rounded(11)).foregroundStyle(Theme.dim)
             Text("Who they are").font(Theme.rounded(13, .medium))
             CommitField(value: h.description, prompt: "Their voice, how they speak to you, your history together, pet names, what they admire in you, what they'd never say…",
                         axis: .vertical) { v in store.updateSettings { $0.henry.description = v } }
                 .textFieldStyle(.plain).lineLimit(3...12).accessibilityLabel("Who they are")
-                .padding(8).background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+                .fieldBox()
             HStack {
                 Text("Playful").font(Theme.rounded(12))
                 CommitSlider(value: h.romance) { v in store.updateSettings { $0.henry.romance = v } }.accessibilityLabel("Playful to romantic")
@@ -48,18 +47,18 @@ struct SettingsLettersCard: View {
                     Button { store.updateSettings { s in if s.henry.samples.indices.contains(i), s.henry.samples[i] == sample { s.henry.samples.remove(at: i) } } } label: {
                         Image(systemName: "minus.circle")
                     }
-                    .buttonStyle(.plain).help("Remove this sample").accessibilityLabel("Remove sample \(i + 1)")
+                    .buttonStyle(.tap).help("Remove this sample").accessibilityLabel("Remove sample \(i + 1)")
                 }
             }
             if h.samples.count < Self.maxSamples {
                 HStack {
                     TextField("", text: $newSample, prompt: Text("Paste a sample letter").foregroundStyle(Theme.faint), axis: .vertical).textFieldStyle(.plain)
-                        .lineLimit(1...8).accessibilityLabel("Sample letter")
-                    Button("Add", action: addSample).buttonStyle(.plain).foregroundStyle(Theme.violet)
+                        .lineLimit(1...8).accessibilityLabel("Sample letter").fieldBox()
+                    Button("Add", action: addSample).buttonStyle(.tap).foregroundStyle(Theme.violet)
                         .disabled(newSample.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             } else {
-                Caps("That's as many samples as a letter request can carry. Remove one to add another.", size: 10, color: Theme.faint)
+                Caption("That's as many samples as a letter request can carry. Remove one to add another.", size: 10, color: Theme.faint)
             }
             Text("Letter rules").font(Theme.rounded(13, .medium))
             LetterRulesEditor()

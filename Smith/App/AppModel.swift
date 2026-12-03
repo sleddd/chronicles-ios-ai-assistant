@@ -57,7 +57,6 @@ final class AppModel {
         weather.placeProvider = { [unowned self] in self.weatherPlace }
         // Listening ended without anything heard being handed over: the next thing said
         // is not headed for the typing box, and a conversation cut off is not still "on"
-        voice.onListenCancelled = { [weak self] in self?.dictateIntoBox = false }
         voice.onInterrupted = { [weak self] in self?.brain.conversationMode = false }
     }
 
@@ -123,7 +122,7 @@ final class AppModel {
     func applyVoiceSettings() {
         voice.smithVoice = smithSpeaker
         voice.rate = store.settings.speechRate
-        voice.pauseWait = store.settings.pauseWait
+        voice.pauseWait = VoiceIO.pause(store.settings.sendAfterPause)
         APIKeys.setPreferChronicles(store.settings.useChroniclesAIKey)
         UserDefaults.standard.set(store.settings.fahrenheit, forKey: "fahrenheit")
     }
@@ -147,16 +146,23 @@ final class AppModel {
 
     // MARK: talking
 
-    /// Tap: one question. Hold (or conversation mode): keeps listening after each reply until "that's all".
+    /// One tap starts talking, hands-free: a pause sends what was said, and Smith listens
+    /// again after each reply until nothing is said or "that's all".
     func orbTapped() {
         switch voice.state {
-        case .speaking: voice.stopSpeaking(); listenOnce()
+        case .speaking: voice.stopSpeaking(); talk()
         case .listening: voice.finishListening()
         case .idle:
-            // Words from the mic are waiting in the box (edited or not): the tap that
-            // finishes sends them, rather than starting to listen again
-            if draftFromVoice, hasDraft { sendDraft() } else { listenOnce() }
+            // Words from the mic are waiting in the box (edited or not): the tap
+            // sends them, rather than starting to listen again
+            if draftFromVoice, hasDraft { sendDraft() } else { talk() }
         }
+    }
+
+    private func talk() {
+        guard chronicles.isUnlocked else { return }
+        brain.conversationMode = true
+        listenOnce()
     }
 
     /// The box holds words that came from the microphone and haven't been sent yet.
@@ -168,7 +174,6 @@ final class AppModel {
     func releaseMicToBox() {
         guard voice.state == .listening else { return }
         let said = voice.partialTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
-        dictateIntoBox = false
         brain.conversationMode = false
         voice.cancelListening()
         guard !said.isEmpty else { return }
@@ -186,15 +191,14 @@ final class AppModel {
         typed(t)
     }
 
-    func orbHeld() {
-        brain.conversationMode = true
-        listenOnce()
-    }
-
     func listenOnce() {
         guard chronicles.isUnlocked else { return }
         Task {
-            guard await voice.requestPermissions() else { dictateIntoBox = false; importMessage = voice.permissionProblem; return }
+            guard await voice.requestPermissions() else {
+                brain.conversationMode = false
+                importMessage = voice.permissionProblem
+                return
+            }
             voice.listen { [weak self] text in
                 Task { @MainActor in
                     guard let self else { return }
@@ -208,29 +212,12 @@ final class AppModel {
             }
             // Didn't start (no microphone, no on-device recognition): say why, and don't
             // leave the next thing they say headed for the typing box
-            if voice.state != .listening { dictateIntoBox = false; importMessage = voice.permissionProblem }
+            if voice.state != .listening { brain.conversationMode = false; importMessage = voice.permissionProblem }
         }
-    }
-
-    /// Dictating into the typing box: what's said lands in the box to edit or add to, not sent.
-    var dictateIntoBox = false
-
-    /// The typing box's microphone: talk into the box. While already listening, stop
-    /// and put the words in the box instead of sending them.
-    func dictateToBox() {
-        dictateIntoBox = true
-        if voice.state == .listening { voice.finishListening() } else { listenOnce() }
     }
 
     private func heard(_ text: String) async {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if dictateIntoBox {
-            dictateIntoBox = false
-            guard !t.isEmpty else { return }
-            draft = draft.trimmingCharacters(in: .whitespaces).isEmpty ? t : draft + " " + t
-            draftFromVoice = true
-            return
-        }
         guard !t.isEmpty else { brain.conversationMode = false; return }
         if Self.isGoodbye(t) {
             brain.conversationMode = false
@@ -265,7 +252,6 @@ final class AppModel {
     /// Esc / Stop: stop listening (nothing is sent; what was heard stays in the typing
     /// box), stop speaking, and stop an answer in progress — your message comes back to the box.
     func stopAll() {
-        dictateIntoBox = false
         // Stopped while they were talking: what was transcribed so far stays in the box,
         // after anything already typed there. It is theirs to edit, send or clear.
         let said = voice.state == .listening ? voice.partialTranscript.trimmingCharacters(in: .whitespacesAndNewlines) : ""
@@ -281,9 +267,11 @@ final class AppModel {
         if let taken, draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { draft = taken }
     }
 
-    /// Edit: your latest message (and Smith's answer) taken back into the typing box.
-    func editLast() {
-        if let taken = brain.removeLastTurn() { draft = taken }
+    /// Edit: your latest message, changed where it stands, replaces itself and
+    /// Smith's answer to it, and is sent again.
+    func resendLast(_ text: String) {
+        brain.removeLastTurn()
+        typed(text)
     }
 
     /// Delete: your latest message and Smith's answer, gone.

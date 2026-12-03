@@ -63,7 +63,7 @@ struct ResourcesCard: View {
                                         .padding(.horizontal, 12).padding(.vertical, 6)
                                         .overlay(Capsule().stroke(Theme.rose.opacity(0.6)))
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.tap)
                             }
                         }
                     }
@@ -89,7 +89,7 @@ struct ConsentView: View {
         ZStack {
             GlowBackground()
             VStack(alignment: .leading, spacing: 16) {
-                Caps("Before we start", size: 12, color: Theme.text)
+                Caption("Before we start", size: 12, color: Theme.text)
                 Text("Smith is for adults").font(Theme.rounded(26)).foregroundStyle(Theme.text)
                 VStack(alignment: .leading, spacing: 10) {
                     bullet("Smith is an AI, not a person, a therapist or a crisis service. It can’t call anyone for you.")
@@ -106,7 +106,7 @@ struct ConsentView: View {
                         .font(Theme.rounded(16, .medium)).padding(.horizontal, 28).padding(.vertical, 11)
                         .background(LinearGradient(colors: [Theme.violet, Theme.magenta.opacity(0.8)], startPoint: .leading, endPoint: .trailing), in: Capsule())
                 }
-                .buttonStyle(.plain).disabled(working).padding(.top, 6)
+                .buttonStyle(.tap).disabled(working).padding(.top, 6)
             }
             .frame(maxWidth: 520, alignment: .leading)
             .padding(32)
