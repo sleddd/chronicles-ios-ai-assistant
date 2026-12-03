@@ -122,6 +122,7 @@ final class AppModel {
     func applyVoiceSettings() {
         voice.smithVoice = smithSpeaker
         voice.rate = store.settings.speechRate
+        voice.expression = store.settings.elevenExpression
         voice.pauseWait = VoiceIO.pause(store.settings.sendAfterPause)
         APIKeys.setPreferChronicles(store.settings.useChroniclesAIKey)
         UserDefaults.standard.set(store.settings.fahrenheit, forKey: "fahrenheit")

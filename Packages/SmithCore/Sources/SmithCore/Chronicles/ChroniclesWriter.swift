@@ -551,6 +551,22 @@ public enum ChroniclesShapes {
         return (html(t), ["_taxonomyId": .number(Double(topicID)), "_customFields": .object(cf)])
     }
 
+    /// A Media journal entry as Chronicles' own form saves it (utils/media.ts): the title as
+    /// the entry's text, the rest in its fields. No cover; Chronicles finds one when asked there.
+    public static func media(title: String, type: String, creator: String, album: String, season: String, year: String,
+                             genre: String, rating: Double, shelf: String, progress: Int, notes: String,
+                             topicID: Int) -> (content: String, metadata: JSONValue) {
+        let t = String(title.prefix(200))
+        let cf: [String: JSONValue] = [
+            "mediaTitle": .string(t), "mediaType": .string(type), "creator": .string(String(creator.prefix(200))),
+            "album": .string(String(album.prefix(200))), "season": .string(String(season.prefix(60))),
+            "year": .string(String(year.prefix(10))), "genre": .string(String(genre.prefix(100))),
+            "rating": .number(rating), "shelf": .string(shelf), "progress": .number(Double(progress)),
+            "notes": .string(String(notes.prefix(2000))), "link": "", "cover": .null,
+        ]
+        return (html(t), ["_taxonomyId": .number(Double(topicID)), "_customFields": .object(cf)])
+    }
+
     /// A task's details changed the way Chronicles' task editor changes them. Only the
     /// keys given are touched; "" clears a field (Chronicles stores "" for none).
     /// Returns the custom-field keys it changed, for undo.

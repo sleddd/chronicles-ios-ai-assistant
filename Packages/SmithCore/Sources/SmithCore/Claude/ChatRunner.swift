@@ -113,6 +113,9 @@ public struct ChatRunner: Sendable {
         func emit(_ raw: String) {
             // The reply streams out sentence by sentence, so there is no second draft to ask
             // for: a banned phrase is cut from the sentence before it is shown or spoken
+            // Some models write their tool-call markup into the reply as well as making the
+            // call: it is never shown or spoken
+            let raw = ModelMarkup.strip(raw)
             let clean = phraseGuard.findBanned(in: raw).isEmpty ? raw : phraseGuard.scrub(raw)
             guard !clean.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
             shown.append(clean)
@@ -297,6 +300,18 @@ public enum GoAhead {
         guard t.split(whereSeparator: \.isWhitespace).count <= 12 else { return false }
         let range = NSRange(t.startIndex..., in: t)
         return yes.firstMatch(in: t, range: range) != nil && no.firstMatch(in: t, range: range) == nil
+    }
+}
+
+/// A model's own tool-call markup, when it leaks into the words of a reply
+/// ("<｜DSML｜function_calls>", "<｜DSML｜invoke name="…">" and their closing tags).
+public enum ModelMarkup {
+    public static func strip(_ s: String) -> String {
+        guard s.contains("DSML") || s.contains("function_calls") else { return s }
+        var t = s.replacingOccurrences(
+            of: #"<\s*/?\s*[｜|]\s*DSML\s*[｜|]\s*[A-Za-z_]*(?:\s+[A-Za-z_]+\s*=\s*"[^"]*")*\s*>?"#, with: " ", options: .regularExpression)
+        t = t.replacingOccurrences(of: #"</?\s*(?:antml:)?function_calls\s*>"#, with: " ", options: .regularExpression)
+        return t.replacingOccurrences(of: #"[ \t]{2,}"#, with: " ", options: .regularExpression)
     }
 }
 

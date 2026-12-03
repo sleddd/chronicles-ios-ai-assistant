@@ -376,6 +376,63 @@ public struct AddTaskTool: LocalTool {
     }
 }
 
+/// Adds a book, movie, TV show or music to their Media journal.
+public struct AddMediaTool: LocalTool {
+    let ctx: ChroniclesActionContext
+    public init(_ ctx: ChroniclesActionContext) { self.ctx = ctx }
+    public var changesData: Bool { true }
+    public var name: String { "add_media" }
+    public var description: String {
+        "Add a book, movie, TV show or music to their Media journal in Chronicles, on a shelf if they said one (reading / watching / listening now, want to, finished, paused, didn't finish). Fill in the creator, year and genre when you know them for certain; leave out what you don't. A rating or notes only from what they told you."
+    }
+    public var inputSchema: JSONValue {
+        ["type": "object", "properties": [
+            "title": ["type": "string"],
+            "type": ["type": "string", "enum": ["book", "movie", "tv", "music"]],
+            "creator": ["type": "string", "description": "Author, director, show creator or artist"],
+            "album": ["type": "string", "description": "Music: the album a song is on"],
+            "season": ["type": "string", "description": "TV: which season(s), like \"Season 2\""],
+            "year": ["type": "string", "description": "Year it came out, YYYY"],
+            "genre": ["type": "string"],
+            "shelf": ["type": "string", "enum": ["current", "want", "done", "paused", "dnf"]],
+            "rating": ["type": "number", "description": "Their own rating, 0.5 to 5 in halves. Only if they gave one."],
+            "progress": ["type": "integer", "description": "How far through, 0 to 100 percent"],
+            "notes": ["type": "string", "description": "Their own words about it. Only if they gave some."],
+            "explicit": explicitProperty,
+        ], "required": ["title", "type", "explicit"], "additionalProperties": false]
+    }
+    public func run(_ input: JSONValue) async throws -> String {
+        let title = input["title"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !title.isEmpty else { return "No title given." }
+        guard let type = input["type"]?.string, ["book", "movie", "tv", "music"].contains(type) else { return "type must be book, movie, tv or music." }
+        let shelf = input["shelf"]?.string.flatMap { ["current", "want", "done", "paused", "dnf"].contains($0) ? $0 : nil } ?? ""
+        // Halves from 0.5 to 5; anything else is no rating
+        let rating = (input["rating"]?.double).map { (max(0, min(5, $0)) * 2).rounded() / 2 } ?? 0
+        var progress = max(0, min(100, input["progress"]?.int ?? 0))
+        if shelf == "done", progress == 0 { progress = 100 }
+        let year = input["year"]?.string ?? input["year"]?.int.map(String.init) ?? ""
+        func text(_ k: String) -> String { input[k]?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
+        let label = ["book": "book", "movie": "movie", "tv": "TV show", "music": "music"][type] ?? type
+        guard input["explicit"]?.bool == true else { return askFirst("add \"\(title)\" to their Media journal") }
+        guard let writer = await ctx.writer() else { return "Smith is locked; unlock first." }
+        guard let topic = await ctx.topicID(["Media", "Media journal", "Media library"]) else {
+            return "There's no Media topic in Chronicles yet. They can open Media in Chronicles once to make it."
+        }
+        if await ctx.isKeptFromAI(topic: topic) { return "They keep their Media journal from AI, so you can't add to it. They can add it in Chronicles." }
+        // Already there (the same title and kind): not added twice
+        if let have = await ctx.snapshot()?.media?.first(where: { $0.type == type && EntryTags.same($0.title, title) }) {
+            return "\"\(have.title)\" is already in their Media journal\(have.shelf.isEmpty ? "" : " (\(have.shelfLabel))"). Nothing was added."
+        }
+        let shape = ChroniclesShapes.media(title: title, type: type, creator: text("creator"), album: text("album"), season: text("season"),
+                                           year: year.trimmingCharacters(in: .whitespaces), genre: text("genre"), rating: rating,
+                                           shelf: shelf, progress: progress, notes: text("notes"), topicID: topic)
+        let id = try await writer.createEntry(content: shape.content, metadata: shape.metadata, now: ctx.now())
+        let r = WriteResult(summary: "Added the \(label) \"\(title)\" to the Media journal.", undo: .deleteEntry(id: id))
+        await ctx.didWrite(r)
+        return r.summary
+    }
+}
+
 public struct SetTaskStatusTool: LocalTool {
     let ctx: ChroniclesActionContext
     public init(_ ctx: ChroniclesActionContext) { self.ctx = ctx }
@@ -523,7 +580,7 @@ public struct MarkBillPaidTool: LocalTool {
 
 public enum ChroniclesActionTools {
     public static func all(_ ctx: ChroniclesActionContext) -> [LocalTool] {
-        [LogMealTool(ctx), LogDoseTool(ctx), CheckHabitTool(ctx), SaveNoteTool(ctx), AddTaskTool(ctx), SetTaskStatusTool(ctx),
+        [LogMealTool(ctx), LogDoseTool(ctx), CheckHabitTool(ctx), SaveNoteTool(ctx), AddTaskTool(ctx), AddMediaTool(ctx), SetTaskStatusTool(ctx),
          EditTaskTool(ctx), TaskBlockersTool(ctx), DeleteTaskTool(ctx), EditPrioritiesTool(ctx), EditEventTool(ctx), TagEntryTool(ctx),
          MarkBillPaidTool(ctx), UpdateWellnessTool(ctx), ApplyPlanTool(ctx), UndoChangeTool(ctx)]
     }
@@ -533,7 +590,8 @@ public enum ChroniclesActionTools {
         You can act in their Chronicles: log meals and doses, check off habits, save notes, add tasks, mark tasks done, \
         change a task (move or reschedule it, or change its title, deadline, priority, goal or type), add or clear what's \
         blocking a task (another task or a short note), delete a task, change their priorities list, move or change \
-        calendar events, add or remove tags on their journal and topic entries, mark bills paid, and update their \
+        calendar events, add a book, movie, TV show or music to their Media journal, add or remove tags on their journal \
+        and topic entries, mark bills paid, and update their \
         wellness card (mood, sleep, water, stress and the "Your day" answers). When they directly tell you to do one of \
         these ("Smith, log meal: oatmeal", "move the dentist to Friday"), do it and say plainly what you did; they can \
         undo it for two minutes. When you are only inferring it ("I had oatmeal", "I can't do the deck until Dana \

@@ -17,6 +17,8 @@ public struct SmithContext: Sendable {
     public var weatherLine: String?
     /// Connected to Chronicles: Smith can act there (log meals, doses…).
     public var canAct: Bool = false
+    /// Replies are read by a voice that performs cues in asterisks (a real laugh, a softer tone).
+    public var expressiveVoice: Bool = false
 
     public init(name: String = "Smith", snapshot: ChroniclesSnapshot?, journalDigest: String?, aboutYou: String?,
                 recentConversations: [ConversationSummary], concerns: [Concern], freshnessNote: String?,
@@ -45,7 +47,7 @@ public struct SmithContext: Sendable {
     /// day's facts go in the messages instead), so the prefix stays cached and the
     /// model's earlier reasoning, which is tied to the system prompt, stays valid.
     public func stableBlocks(spoken: Bool) -> [SystemBlock] {
-        var persona = PersonaPrompt.system(name: name, spoken: spoken)
+        var persona = PersonaPrompt.system(name: name, spoken: spoken, expressive: expressiveVoice)
         if canAct { persona += "\n\n" + ChroniclesActionTools.persona }
         persona += "\n\n" + ChatSafety.baseline
         var blocks = [SystemBlock(persona)]
@@ -53,14 +55,21 @@ public struct SmithContext: Sendable {
         var memory: [String] = []
         if let aboutYou { memory.append(aboutYou) }
         if !recentConversations.isEmpty {
-            memory.append("Recent conversations (summaries):\n" + recentConversations.suffix(6).map { "- \($0.day): \($0.text)" }.joined(separator: "\n"))
+            // Continuity, not material: a bare list of what was talked about gets recited back
+            memory.append("Earlier conversations, so you don't repeat yourself. These are finished: never recap them, "
+                          + "list what they have been doing, or bring one up. Use one only if they refer to it themselves.\n"
+                          + recentConversations.suffix(3).map { "- \($0.day): \($0.text)" }.joined(separator: "\n"))
         }
         if !memory.isEmpty { blocks.append(SystemBlock(memory.joined(separator: "\n\n"))) }
         blocks[blocks.count - 1].cache = true
         return blocks
     }
 
-    public func dayText() -> String {
+    /// `full`: the whole picture of their day (a briefing, a greeting that offers a review,
+    /// a question asked through Siri). An ordinary chat turn gets only the clock, their name
+    /// and their allergies: their tasks, bills and plans are not in front of Smith at all,
+    /// so they cannot become the subject unless the person asks (the tools have them then).
+    public func dayText(full: Bool = true) -> String {
         let f = DateFormatter()
         f.timeZone = timeZone
         f.locale = Locale(identifier: "en_GB")
@@ -70,11 +79,18 @@ public struct SmithContext: Sendable {
         if let a = snapshot?.allergies, !a.isEmpty {
             parts.append("Allergies: \(a.joined(separator: ", ")). Never suggest, offer or plan food or drink with these in it.")
         }
+        guard full else {
+            parts.append("(If they ask about their tasks, plans, bills, goals or journal, look it up with the tools; "
+                         + "otherwise leave those alone. Never mention this note.)")
+            return parts.joined(separator: "\n\n")
+        }
         if let weatherLine { parts.append("Weather (bring it up only if they ask, or in the morning briefing): \(weatherLine)") }
         if let snapshot, let o = overview {
             let ef = DateFormatter(); ef.timeZone = timeZone; ef.dateFormat = "EEEE d MMMM 'at' HH:mm"; ef.locale = Locale(identifier: "en_GB")
             parts.append("Chronicles data as of \(ef.string(from: snapshot.exportedAt)).")
-            parts.append(o.contextText(includeGoal: includeGoalMention))
+            // Background, not an agenda: what they said decides whether any of it comes up
+            parts.append("Their day, as background: for when it bears on what they say or they ask. Not a list to report, "
+                         + "raise or act on unasked (the morning briefing is the exception).\n" + o.contextText(includeGoal: includeGoalMention))
         } else {
             parts.append("No Chronicles data has been imported yet.")
         }

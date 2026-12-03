@@ -51,6 +51,10 @@ struct SettingsElevenLabsCard: View {
                 Picker("Model", selection: Binding(get: { s.elevenModel }, set: { v in store.updateSettings { $0.elevenModel = v }; app.applyVoiceSettings() })) {
                     ForEach(ElevenLabs.Model.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
+                Picker("Expression", selection: Binding(get: { s.elevenExpression }, set: { v in store.updateSettings { $0.elevenExpression = v }; app.applyVoiceSettings() })) {
+                    ForEach(ElevenLabs.Expression.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                Caption("With the v4 models, \(s.name) laughs, sighs and changes tone with what’s said. Expressive gives the voice the most room; Steady keeps it even.", size: 10, color: Theme.faint)
             } else if hasElevenKey && !elevenLoading {
                 Button("Load my voices") { loadElevenVoices() }.buttonStyle(.tap).foregroundStyle(Theme.violet)
             }

@@ -28,6 +28,23 @@ nonisolated enum ElevenLabs {
         }
     }
 
+    /// How much the voice is allowed to move: ElevenLabs' stability, the other way up.
+    /// Low stability lets the voice laugh, sigh and change tone with the words and the
+    /// audio tags; high keeps it even, and flat.
+    enum Expression: String, Codable, CaseIterable, Sendable {
+        case expressive, natural, steady
+        var stability: Double {
+            switch self { case .expressive: 0.0; case .natural: 0.5; case .steady: 1.0 }
+        }
+        var label: String {
+            switch self {
+            case .expressive: "Expressive (laughs, sighs, changes of tone)"
+            case .natural: "Natural"
+            case .steady: "Steady (even, little emotion)"
+            }
+        }
+    }
+
     static let base = URL(string: "https://api.elevenlabs.io")!
 
     static var apiKey: String? {
@@ -71,7 +88,7 @@ nonisolated enum ElevenLabs {
 
     /// One piece of speech as MP3. `previous` is what was just said, so the
     /// voice carries on in the same tone instead of starting fresh.
-    static func speech(_ text: String, voice: String, model: Model, previous: String?, key: String) async throws -> Data {
+    static func speech(_ text: String, voice: String, model: Model, expression: Expression = .natural, previous: String?, key: String) async throws -> Data {
         var c = URLComponents(url: base.appendingPathComponent("/v1/text-to-speech/\(voice)"), resolvingAgainstBaseURL: false)!
         c.queryItems = [.init(name: "output_format", value: "mp3_44100_128")]
         var req = URLRequest(url: c.url!)
@@ -80,7 +97,8 @@ nonisolated enum ElevenLabs {
         req.setValue(key, forHTTPHeaderField: "xi-api-key")
         req.setValue("application/json", forHTTPHeaderField: "content-type")
         req.setValue("audio/mpeg", forHTTPHeaderField: "accept")
-        var body: [String: JSONValue] = ["text": .string(text), "model_id": .string(model.rawValue)]
+        var body: [String: JSONValue] = ["text": .string(text), "model_id": .string(model.rawValue),
+                                         "voice_settings": ["stability": .number(expression.stability), "similarity_boost": 0.75]]
         if let previous, !previous.isEmpty { body["previous_text"] = .string(String(previous.suffix(600))) }
         req.httpBody = try JSONValue.object(body).encoded(sortedKeys: false)
         var attempt = 0

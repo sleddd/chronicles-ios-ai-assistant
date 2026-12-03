@@ -141,11 +141,42 @@ struct FakeSummarizer: JournalSummarizer {
         #expect(result.text == text)
     }
 
+    /// An ordinary chat turn carries no tasks, bills or plans: only a briefing gets the day.
+    @Test func ordinaryTalkCarriesNoneOfTheirDay() throws {
+        let snap = try Fixture.parsed().snapshot
+        let ctx = SmithContext(snapshot: snap, journalDigest: "Journal: 2 entries in the last 7 days.", aboutYou: nil,
+                               recentConversations: [], concerns: [], freshnessNote: nil, privateBillIDs: [], includeGoalMention: true,
+                               now: Fixture.now, timeZone: Fixture.tz)
+        let talk = ctx.dayText(full: false)
+        #expect(talk.hasPrefix("Now: "))
+        for t in snap.tasks { #expect(!talk.contains(t.title)) }
+        for b in snap.bills { #expect(!talk.contains(b.name)) }
+        #expect(!talk.contains("Journal: 2 entries"))
+        #expect(ctx.dayText().contains("Chronicles data as of"))
+    }
+
+    /// A model's tool-call markup that leaks into its words is taken out; ordinary text is untouched.
+    @Test func leakedToolMarkupIsNeverShown() {
+        #expect(ModelMarkup.strip("What does the mind do then? <｜DSML｜function_calls").trimmingCharacters(in: .whitespaces) == "What does the mind do then?")
+        #expect(!ModelMarkup.strip("Sure. <｜DSML｜invoke name=\"show_day_list\"> </｜DSML｜invoke>").contains("DSML"))
+        #expect(!ModelMarkup.strip("One < | DSML | function_calls> two").contains("function_calls"))
+        #expect(ModelMarkup.strip("A plain sentence, 3 < 4.") == "A plain sentence, 3 < 4.")
+    }
+
+    /// Spoken replies: with a voice that performs cues, the prompt asks for them; with one that
+    /// can't, it asks for the feeling in words instead. Typed replies get neither.
+    @Test func spokenPromptMatchesWhatTheVoiceCanDo() {
+        let expressive = PersonaPrompt.system(spoken: true, expressive: true)
+        #expect(expressive.contains("*laughs*") && expressive.contains("*warmly*") && expressive.contains("read aloud"))
+        let plain = PersonaPrompt.system(spoken: true)
+        #expect(plain.contains("can't perform emotes") && !plain.contains("*warmly*"))
+        let typed = PersonaPrompt.system(spoken: false)
+        #expect(!typed.contains("read aloud"))
+    }
+
     /// Who Smith is stays a description. Instructions on how to behave belong in the other layers.
-    /// (The one sentence in the owner's own words that says he should act as a companion is the exception.)
     @Test func identityDescribesAndDoesNotInstruct() {
         let identity = PersonaPrompt.identity(name: "Smith").lowercased()
-            .replacingOccurrences(of: "you should act like one.", with: "")
         for word in ["never", "always", "don't", "do not", "must", "should", "every reply"] {
             #expect(!identity.contains(word), "identity has an instruction: \(word)")
         }

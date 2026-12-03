@@ -51,7 +51,7 @@ public struct ShowDayListTool: LocalTool {
     public init(show: @escaping @Sendable () async -> [DayReview.Section]) { self.show = show }
     public var name: String { "show_day_list" }
     public var description: String {
-        "Put today's task list on their screen (priorities, overdue, today; nothing from other days) for them to look over. Use it whenever you review their day, in the morning, at night or when they ask.\n" + DayReview.style
+        "Put today's task list on their screen (priorities, overdue, today; nothing from other days) for them to look over. Only for a review of their day: the morning briefing, or when they ask to see their list, their tasks or what's on today. Never to make conversation, keep them company or fill a quiet moment.\n" + DayReview.style
     }
     public var inputSchema: JSONValue { ["type": "object", "properties": [:], "additionalProperties": false] }
     public func run(_ input: JSONValue) async throws -> String {

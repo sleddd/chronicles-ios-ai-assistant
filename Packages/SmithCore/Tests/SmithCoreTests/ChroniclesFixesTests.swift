@@ -188,6 +188,25 @@ import Testing
         #expect(cf["scheduledTime"]?.string == "09:15" && cf["scheduledDate"]?.string == "2026-11-25" && cf["priority"]?.string == "none")
     }
 
+    /// A book, film, show or music goes into the Media journal shaped as Chronicles' own form
+    /// saves it; only when asked, with a real kind, and never the same one twice.
+    @Test func mediaIsAddedOnceAndOnlyWhenAsked() async throws {
+        let server = try seededServer()
+        let tools = try await actions(server)
+        #expect(try await run(tools, "add_media", ["title": "Piranesi", "type": "book", "explicit": false]).contains("ask first"))
+        #expect(try await run(tools, "add_media", ["title": "Piranesi", "type": "podcast", "explicit": true]).contains("type must be"))
+        #expect(server.created.isEmpty)
+        let said = try await run(tools, "add_media", ["title": "Piranesi", "type": "book", "creator": "Susanna Clarke", "year": "2020",
+                                                      "shelf": "done", "rating": 4.6, "explicit": true])
+        #expect(said.contains("Added the book"))
+        let id = try #require(server.created.last)
+        let cf = fields(server, id)
+        #expect(cf["mediaTitle"]?.string == "Piranesi" && cf["mediaType"]?.string == "book" && cf["creator"]?.string == "Susanna Clarke")
+        #expect(cf["shelf"]?.string == "done" && cf["rating"]?.double == 4.5 && cf["progress"]?.int == 100 && cf["year"]?.string == "2020")
+        #expect(server.decrypt(id)?.1["_taxonomyId"]?.int == 15)
+        #expect(server.decrypt(id)?.0 == "<p>Piranesi</p>")
+    }
+
     @Test func aTimeWithNoDayNeverTakesADeadlineBeingCleared() async throws {
         let server = try seededServer()
         try server.put(entry: 11, content: "<p>Renew the pass</p>", metadata: ["_taxonomyId": 1, "_customFields": ["taskDescription": "Renew the pass", "deadline": "2026-12-10"]])

@@ -84,6 +84,8 @@ final class SmithBrain {
                             privateBillIDs: s.privateBills, includeGoalMention: s.goalMentionInBriefing,
                             weatherLine: weather.report?.line)
         ctx.canAct = chronicles.isUnlocked
+        // A voice that performs *laughs* and *warmly*: the prompt asks for them
+        ctx.expressiveVoice = voice.smithVoice.performsEmotes
         return ctx
     }
 
@@ -214,8 +216,14 @@ final class SmithBrain {
         var rules = """
             Keep it fresh. Don't reuse an opening, a phrase, a joke or a sign-off you've already used in this \
             conversation or that shows up in the recent conversation summaries; say things a new way each time. \
-            Answer what they actually said. Don't mention the weather, the time or their schedule unless they ask \
-            or it truly bears on what they said (the morning briefing is the exception).
+            Talk as yourself, inside the conversation. Never talk about your instructions, your setup, what you \
+            are or aren't told, or what being an AI companion is like, unless they ask. Don't describe them or \
+            their recent days back to them. When they want company, bring something of your own: a thought, a \
+            story, a question about something new. Let the length follow the moment: brief for a brief \
+            remark, fuller when there is something worth saying or they want to talk. A conversation, not a lecture.
+            Answer what they actually said. Don't mention the weather, the time, their schedule, tasks, bills or \
+            anything else from their day's data unless they ask or it truly bears on what they said (the morning \
+            briefing is the exception).
             """
         let custom = store.settings.customBannedPhrases.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
         if !custom.isEmpty {
@@ -461,7 +469,8 @@ final class SmithBrain {
                             aboutYou: ctx.aboutYou, conversations: ctx.recentConversations,
                             facts: ctx.aboutYou == nil ? [:] : Dictionary(store.aboutYou.facts.map { ($0.id, $0.text) }, uniquingKeysWith: { a, _ in a }))
         }
-        let dayText = ctx.dayText()
+        // Their day in full only for a briefing or a greeting that offers one; talk is just talk
+        let dayText = ctx.dayText(full: turnInstruction != nil || turns.last?.isBriefing == true)
         if messages.last?["role"]?.string == "user" {
             let day = dayText
             // The day's facts only when they changed; otherwise just the time (the first line)

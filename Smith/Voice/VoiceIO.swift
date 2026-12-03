@@ -30,6 +30,8 @@ final class VoiceIO: NSObject {
     private var onSpeechDone: (() -> Void)?
 
     var rate: Float = 0.5
+    /// How freely an ElevenLabs voice moves with the words (set from Settings).
+    var expression: ElevenLabs.Expression = .expressive
     /// Seconds of silence before Smith decides you're done and sends what was said.
     var pauseWait: Double = 2
 
@@ -449,10 +451,11 @@ final class VoiceIO: NSObject {
             let previous = spokenSoFar
             spokenSoFar += (spokenSoFar.isEmpty ? "" : " ") + text
             let gen = generation
+            let expression = self.expression
             note("fetch \(text.count) chars")
             fetchTask = Task { [weak self] in
                 do {
-                    let audio = try await ElevenLabs.speech(text, voice: voice, model: model, previous: previous, key: key)
+                    let audio = try await ElevenLabs.speech(text, voice: voice, model: model, expression: expression, previous: previous, key: key)
                     guard let self, self.generation == gen, !Task.isCancelled else { return }
                     self.note("got \(audio.count) bytes")
                     self.elevenFetching = false

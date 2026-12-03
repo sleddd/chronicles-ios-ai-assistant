@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 // OpenAI and Gemini, alongside Claude. Smith keeps everything in the Messages API's shape
 // (requests, content blocks, streamed events); for these two, the request is translated to
@@ -46,7 +47,9 @@ public enum AIProvider: String, CaseIterable, Codable, Sendable {
 
 public enum OpenAIFormat {
     /// The Chat Completions body for a Messages API request.
-    public static func body(_ r: ClaudeRequest, model: String, provider: AIProvider) -> JSONValue {
+    /// `noReasoning`: asks for no reasoning. Some OpenAI models refuse function tools on
+    /// this endpoint unless reasoning is off; the transport sets it after such a refusal.
+    public static func body(_ r: ClaudeRequest, model: String, provider: AIProvider, noReasoning: Bool = false) -> JSONValue {
         var msgs: [JSONValue] = []
         let system = r.system.map(\.text).filter { !$0.isEmpty }.joined(separator: "\n\n")
         if !system.isEmpty { msgs.append(["role": "system", "content": .string(system)]) }
@@ -56,6 +59,7 @@ public enum OpenAIFormat {
         var o: [String: JSONValue] = ["model": .string(model), "messages": .array(msgs), "stream": true]
         let functions = r.tools.compactMap(function(from:))
         if !functions.isEmpty { o["tools"] = .array(functions) }
+        if noReasoning { o["reasoning_effort"] = "none" }
         if let schema = r.jsonSchema {
             o["response_format"] = ["type": "json_schema", "json_schema": ["name": "reply", "schema": schema]]
         }
@@ -237,12 +241,22 @@ public struct OpenAICompatibleTransport: ClaudeTransport {
             req.setValue("application/json", forHTTPHeaderField: "content-type")
             req.setValue("Bearer \(key)", forHTTPHeaderField: "authorization")
             req.httpBody = try OpenAIFormat.body(request, model: model, provider: provider).encoded()
+            // The same request with reasoning off, for a model that refuses tools otherwise
+            var plain = req
+            plain.httpBody = try OpenAIFormat.body(request, model: model, provider: provider, noReasoning: true).encoded()
+            let usePlain = OSAllocatedUnfairLock(initialState: false)
+            let first = req, second = plain
 
-            let bytes = try await HTTPRetry.bytes(session: session, makeRequest: { req }) { status, http, body, retries in
+            let bytes = try await HTTPRetry.bytes(session: session, makeRequest: { usePlain.withLock { $0 } ? second : first }) { status, http, body, retries in
                 if let wait = HTTPRetry.politeWait(status: status, response: http, retries: retries) { return .retry(after: wait) }
                 let parsed = try? JSONValue.parse(body)
                 let message = parsed?["error"]?["message"]?.string ?? parsed?.array?.first?["error"]?["message"]?.string
                     ?? String(decoding: body, as: UTF8.self)
+                // "Function tools with reasoning_effort are not supported…": asked again, once, with reasoning off
+                if status == 400, message.contains("reasoning_effort"), !usePlain.withLock({ $0 }) {
+                    usePlain.withLock { $0 = true }
+                    return .retry(after: 0)
+                }
                 return .fail(ClaudeError.http(status: status, message: message))
             }
 

@@ -21,12 +21,15 @@ extension VoiceIO {
     }
 
     /// Emotes in asterisks → ElevenLabs audio tags, which the v4 models perform:
-    /// *laughs* → [laughs], *sighs* → [sighs]. A few become how to say it (*grins* → [playfully]).
+    /// *laughs* → [laughs], *sighs* → [sighs], *warmly* → [warmly]. A look or a gesture
+    /// becomes how to say it (*grins* → [playfully]); one that can't be heard is dropped.
     static func withAudioTags(_ s: String) -> String {
         let delivery: [String: String] = [
             "smiles": "warmly", "smiling": "warmly", "grins": "playfully", "grinning": "playfully",
             "beams": "happily", "beaming": "happily", "laughs softly": "chuckles", "laughing": "laughs",
             "giggles": "giggles", "winces": "wincing", "rolls eyes": "playfully exasperated",
+            "smirks": "wryly", "winks": "playfully", "shrugs": "lightly", "whispering": "whispers",
+            "pauses": "short pause", "pause": "short pause", "nods": "", "leans in": "", "raises an eyebrow": "wryly",
         ]
         var out = ""
         // **bold** is emphasis, not an emote: its words are said
@@ -37,7 +40,7 @@ extension VoiceIO {
             let cue = rest[r].dropFirst().dropLast().trimmingCharacters(in: .whitespaces).lowercased()
             let tag = delivery[cue] ?? cue
             // Only words make a tag (nothing that could be read out as something else)
-            if tag.range(of: #"^[a-z][a-z ,'-]{2,38}$"#, options: .regularExpression) != nil { out += "[\(tag)] " }
+            if !tag.isEmpty, tag.range(of: #"^[a-z][a-z ,'-]{2,38}$"#, options: .regularExpression) != nil { out += "[\(tag)] " }
             rest = rest[r.upperBound...]
         }
         return (out + rest).replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression)

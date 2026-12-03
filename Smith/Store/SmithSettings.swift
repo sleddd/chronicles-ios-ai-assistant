@@ -22,6 +22,8 @@ struct SmithSettings: Codable, Equatable {
     /// ElevenLabs voices (your own key) instead of Apple's.
     var useElevenLabs = false
     var elevenModel: ElevenLabs.Model = .v4Turbo
+    /// How freely the ElevenLabs voice moves with what is said (laughs, sighs, tone).
+    var elevenExpression: ElevenLabs.Expression = .expressive
     var elevenSmithVoice: String?
     var elevenHenryVoice: String?
     /// Speak replies to typed messages too.
