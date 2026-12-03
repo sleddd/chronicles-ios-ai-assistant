@@ -1,7 +1,8 @@
 import Foundation
 
 // Tools Smith can call. Each reads only Smith's filtered data: tasks, goals,
-// bills (names and dates), the journal digest, weather and the time.
+// bills (names and dates), the journal digest, weather and the time. (The journal
+// itself is read through SearchJournalTool, in Journal/JournalSearch.swift.)
 
 public struct TodayOverviewTool: LocalTool {
     let context: @Sendable () -> SmithContext
@@ -114,7 +115,7 @@ public struct JournalSummaryTool: LocalTool {
     let digest: @Sendable () -> String?
     public init(digest: @escaping @Sendable () -> String?) { self.digest = digest }
     public var name: String { "journal_summary" }
-    public var description: String { "A general summary of their journaling this week (counts, overall tone, broad themes). Never entry text." }
+    public var description: String { "A general summary of their journaling this week (counts, overall tone, broad themes). For the entries themselves, search_journal." }
     public var inputSchema: JSONValue { ["type": "object", "properties": [:], "additionalProperties": false] }
     public func run(_ input: JSONValue) async throws -> String {
         digest() ?? "They've chosen not to share anything about their journal."

@@ -76,11 +76,11 @@ Smith keeps its own permanent **SwiftData** database on each device. Smith alway
 - **Claude via the Anthropic Messages API.** Your API key is stored in the Keychain. Default model: `claude-sonnet-5-5` for quick replies, with Opus available as a choice. I'll load the `claude-api` skill before writing this part.
 - **Tools Smith can call:**
   - `web_search` (Anthropic's server-side search tool) for research
-  - local tools: `today_overview`, `find_tasks`, `goals_progress`, `bills_due`, `journal_summary`, `find_tags`, `weather`, `current_time`
+  - local tools: `today_overview`, `find_tasks`, `goals_progress`, `bills_due`, `journal_summary`, `search_journal`, `find_tags`, `weather`, `current_time`
   - `find_tags` lists the tags on journal and topic entries, and which entries have a tag: the day, topic and tags only, never entry text. It returns nothing while journal sharing is off, leaves out "never mention" topics, and isn't offered through Siri.
   - Chronicles actions (while unlocked): log meals and doses, check off habits, save notes, add tasks, set a task's status, `edit_task` (move, reschedule, rename; deadline, priority, goal, type), `task_blockers` (a task's "Blocked by" line: another task, or a short note), `delete_task` (tasks only; Chronicles keeps a copy for two weeks), `edit_priorities`, `edit_event` (a repeating event changes only after they confirm the whole series), `tag_entry`, mark bills paid, and the wellness card. Each asks first unless they asked directly, and has a two-minute Undo.
   - `bills_due` returns names and dates only, for example "Rent, due Mon 1 Dec, not paid yet" or "Netflix, Thu, autopay". It never returns amounts.
-  - There is **no** `search_journal` tool. `journal_summary` returns only the approved general summary from section 8, never entry text.
+  - `search_journal` reads the journal itself (section 8, as changed on 2 December 2026): the entries Chronicles lets the AI app see, searched on the device by words, days or topic, newest first; the matching entries' text goes to the model for that reply. It isn't offered through Siri. `journal_summary` still returns only the general digest.
 - **The persona prompt: Claude's warmth, written in the Chronicles style.** It's built on Chronicles' `CHAT_PERSONA` (`client/src/utils/chatSave.ts`), so Smith sounds like the assistant you already like.
   - **Who he is: three influences.** Smith is an original character, not a copy of any of these. The prompt describes his qualities and never quotes or names the source characters.
     - **Smith:** steady and loyal. Quietly capable when you need something done.
@@ -292,10 +292,14 @@ A space where you describe him. Everything here is sent with each request as his
 - No web search or tools for Henry.
 - The persona and saved letters stay only in the app's private storage on your devices. The Personal Team can't use CloudKit, so letters move between devices with **Sync with iPad** (section 12).
 
-### 8. Journal privacy: entries never go to the AI
-The one rule: **no journal entry text, title, quote or paraphrase is ever sent to Anthropic or any other network service.** This covers Smith, Henry, Siri intents, web search queries and logs.
+### 8. Journal privacy: what Chronicles hides stays hidden; the rest Smith may read
+**Changed on 2 December 2026, at the owner's decision.** Smith sees whatever is not hidden from AI in Chronicles, and can read and search it. The rule now: **an entry hidden from AI in Chronicles (its own switch, or a topic on the "Don't share with AI" list) is never held and never sent anywhere; every other journal entry may be read by Smith, searched on the device, and sent to the model when it answers.** Still nothing is written to disk: the entries are held in memory from the live sync and gone when Smith locks; the vault below keeps only summaries. Henry, Siri intents, web search queries and logs still get no entry text. "Never mention" topics in Smith's own settings are left out of the search too.
 
-**How it's enforced in code**
+- **How reading works:** `ChroniclesLiveSync` holds the journal entries it receives (`journalEntries`), applying the same hidden-from-AI checks as everything else. `search_journal` (`JournalSearch.swift`) searches them by words, days and topic, newest first, and returns the matching entries' day, topic, tags and text, cut to a sane length. The chat shows "Read your journal" under the reply, and "Sent to" shows exactly what went.
+
+The rest of this section describes the summary path, which is unchanged and still feeds the digest and the tags.
+
+**How the summaries are made**
 - **Summaries only; full entries are never stored.**
   - During an import, each journal entry is read in memory and summarized on the device by Apple's Foundation Models.
   - Then the text is discarded. It's never written to the database, a cache or a log.

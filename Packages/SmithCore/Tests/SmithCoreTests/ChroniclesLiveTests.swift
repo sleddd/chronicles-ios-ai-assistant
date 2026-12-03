@@ -242,6 +242,46 @@ func seededServer() throws -> FakeChronicles {
         #expect(r2.journal.isEmpty)
     }
 
+    /// The journal itself can be read and searched: every entry Chronicles lets the AI
+    /// app see, on the device, newest first. A hidden one is never there, a "never
+    /// mention" topic is left out, and an entry hidden later drops out at the next refresh.
+    @Test func journalEntriesCanBeSearchedUnlessHidden() async throws {
+        let server = try seededServer()
+        try server.put(entry: 21, content: "<p>Walked by the river with Mara.</p><p>Felt lighter.</p>",
+                       metadata: ["_taxonomyId": 2, "_createdAt": "2026-11-22T09:00:00.000Z", "_customFields": ["tags": ["walks"]]])
+        let (client, session) = try await unlocked(server)
+        let sync = ChroniclesLiveSync(client: client, session: session)
+        _ = try await sync.refresh(now: now)
+
+        // Words, anywhere in the text; the hit carries the text itself
+        var r = await sync.searchJournal(JournalQuery(words: ["landlord", "badly"]))
+        #expect(r.hits.map(\.id) == [20] && r.total == 1)
+        #expect(r.hits.first?.text.contains("landlord meeting went badly") == true)
+        #expect(r.hits.first?.day == "2026-11-20")
+        // Nothing asked for: the latest first
+        r = await sync.searchJournal(JournalQuery())
+        #expect(r.hits.map(\.id) == [21, 20])
+        // A tag, a stretch of days, a topic
+        #expect(await sync.searchJournal(JournalQuery(words: ["walks"])).hits.map(\.id) == [21])
+        #expect(await sync.searchJournal(JournalQuery(from: "2026-11-21", to: "2026-11-30")).hits.map(\.id) == [21])
+        #expect(await sync.searchJournal(JournalQuery(topic: "Tasks")).hits.isEmpty)
+        // The entry in a topic kept from AI (sent by the server or not) is never searchable
+        #expect(await sync.searchJournal(JournalQuery(words: ["CANARY-LIVE-THERAPY-2Q"])).hits.isEmpty)
+        // A topic Smith's own settings never mention is left out too
+        #expect(await sync.searchJournal(JournalQuery(words: ["landlord"]), neverMention: ["2"]).hits.isEmpty)
+        // The tool's text: the day, the topic, the tags and the entry, with no HTML
+        let tool = SearchJournalTool { q in await sync.searchJournal(q) }
+        let text = try await tool.run(["query": "river"])
+        #expect(text.contains("2026-11-22 · ") && text.contains("tags: walks") && text.contains("Walked by the river with Mara.") && !text.contains("<p>"))
+        #expect(try await tool.run(["query": "unicorns"]) == "No journal entries match.")
+
+        // Hidden from AI since: gone at the next refresh
+        server.lock.withLock { server.cursor = 2; server.hidden.insert(20) }
+        _ = try await sync.refresh(now: now)
+        #expect(await sync.searchJournal(JournalQuery(words: ["landlord"])).hits.isEmpty)
+        #expect(await sync.searchJournal(JournalQuery()).hits.map(\.id) == [21])
+    }
+
     /// Smith's own check, after decrypting: the server leaves hidden entries out,
     /// but one it sent by mistake still never reaches the snapshot or the summaries.
     @Test func entriesKeptFromAIAreDroppedEvenIfTheServerSendsThem() async throws {

@@ -142,8 +142,10 @@ struct FakeSummarizer: JournalSummarizer {
     }
 
     /// Who Smith is stays a description. Instructions on how to behave belong in the other layers.
+    /// (The one sentence in the owner's own words that says he should act as a companion is the exception.)
     @Test func identityDescribesAndDoesNotInstruct() {
         let identity = PersonaPrompt.identity(name: "Smith").lowercased()
+            .replacingOccurrences(of: "you should act like one.", with: "")
         for word in ["never", "always", "don't", "do not", "must", "should", "every reply"] {
             #expect(!identity.contains(word), "identity has an instruction: \(word)")
         }

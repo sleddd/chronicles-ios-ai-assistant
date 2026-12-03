@@ -9,6 +9,9 @@ struct LockView: View {
     @State private var password = ""
     @State private var code = ""
     @FocusState private var focus: Field?
+    @Environment(\.scenePhase) private var phase
+    /// Face ID / Touch ID is offered by itself once each time this screen shows.
+    @State private var offeredQuickUnlock = false
     enum Field { case email, password, code }
     var compact = false
 
@@ -27,20 +30,20 @@ struct LockView: View {
 
                 VStack(spacing: 12) {
                     if c.state == .needsCode {
-                        field { TextField("", text: $code, prompt: Text("123456").foregroundStyle(Theme.faint))
+                        field(.code) { TextField("", text: $code, prompt: Text("123456").foregroundStyle(Theme.faint))
                             .textContentType(.oneTimeCode).focused($focus, equals: .code).onSubmit(submitCode) }
                         HStack(spacing: 16) {
                             Button("Back") { c.cancelCode() }.buttonStyle(.tap).foregroundStyle(Theme.dim)
                             Button("Unlock", action: submitCode).buttonStyle(.tap).foregroundStyle(Theme.violet)
                         }.font(Theme.rounded(15, .medium))
                     } else {
-                        field { TextField("", text: $email, prompt: Text("Email").foregroundStyle(Theme.faint))
+                        field(.email) { TextField("", text: $email, prompt: Text("Email").foregroundStyle(Theme.faint))
                             .textContentType(.username).focused($focus, equals: .email)
                             #if os(iOS)
                             .textInputAutocapitalization(.never).keyboardType(.emailAddress)
                             #endif
                         }
-                        field { SecureField("", text: $password, prompt: Text("Chronicles password").foregroundStyle(Theme.faint))
+                        field(.password) { SecureField("", text: $password, prompt: Text("Chronicles password").foregroundStyle(Theme.faint))
                             .textContentType(.password).focused($focus, equals: .password).onSubmit(submit) }
                         if app.store.settings.quickUnlock && ChroniclesConnection.hasQuickUnlock {
                             Button { Task { await c.quickUnlock() } } label: {
@@ -70,24 +73,38 @@ struct LockView: View {
         .environment(\.colorScheme, .dark)
         .onAppear {
             email = app.store.settings.chroniclesEmail ?? ""
-            focus = email.isEmpty ? .email : .password
-            // Offer Face ID / Touch ID straight away when it's set up
-            if app.store.settings.quickUnlock && ChroniclesConnection.hasQuickUnlock && c.state == .locked {
-                Task { await c.quickUnlock() }
-            }
+            offerQuickUnlock()
+            // The keyboard only when there is no Face ID / Touch ID to wait for: the two
+            // asking at once leaves the fields without the keyboard
+            if !offeredQuickUnlock { focus = email.isEmpty ? .email : .password }
         }
+        .onChange(of: phase) { _, _ in offerQuickUnlock() }
         .onChange(of: c.state) { _, s in
             if s == .needsCode { focus = .code }
             if s == .unlocked { password = ""; code = "" }
         }
     }
 
-    private func field<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+    /// A field in its capsule. A touch anywhere on the capsule starts typing in it, not
+    /// only a touch on the line of text itself.
+    private func field<Content: View>(_ which: Field, @ViewBuilder _ content: () -> Content) -> some View {
         content()
             .textFieldStyle(.plain).font(Theme.rounded(16)).foregroundStyle(Theme.soft)
             .padding(.horizontal, 18).padding(.vertical, 12)
             .background(Color.black.opacity(0.6), in: Capsule())
             .overlay(Capsule().stroke(.white.opacity(0.08)))
+            .contentShape(Capsule())
+            .onTapGesture { focus = which }
+    }
+
+    /// Face ID / Touch ID straight away when it's set up, but only once Smith is in front:
+    /// asked for while the window is still opening, the system's prompt can be lost.
+    private func offerQuickUnlock() {
+        let c = app.chronicles
+        guard !offeredQuickUnlock, phase == .active, c.state == .locked,
+              app.store.settings.quickUnlock, ChroniclesConnection.hasQuickUnlock else { return }
+        offeredQuickUnlock = true
+        Task { await c.quickUnlock() }
     }
 
     private func submit() {

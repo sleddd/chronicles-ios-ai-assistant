@@ -366,7 +366,8 @@ final class ChroniclesConnection {
     @ObservationIgnored private var refreshAgain = false
 
     /// Pulls what changed. Journal entries are summarized on the device as they
-    /// arrive and their text dropped (the same path as Export All).
+    /// arrive (for the digest) and held in memory, for Smith to read and search, until
+    /// the next lock.
     func refresh() async {
         guard let sync else { return }
         if syncing { refreshAgain = true; return }
@@ -439,6 +440,12 @@ final class ChroniclesConnection {
     /// Failed syncs in a row: each makes the loop wait longer before it tries again.
     @ObservationIgnored private var failedRefreshes = 0
     @ObservationIgnored private var lastAttempt = Date.distantPast
+
+    /// Their journal, searched on this device (nil while locked: nothing is held).
+    func searchJournal(_ q: JournalQuery) async -> (hits: [JournalHit], total: Int)? {
+        guard let sync, state == .unlocked else { return nil }
+        return await sync.searchJournal(q, neverMention: store.settings.neverMentionTopics)
+    }
 
     // MARK: actions
 

@@ -393,12 +393,16 @@ public struct HomePlace: Codable, Equatable, Sendable {
 // MARK: - Live sync
 
 /// Keeps Smith's snapshot current from the live account while unlocked.
-/// Plan data stays in memory; journal entries are summarized as they arrive
-/// and their text is dropped (the same privacy path as Export All).
+/// Plan data stays in memory. Journal entries are summarized as they arrive (for the
+/// digest) and held in memory too, so Smith can read and search them while unlocked;
+/// an entry hidden from AI in Chronicles is never held. Nothing of them is written to disk.
 public actor ChroniclesLiveSync {
     public let client: ChroniclesClient
     var session: ChroniclesSession
     var entries: [Int: LiveEntry] = [:]
+    /// The journal and plain-topic entries (the person's own writing), by id: memory only,
+    /// gone with the actor when Smith locks.
+    var journalEntries: [Int: LiveEntry] = [:]
     var cursor: String?
     var topicNames: [Int: String] = [:]
     /// Topics whose names were opened with the account's key (see `ChroniclesClient.topics`).
@@ -494,6 +498,7 @@ public actor ChroniclesLiveSync {
     /// never be reported, and its summary would stay on the device).
     public func refresh(now: Date = Date()) async throws -> Result {
         var entries = self.entries, journalIDs = self.journalIDs, cursor = self.cursor
+        var journalEntries = self.journalEntries
         let journalBefore = self.journalIDs
         let topics = try await client.topics(session)
         topicNames = Dictionary(topics.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
@@ -543,16 +548,18 @@ public actor ChroniclesLiveSync {
             if let t = ExportParser.topicNumber(e.metadata) { seenTopicIDs.insert(t) }
             // Kept from AI: never held, whatever the server sent
             if Self.keptFromAI(e, hiddenTopics: hiddenTopics) {
-                entries[e.id] = nil
+                entries[e.id] = nil; journalEntries[e.id] = nil
                 if journalIDs.remove(e.id) != nil { removed.insert(e.id) }
                 return
             }
             if isJournal(e) {
                 journalIDs.insert(e.id)
                 entries[e.id] = nil
+                journalEntries[e.id] = e
                 changedJournal.append(e)
             } else {
                 journalIDs.remove(e.id)
+                journalEntries[e.id] = nil
                 entries[e.id] = e
             }
         }
@@ -564,13 +571,13 @@ public actor ChroniclesLiveSync {
             case .reset: full = true
             case .changed(let changed, let deleted, let next):
                 changed.forEach(take)
-                for id in deleted { entries[id] = nil; if journalIDs.remove(id) != nil { removed.insert(id) } }
+                for id in deleted { entries[id] = nil; journalEntries[id] = nil; if journalIDs.remove(id) != nil { removed.insert(id) } }
                 cursor = next
                 // Hidden from AI since: drop it (the change feed doesn't say so)
                 let visible = try await client.visibleIDs(session)
                 visibleNow = visible
                 for id in Set(entries.keys).subtracting(visible) { entries[id] = nil }
-                for id in journalIDs.subtracting(visible) { journalIDs.remove(id); removed.insert(id) }
+                for id in journalIDs.subtracting(visible) { journalIDs.remove(id); journalEntries[id] = nil; removed.insert(id) }
                 // Shared with AI again since: the entry itself didn't change, so the
                 // change feed never sends it. Whatever is visible and not held is fetched
                 let missing = visible.subtracting(entries.keys).subtracting(journalIDs)
@@ -586,10 +593,11 @@ public actor ChroniclesLiveSync {
         // A topic put on the list since: what is held from it goes (the server's
         // list says so too; this doesn't wait for it)
         for (id, e) in entries where Self.keptFromAI(e, hiddenTopics: hiddenTopics) { entries[id] = nil }
+        for (id, e) in journalEntries where Self.keptFromAI(e, hiddenTopics: hiddenTopics) { journalEntries[id] = nil; journalIDs.remove(id); removed.insert(id) }
         if full {
             let (all, c) = try await client.allEntries(session)
             // Everything is read again: what the change feed gave above is in it too
-            entries = [:]; journalIDs = []; changedJournal = []
+            entries = [:]; journalIDs = []; journalEntries = [:]; changedJournal = []
             all.forEach(take)
             removed = journalBefore.subtracting(journalIDs)
             cursor = c
@@ -600,7 +608,7 @@ public actor ChroniclesLiveSync {
         let bills = kept.features.contains("bills") ? [] : try await client.bills(session)
 
         // Everything arrived: now it is kept
-        self.entries = entries; self.journalIDs = journalIDs; self.cursor = cursor
+        self.entries = entries; self.journalIDs = journalIDs; self.journalEntries = journalEntries; self.cursor = cursor
         self.hiddenTopics = hiddenTopics
         self.lastVisibleIDs = visibleNow
 
@@ -690,6 +698,26 @@ public actor ChroniclesLiveSync {
 
     /// The entry as it is held (from the last refresh; writes read their own fresh copy).
     func entry(_ id: Int) -> LiveEntry? { entries[id] }
+
+    /// Their journal, searched here on the device: the entries held (everything Chronicles
+    /// lets the AI app see), newest first, less any in a "never mention" topic. Returns
+    /// the hits within the query's limit, and how many matched in all.
+    public func searchJournal(_ q: JournalQuery, neverMention: Set<String> = []) -> (hits: [JournalHit], total: Int) {
+        var all: [(created: String, hit: JournalHit)] = []
+        for e in journalEntries.values {
+            let topicID = ExportParser.topicNumber(e.metadata)
+            if let t = topicID, neverMention.contains(String(t)) { continue }
+            let topic = topicID.flatMap { topicNames[$0] } ?? "Journal"
+            let tags = EntryTags.of(e.metadata["_customFields"])
+            let text = ExportParser.plainText(fromHTML: e.content)
+            if text == "[Decryption failed]" { continue }
+            let day = e.createdAt.count >= 10 ? String(e.createdAt.prefix(10)) : ""
+            guard JournalSearch.matches(q, day: day, topic: topic, tags: tags, text: text) else { continue }
+            all.append((e.createdAt, JournalHit(id: e.id, day: day, topic: topic, tags: tags, text: text)))
+        }
+        all.sort { $0.created != $1.created ? $0.created > $1.created : $0.hit.id > $1.hit.id }
+        return (Array(all.prefix(q.limit).map(\.hit)), all.count)
+    }
     public func topicID(named names: [String]) -> Int? {
         let wanted = Set(names.map { $0.lowercased() })
         return topicNames.first { wanted.contains($0.value.trimmingCharacters(in: .whitespaces).lowercased()) }?.key

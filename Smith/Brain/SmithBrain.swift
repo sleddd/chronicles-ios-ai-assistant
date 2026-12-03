@@ -128,6 +128,8 @@ final class SmithBrain {
             TodayOverviewTool(context: fresh), FindTasksTool(snapshot: snap), PlanReviewTool(snapshot: snap, today: { ctx.today }),
             GoalsProgressTool(snapshot: snap), BillsDueTool(context: fresh),
             JournalSummaryTool { digest }, CurrentTimeTool(),
+            // Their journal itself (every entry not hidden from AI in Chronicles), searched on the device
+            SearchJournalTool { [weak self] q in await self?.chronicles.searchJournal(q) },
             FindTagsTool { await MainActor.run { store.taggedEntries } }, FindMediaTool(snapshot: snap),
             WeatherTool { try await weather.fetchLine() },
             MemoryTool { [weak self] action in await MainActor.run { self?.memory(action) ?? "Not saved." } },
@@ -596,7 +598,8 @@ final class SmithBrain {
         case "find_tasks": "Looked up: tasks"
         case "goals_progress": "Looked up: goals"
         case "bills_due": "Looked up: bills due (names and dates only)"
-        case "journal_summary": "Looked up: journal summary (no entry text)"
+        case "journal_summary": "Looked up: journal summary"
+        case "search_journal": "Read your journal"
         case "current_time": "Looked up: the time"
         case "weather": "Looked up: the weather"
         case "memory": "Memory"
@@ -642,6 +645,7 @@ final class SmithBrain {
         case "weather": "Checking the weather…"
         case "bills_due": "Checking your bills…"
         case "memory": "Making a note…"
+        case "search_journal": "Reading your journal…"
         default: "Checking your plans…"
         }
     }
@@ -703,7 +707,7 @@ final class SmithBrain {
         // Asked through Siri, perhaps not by them: it can look things up, not write or remember,
         // not list the tags on their journal entries or read out their media notes, and not
         // put anything in the chat on the screen
-        let hidden: Set<String> = ["find_tags", "find_media", "show_day_list"]
+        let hidden: Set<String> = ["find_tags", "find_media", "show_day_list", "search_journal"]
         let runner = ChatRunner(transport: APIKeys.transport(store.settings),
                                 tools: tools(ctx, actions: false).filter { !$0.changesData && !hidden.contains($0.name) },
                                 phraseGuard: PhraseGuard(phrases: store.settings.bannedPhrases))
