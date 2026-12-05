@@ -1,0 +1,247 @@
+import Foundation
+import Testing
+@testable import SmithCore
+
+@Suite struct ReactToolTests {
+    @Test func takesOneEmojiAndRefusesText() async throws {
+        #expect(ReactTool.emoji("❤️") == "❤️")
+        #expect(ReactTool.emoji("😂😂") == "😂")
+        #expect(ReactTool.emoji("👍🏽") == "👍🏽")
+        #expect(ReactTool.emoji("ok") == nil)
+        #expect(ReactTool.emoji("1") == nil)
+
+        final class Box: @unchecked Sendable { var value: String?? = .none }
+        let box = Box()
+        let tool = ReactTool { e in box.value = .some(e); return true }
+        #expect(try await tool.run(["emoji": "❤️"]) == "Reacted with ❤️.")
+        #expect(box.value == .some("❤️"))
+        #expect(try await tool.run(["emoji": ""]) == "Reaction taken off.")
+        #expect(box.value == .some(nil))
+        #expect(try await tool.run(["emoji": "nice"]).hasPrefix("Not an emoji"))
+    }
+}
+
+@Suite struct PromptReadoutTests {
+    @Test func showsThePromptTheNoteAndEveryToolInFull() {
+        let text = PromptReadout.text(system: "Your name is Smith.", afterEachMessage: "Now: Friday",
+                                      tools: [ReactTool { _ in true }, CurrentTimeTool()], webSearch: true)
+        #expect(text.hasPrefix("SYSTEM PROMPT\n\nYour name is Smith.\n\nADDED AFTER EACH MESSAGE\n\nNow: Friday"))
+        #expect(text.contains("TOOLS (3)"))
+        #expect(text.contains("current_time\nThe current local date and time.\nInputs: none."))
+        #expect(text.contains("react\nPuts an emoji reaction"))
+        #expect(text.contains("- emoji (string, required): One emoji"))
+        #expect(text.contains("web_search"))
+    }
+}
+
+@Suite struct FreshReadTests {
+    @Test func syncsFirstAndHeadsTheResultWithWhenItIsFrom() async throws {
+        final class Order: @unchecked Sendable { var steps: [String] = [] }
+        let order = Order()
+        let tool = FreshRead(CurrentTimeTool()) { order.steps.append("sync"); return "Chronicles data as of today at 3:42 PM." }
+        let out = try await tool.run([:])
+        #expect(order.steps == ["sync"])
+        #expect(out.hasPrefix("Chronicles data as of today at 3:42 PM.\n"))
+        #expect(tool.name == "current_time" && tool.description == CurrentTimeTool().description)
+    }
+}
+
+@Suite struct DeadlineFollowsTests {
+    @Test func aMovedTaskTakesItsDeadlineAlong() {
+        // Same gap kept: two days later, deadline two days later
+        #expect(ChroniclesShapes.movedDeadline(from: "2026-12-05", to: "2026-12-07", deadline: "2026-12-05") == "2026-12-07")
+        #expect(ChroniclesShapes.movedDeadline(from: "2026-12-05", to: "2026-12-03", deadline: "2026-12-08") == "2026-12-06")
+        // A time on the deadline stays
+        #expect(ChroniclesShapes.movedDeadline(from: "2026-12-05", to: "2026-12-06", deadline: "2026-12-05T17:00") == "2026-12-06T17:00")
+        // Same day, no deadline, or a new day that isn't real: left alone
+        #expect(ChroniclesShapes.movedDeadline(from: "2026-12-05", to: "2026-12-05", deadline: "2026-12-05") == nil)
+        #expect(ChroniclesShapes.movedDeadline(from: "2026-12-05", to: "2026-12-07", deadline: nil) == nil)
+        // No day before: the deadline moves only if the new day is after it
+        #expect(ChroniclesShapes.movedDeadline(from: nil, to: "2026-12-09", deadline: "2026-12-05") == "2026-12-09")
+        #expect(ChroniclesShapes.movedDeadline(from: nil, to: "2026-12-03", deadline: "2026-12-05") == nil)
+    }
+
+    @Test func editTaskMovesTheDeadlineUnlessOneIsGiven() {
+        var content = "<p>Call the bank</p>"
+        var meta: [String: JSONValue] = ["_customFields": ["taskDescription": "Call the bank", "scheduledDate": "2026-12-05", "deadline": "2026-12-05"]]
+        let touched = ChroniclesShapes.editTask(&content, &meta, ["scheduledDate": "2026-12-08"])
+        #expect(meta["_customFields"]?["deadline"]?.string == "2026-12-08")
+        #expect(touched.contains("deadline"))   // so Undo puts it back
+        var meta2: [String: JSONValue] = ["_customFields": ["scheduledDate": "2026-12-05", "deadline": "2026-12-05"]]
+        ChroniclesShapes.editTask(&content, &meta2, ["scheduledDate": "2026-12-08", "deadline": "2026-12-20"])
+        #expect(meta2["_customFields"]?["deadline"]?.string == "2026-12-20")
+    }
+}
+
+@Suite struct DoseScheduleTests {
+    let tz = TimeZone(identifier: "America/Los_Angeles")!
+    func at(_ day: String, _ time: String) -> Date { DoseSchedule.date(day, time, { var c = Calendar(identifier: .gregorian); c.timeZone = tz; return c }())! }
+
+    func snap() -> ChroniclesSnapshot {
+        var s = ChroniclesSnapshot(exportedAt: Date())
+        s.medications = [
+            Medication(id: "1", name: "Montelukast", dosage: "10 mg", frequency: "once_daily", scheduleTimes: ["08:00"], isActive: true),
+            Medication(id: "2", name: "Vitamin D", dosage: "", frequency: "twice_daily", scheduleTimes: ["09:00", "21:00"], isActive: true),
+            Medication(id: "3", name: "Ibuprofen", dosage: "", frequency: "as_needed", scheduleTimes: [], isActive: true),
+            Medication(id: "4", name: "Old pill", dosage: "", frequency: "once_daily", scheduleTimes: ["07:00"], isActive: false),
+        ]
+        s.doseLogs = [DoseLog(date: "2026-12-05", medicationID: "2", scheduledTime: "09:00", status: "taken", asNeeded: false)]
+        return s
+    }
+
+    @Test func missedIsPastTheGraceAndNotLogged() {
+        // 8:20: Montelukast (8:00) is still within the half hour
+        #expect(DoseSchedule.missed(snap(), now: at("2026-12-05", "08:20"), timeZone: tz).isEmpty)
+        // 10:00: Montelukast missed; Vitamin D 9:00 was taken; as-needed and stopped ones never count
+        let missed = DoseSchedule.missed(snap(), now: at("2026-12-05", "10:00"), timeZone: tz)
+        #expect(missed.map(\.name) == ["Montelukast 10 mg"])
+        #expect(DoseSchedule.note(missed) == "Medication doses past their time today and not logged in Chronicles: Montelukast 10 mg (due 8:00 AM).")
+        #expect(DoseSchedule.note([]).hasPrefix("Medication doses due so far today are all logged"))
+    }
+
+    @Test func upcomingAreTheOnesStillAhead() {
+        let up = DoseSchedule.upcoming(snap(), now: at("2026-12-05", "10:00"), timeZone: tz)
+        #expect(up.map { "\($0.day) \($0.time) \($0.medication)" } == [
+            "2026-12-05 21:00 Vitamin D", "2026-12-06 08:00 Montelukast", "2026-12-06 09:00 Vitamin D", "2026-12-06 21:00 Vitamin D",
+        ])
+    }
+}
+
+@Suite struct PrioritiesToolTests {
+    @Test func readsTheDashboardListInOrder() async throws {
+        var s = ChroniclesSnapshot(exportedAt: Date())
+        let empty = s
+        #expect(try await PrioritiesTool { empty }.run([:]).hasPrefix("No priorities list"))
+        s.priorities = PriorityList(day: "2026-12-05", items: [.init(text: "Finish the budget", done: true), .init(text: "Call Dana", done: false)])
+        let snap = s
+        let out = try await PrioritiesTool { snap }.run([:])
+        #expect(out == "Priorities list (2 items, 1 not done):\n1. Finish the budget (done)\n2. Call Dana")
+    }
+}
+
+@Suite struct ExpressionTests {
+    @Test func cuesBecomeFaces() {
+        #expect(OrbExpression.fromCue("*laughs* That's great.") == .laugh)
+        #expect(OrbExpression.fromCue("Well *winks* we'll see.") == .wink)
+        #expect(OrbExpression.fromCue("*smiles warmly* Hi.") == .smile)
+        #expect(OrbExpression.fromCue("*sighs* Long day.") == .frown)
+        #expect(OrbExpression.fromCue("*gasps* No way!") == .surprised)
+        #expect(OrbExpression.fromCue("No cue here.") == nil)
+        #expect(OrbExpression.fromCue("*nods* Fine.") == nil)
+    }
+
+    @Test func expressToolShowsTheFace() async throws {
+        final class Box: @unchecked Sendable { var seen: OrbExpression? }
+        let box = Box()
+        let tool = ExpressTool { box.seen = $0 }
+        #expect(try await tool.run(["expression": "wink"]) == "Showing: wink.")
+        #expect(box.seen == .wink)
+        #expect(try await tool.run(["expression": "dance"]) == "Not an expression.")
+    }
+}
+
+@Suite struct SmithsMemoryTests {
+    @Test func heFindsReshapesAndClearsHisNotes() {
+        var a = AboutYouStore()
+        let jazz = a.note("Loves jazz", category: .likes)!
+        let mine = a.note("I enjoy talking about old films", category: .smith, section: "Things I enjoy")!
+        // Found by its short id, or by its words
+        #expect(a.find(AboutYouStore.shortID(jazz))?.id == jazz.id)
+        #expect(a.find("[\(AboutYouStore.shortID(jazz))]")?.id == jazz.id)
+        #expect(a.find("old films")?.id == mine.id)
+        #expect(mine.aboutSmith && mine.sectionName == "Things I enjoy")
+        // Older notes show under their kind's name until he gives them a section
+        #expect(jazz.sectionName == "Likes")
+        a.revise(jazz.id, text: "Loves jazz, especially Coltrane")
+        a.move(jazz.id, section: "Music", aboutSmith: nil)
+        #expect(a.facts.first { $0.id == jazz.id }?.text == "Loves jazz, especially Coltrane")
+        #expect(a.facts.first { $0.id == jazz.id }?.sectionName == "Music")
+        // A section renamed on every note in it
+        _ = a.note("Plays the piano on Sundays", category: .aboutYou, section: "Music")
+        #expect(a.renameSection("music", to: "Music and sound") == 2)
+        // Removed (on every device), and it can be noted again
+        a.delete(jazz.id)
+        #expect(a.facts.allSatisfy { $0.id != jazz.id } && a.tombstones.contains { $0.id == jazz.id })
+        #expect(a.note("Loves jazz, especially Coltrane", category: .likes) != nil)
+    }
+
+    @Test func muchTheSameIsFound() {
+        var a = AboutYouStore()
+        _ = a.note("Has a sister named Anna who lives in Portland", category: .people)
+        #expect(!a.similar(to: "Sister Anna lives in Portland").isEmpty)
+        #expect(!a.similar(to: "has a sister named anna who lives in portland.").isEmpty)
+        #expect(a.similar(to: "Started a new job at the library").isEmpty)
+    }
+
+    @Test func everyNoteIsKept() {
+        var a = AboutYouStore()
+        let old = Date().addingTimeInterval(-90 * 86_400)
+        _ = a.note("Went to the dentist", category: .updates, at: old)
+        _ = a.note("I like quiet mornings", category: .smith, at: old)
+        #expect(a.facts.allSatisfy(\.confirmed) && a.facts.count == 2)
+    }
+
+    @Test func toolActionsReachTheHandler() async throws {
+        final class Box: @unchecked Sendable { var last: String = "" }
+        let box = Box()
+        let tool = MemoryTool { action in
+            switch action {
+            case .remove(let ids): box.last = "remove \(ids)"
+            case .move(let r, let s, let me): box.last = "move \(r) \(s ?? "-") \(me.map { "\($0)" } ?? "-")"
+            case .renameSection(let o, let n): box.last = "rename \(o) \(n)"
+            case .note(let save): box.last = "note \(save.text) \(save.aboutSmith) \(save.section ?? "-") \(save.alsoKeep)"
+            default: box.last = "other"
+            }
+            return "ok"
+        }
+        _ = try await tool.run(["action": "remove", "ids": ["a1b2c3d4", "e5f6a7b8"]])
+        #expect(box.last == "remove [\"a1b2c3d4\", \"e5f6a7b8\"]")
+        _ = try await tool.run(["action": "move", "fact": "a1b2c3d4", "section": "Music", "about": "me"])
+        #expect(box.last == "move a1b2c3d4 Music true")
+        _ = try await tool.run(["action": "rename_section", "fact": "Music", "new_text": "Sound"])
+        #expect(box.last == "rename Music Sound")
+        _ = try await tool.run(["action": "note", "fact": "I like rain", "about": "me", "section": "Weather", "also_keep": true])
+        #expect(box.last == "note I like rain true Weather true")
+        #expect(try await tool.run(["action": "update", "fact": "a1b2c3d4"]) == "No new_text given.")
+    }
+}
+
+
+@Suite struct AsteriskTests {
+    @Test func emphasisKeepsItsWordsAndCuesDoNot() {
+        let shown = { (s: String) in Asterisks.map(s, cue: { _ in "" }, emphasis: { $0 }) }
+        #expect(shown("I'll *keep* the ellipsis, then.") == "I'll keep the ellipsis, then.")
+        #expect(shown("That was *so* good.") == "That was so good.")
+        #expect(shown("*laughs* Fair point.") == " Fair point.")
+        #expect(shown("Well *warmly* hello.") == "Well  hello.")
+        #expect(Asterisks.isCue("clears throat") && Asterisks.isCue("whispers") && Asterisks.isCue("smiles softly"))
+        #expect(!Asterisks.isCue("keep") && !Asterisks.isCue("really") && !Asterisks.isCue("noted"))
+    }
+}
+
+@Suite struct ToolGroupTests {
+    @Test func wordsBringInGroupsAndOrdinaryTalkDoesNot() {
+        #expect(ToolGroups.groups(for: "What's on my agenda tomorrow?").map(\.name).contains("schedule"))
+        #expect(ToolGroups.groups(for: "Did I take my meds?").map(\.name) == ["medications"])
+        #expect(ToolGroups.groups(for: "I had the strangest dream about a lighthouse").isEmpty)
+        let ex = ToolExposure.forTurn(message: "Tell me something interesting", history: [], webSearchPossible: true)
+        #expect(ex.current == ToolGroups.always)
+        #expect(!ex.webSearch)
+    }
+
+    @Test func toolsUsedEarlierStayAndMoreToolsAddsAGroup() async throws {
+        let history: [JSONValue] = [["role": "assistant", "content": [["type": "tool_use", "id": "1", "name": "find_tasks", "input": [:]]]]]
+        let ex = ToolExposure.forTurn(message: "hello", history: history, webSearchPossible: false)
+        #expect(ex.contains("plan_review") && !ex.contains("medications"))
+        let out = try await MoreToolsTool(exposure: ex).run(["group": "medications"])
+        #expect(out == "Now available: medications." && ex.contains("medications"))
+        #expect(try await MoreToolsTool(exposure: ex).run(["group": "web"]) == "Web search isn't available with this AI service.")
+        #expect(!ex.webSearch)
+    }
+
+    @Test func theRunnerOffersOnlyWhatIsExposed() {
+        var r = ChatRunner(transport: RecordingTransport(replies: []), tools: [CurrentTimeTool(), ReactTool { _ in true }])
+        r.exposure = ToolExposure(names: ["react"], webSearchPossible: false)
+        #expect(r.toolDefinitions(webSearch: true).compactMap { $0["name"]?.string } == ["react"])
+    }
+}

@@ -71,13 +71,12 @@ import Testing
         #expect(!text.contains("Fact number 0 here"))
     }
 
-    @Test func clearingEverythingClearsTheWontLearnMarkers() {
+    @Test func aDeletedFactCanBeLearnedAgain() {
         var about = AboutYouStore()
         let f = about.remember("Sister Anna lives in Portland", category: .people)
         _ = about.delete(f.id)
-        #expect(!about.dontLearn.isEmpty)
-        about.clearAll()
-        #expect(about.dontLearn.isEmpty)
+        #expect(about.facts.isEmpty && about.tombstones.contains { $0.id == f.id })
+        #expect(about.note("Sister Anna lives in Portland", category: .people) != nil)
     }
 }
 

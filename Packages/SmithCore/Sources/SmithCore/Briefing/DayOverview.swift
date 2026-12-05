@@ -166,11 +166,9 @@ public struct DayOverview: Equatable, Sendable {
                 "- \(t.title), due \(Day.relative(t.deadline ?? "", today: today))" + ((blockedBy[t.id] ?? []).isEmpty ? "" : " (blocked by: \(blockedBy[t.id]!.joined(separator: "; ")))")
             }.joined(separator: "\n"))
         }
-        if !doses.isEmpty {
-            lines.append("Medication doses today:\n" + doses.map { "- \($0.time) \($0.medication)\($0.dosage.isEmpty ? "" : " \($0.dosage)"): \($0.status)" }.joined(separator: "\n"))
-        }
         lines.append(bills.isEmpty ? "Bills due in the next 3 days: none." : "Bills (names and dates only):\n" + bills.map { "- " + $0.line(today: today) }.joined(separator: "\n"))
-        if !priorities.isEmpty { lines.append("Today's priorities list: " + priorities.joined(separator: "; ")) }
+        // Their priorities list (Chronicles' dashboard), not tasks: always said, so an empty or finished list reads as one
+        lines.append(PriorityList.text(priorityItems))
         if !habits.isEmpty {
             lines.append("Habits today: " + habits.map { "\($0.name) \($0.done ? "done" : $0.target > 1 ? "\($0.count) of \($0.target)" : "not yet")" }.joined(separator: "; "))
         }

@@ -12,6 +12,10 @@ struct GoodMorningIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let app = AppModel.shared
+        // Off for now, with the other assistant features
+        guard AppModel.briefingAvailable else {
+            return .result(dialog: IntentDialog(stringLiteral: "The morning briefing is off for now."))
+        }
         app.chronicles.checkAutoLock()
         let unlocked = app.chronicles.isUnlocked
         if unlocked { await app.weather.refresh(fahrenheit: app.store.settings.fahrenheit) }

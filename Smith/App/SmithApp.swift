@@ -67,7 +67,7 @@ struct SmithApp: App {
         WakeWatcher.shared.onFirstWakeOfDay = {
             let app = AppModel.shared
             // Locked: no panel and no Touch ID prompt on every wake; the briefing waits for an unlock
-            guard app.chronicles.isUnlocked else { return false }
+            guard AppModel.briefingAvailable, app.chronicles.isUnlocked else { return false }
             guard app.store.settings.greetOnWake, app.store.settings.lastGreetingDay != Day.key() else { return false }
             // The small panel is for when Smith is tucked away in the menu bar. Already in
             // front (they just unlocked it in its window): the briefing shows there, once.
@@ -136,7 +136,10 @@ struct RootView: View {
                 app.syncReminderNotifications()
                 Task { await app.safety.refresh() }
             }
-            .onChange(of: app.chronicles.lastSync) { _, _ in app.brain.refreshHeadline() }
+            .onChange(of: app.chronicles.lastSync) { _, _ in
+                app.brain.refreshHeadline()
+                app.syncDoseNotifications()
+            }
             .task { await app.becameActive() }
             .onReceive(NotificationCenter.default.publisher(for: .smithTalk)) { _ in app.listenOnce() }
             .preferredColorScheme(.dark)
@@ -166,9 +169,11 @@ struct MenuBarContent: View {
             PanelController.shared.show { PanelView().environment(app) }
             app.listenOnce()
         }
-        Button("Morning briefing") {
-            PanelController.shared.show { PanelView().environment(app) }
-            app.morningBriefing()
+        if AppModel.briefingAvailable {
+            Button("Morning briefing") {
+                PanelController.shared.show { PanelView().environment(app) }
+                app.morningBriefing()
+            }
         }
         Button("Open window") { openWindow(id: "main"); NSApp.activate() }
         if app.chronicles.isUnlocked { Button("Lock \(app.store.settings.name) (sign out of Chronicles)") { app.chronicles.lock() } }

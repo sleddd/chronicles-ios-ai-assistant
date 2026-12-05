@@ -97,7 +97,7 @@ public enum SmithRecord: Equatable, Sendable {
 
     /// Every custom-field key `entryFields()` can write, for any kind. When one of Smith's
     /// entries is saved again these are replaced; any other field on the entry stays.
-    static let fieldKeys: Set<String> = ["smithKind", "smithId", "category", "source", "confirmed", "createdAt", "lastSeen",
+    static let fieldKeys: Set<String> = ["smithKind", "smithId", "category", "section", "source", "confirmed", "createdAt", "lastSeen",
                                          "date", "yourMessage", "favorite", "day", "time", "done"]
 
     /// Everything but the text, kept in the entry's custom fields.
@@ -106,6 +106,7 @@ public enum SmithRecord: Equatable, Sendable {
         switch self {
         case .fact(let f):
             cf["category"] = .string(f.category.rawValue)
+            if let s = f.section { cf["section"] = .string(s) }
             cf["source"] = .string(f.source.rawValue)
             cf["confirmed"] = .bool(f.confirmed)
             cf["createdAt"] = .string(Self.iso.string(from: f.createdAt))
@@ -181,6 +182,7 @@ public enum SmithRecord: Equatable, Sendable {
                          confirmed: cf["confirmed"]?.bool ?? true, at: created)
             f.updatedAt = updatedAt
             f.lastSeen = date(cf["lastSeen"]) ?? updatedAt
+            f.section = cf["section"]?.string.flatMap { $0.isEmpty ? nil : $0 }
             return .fact(f)
         }
     }

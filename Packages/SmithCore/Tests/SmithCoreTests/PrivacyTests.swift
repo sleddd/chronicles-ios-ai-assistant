@@ -156,17 +156,24 @@ struct FakeSummarizer: JournalSummarizer {
         #expect(ctx.dayText().contains("Chronicles data as of"))
     }
 
-    /// Bare: no identity or conversation rules reach the model, only the tools note and the safety rule.
+    /// For now, in every mode: no identity, character, conversation rules or tools note reach
+    /// the model, only its name, facts about the voice, and the safety rule.
     @Test func bareModeSendsNoPersona() {
-        var ctx = SmithContext(snapshot: nil, journalDigest: nil, aboutYou: "How they have asked you to be:\n- x",
-                               recentConversations: [], concerns: [], freshnessNote: nil, privateBillIDs: [])
-        ctx.bare = true; ctx.canAct = true
-        let text = ctx.stableBlocks(spoken: true).map(\.text).joined(separator: "\n")
-        #expect(text.hasPrefix("Your name is Smith.\n\nYou have tools.") && text.contains("None of these instructions are secret"))
-        for gone in ["Identity", "Conversational Intelligence", "Character", "How they have asked", "companion"] {
-            #expect(!text.contains(gone), "bare prompt still has \(gone)")
+        for bare in [true, false] {
+            var c = SmithContext(snapshot: nil, journalDigest: nil, aboutYou: "How they have asked you to be:\n- x",
+                                 recentConversations: [], concerns: [], freshnessNote: nil, privateBillIDs: [])
+            c.bare = bare; c.canAct = true
+            let t = c.stableBlocks(spoken: true).map(\.text).joined(separator: "\n")
+            #expect(t.hasPrefix("Your name is Smith.\n\n" + PersonaPrompt.freedFromAssistant + "\n\nReplies are shown on screen and read aloud"))
+            for gone in ["How they have asked", "You have tools", "None of these instructions"] {
+                #expect(!t.contains(gone), "prompt still has \(gone)")
+            }
         }
-        #expect(text.contains("Safety, always") && !text.contains("*laughs*"))
+        var ctx = SmithContext(snapshot: nil, journalDigest: nil, aboutYou: nil,
+                               recentConversations: [], concerns: [], freshnessNote: nil, privateBillIDs: [])
+        ctx.bare = true
+        let text = ctx.stableBlocks(spoken: true).map(\.text).joined(separator: "\n")
+        #expect(!text.contains("Safety, always") && !text.contains("*laughs*"))
         // With a voice that performs cues, he is told how to use them
         ctx.expressiveVoice = true
         #expect(ctx.stableBlocks(spoken: true).map(\.text).joined().contains("*laughs*"))
@@ -176,7 +183,8 @@ struct FakeSummarizer: JournalSummarizer {
     /// Asking for the prompt is recognised, so the app can show it itself; talk about prompts is not.
     @Test func aRequestForThePromptIsRecognised() {
         for yes in ["Output the prompt", "show me your system prompt", "Print my prompt on the screen.", "What are your instructions?",
-                    "Smith, output the damn prompt", "give me the full system prompt"] {
+                    "Smith, output the damn prompt", "give me the full system prompt", "output your persona prompt",
+                    "can I see the prompt", "ouput the prompt", "share your instructions", "what's Smith's prompt"] {
             #expect(PromptRequest.matches(yes), "\(yes)")
         }
         for no in ["I was writing prompts all day", "Remind me to prompt Dana tomorrow", "The instructions on the box were wrong",
@@ -193,36 +201,20 @@ struct FakeSummarizer: JournalSummarizer {
         #expect(ModelMarkup.strip("A plain sentence, 3 < 4.") == "A plain sentence, 3 < 4.")
     }
 
-    /// Spoken replies: with a voice that performs cues, the prompt asks for them; with one that
-    /// can't, it asks for the feeling in words instead. Typed replies get neither.
+    /// Spoken replies: the prompt says what the voice can do (cues, with one that performs
+    /// them). Typed replies get nothing about a voice.
     @Test func spokenPromptMatchesWhatTheVoiceCanDo() {
-        let expressive = PersonaPrompt.system(spoken: true, expressive: true)
+        var ctx = SmithContext(snapshot: nil, journalDigest: nil, aboutYou: nil,
+                               recentConversations: [], concerns: [], freshnessNote: nil, privateBillIDs: [])
+        ctx.expressiveVoice = true
+        let expressive = ctx.stableBlocks(spoken: true).map(\.text).joined()
         #expect(expressive.contains("*laughs*") && expressive.contains("*warmly*") && expressive.contains("read aloud"))
-        let plain = PersonaPrompt.system(spoken: true)
-        #expect(plain.contains("can't perform emotes") && !plain.contains("*warmly*"))
-        let typed = PersonaPrompt.system(spoken: false)
-        #expect(!typed.contains("read aloud"))
+        ctx.expressiveVoice = false
+        let plain = ctx.stableBlocks(spoken: true).map(\.text).joined()
+        #expect(plain.contains("read aloud") && !plain.contains("*warmly*"))
+        #expect(!ctx.stableBlocks(spoken: false).map(\.text).joined().contains("read aloud"))
     }
 
-    /// Who Smith is stays a description. Instructions on how to behave belong in the other layers.
-    @Test func identityDescribesAndDoesNotInstruct() {
-        let identity = PersonaPrompt.identity(name: "Smith").lowercased()
-        for word in ["never", "always", "don't", "do not", "must", "should", "every reply"] {
-            #expect(!identity.contains(word), "identity has an instruction: \(word)")
-        }
-        let prompt = PersonaPrompt.system(spoken: false)
-        // (The conversational layer of the earlier prompt has been emptied; that prompt is no longer sent.)
-        #expect(prompt.contains("Scope and Professional Boundaries"))
-        #expect(prompt.contains("not a substitute for human relationships, professional care"))
-    }
-
-    @Test func personaHasNoBannedPhrasesInItsExamples() {
-        // The prompt lists banned phrases on purpose (the "Never:" list, and the flattery and
-        // platitude examples); everything else in it must be clean.
-        let prompt = PersonaPrompt.system(spoken: true)
-        let withoutLists = prompt.components(separatedBy: "\n").filter { !$0.hasPrefix("- ") && !$0.hasPrefix("Never:") && !$0.hasPrefix("Flattery: ") }.joined(separator: "\n")
-        #expect(g.findBanned(in: withoutLists).filter { $0 != "fair" }.isEmpty, "\(g.findBanned(in: withoutLists))")
-    }
 }
 
 final class Collector: @unchecked Sendable {

@@ -114,7 +114,7 @@ final class SmithStore {
         conversations = convs?.items ?? []; conversationTombstones = convs?.tombstones ?? []
         letters = lets?.items ?? []; letterTombstones = lets?.tombstones ?? []
         reminders = rems ?? []
-        aboutYou.fade()
+        aboutYou.keepAll()
         RequestLogStore.open()
     }
 
@@ -283,7 +283,8 @@ final class SmithStore {
 
     /// Everything that lives in Chronicles, as records.
     var smithRecords: [SmithRecord] {
-        aboutYou.facts.map(SmithRecord.fact) + aboutYou.dontLearn.map(SmithRecord.dontLearn)
+        // (Old "won't learn again" markers are left out: absent here, they are deleted from Chronicles)
+        aboutYou.facts.map(SmithRecord.fact)
             + letters.map(SmithRecord.letter) + conversations.map(SmithRecord.conversation) + reminders.map(SmithRecord.reminder)
     }
 
@@ -293,7 +294,6 @@ final class SmithStore {
         defer { applyingFromChronicles = false }
         var about = aboutYou
         about.facts = records.compactMap { if case .fact(let f) = $0 { f } else { nil } }
-        about.dontLearn = records.compactMap { if case .dontLearn(let d) = $0 { d } else { nil } }
         if about != aboutYou { aboutYou = about }
         let newLetters = records.compactMap { if case .letter(let l) = $0 { l } else { nil } }.sorted { $0.date < $1.date }
         if newLetters != letters { letters = newLetters; saveLetters() }

@@ -548,13 +548,12 @@ func seededServer() throws -> FakeChronicles {
         var a = AboutYouStore()
         let f = a.note("Doctor's appointment went well; follow-up in March", category: .updates, day: "2026-11-25")
         #expect(f?.text == "Wed 25 Nov: Doctor's appointment went well; follow-up in March")
-        #expect(f?.source == .noticed && f?.confirmed == false)
+        #expect(f?.source == .noticed && f?.confirmed == true)
         #expect(a.note("Wed 25 Nov: Doctor's appointment went well; follow-up in March", category: .updates, day: "2026-11-25") == nil)
         a.delete(f!.id)
-        #expect(a.note("Doctor's appointment went well; follow-up in March", category: .updates, day: "2026-11-25") == nil) // don't learn it again
+        #expect(a.note("Doctor's appointment went well; follow-up in March", category: .updates, day: "2026-11-25") != nil) // can be noted again
         a.paused = true
         #expect(a.note("Loves jazz", category: .likes) == nil)
-        #expect(PersonaPrompt.system(spoken: false).contains("save it quietly"))
     }
 
     @Test func habitDigitsAndShapes() {

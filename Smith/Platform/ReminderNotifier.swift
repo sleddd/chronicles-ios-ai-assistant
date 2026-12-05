@@ -4,8 +4,8 @@ import UserNotifications
 import SmithCore
 
 /// Reminders with a day become notifications on this device, so they arrive even when
-/// Smith is closed or locked. Smith sends no other notifications, so the whole set is
-/// simply replaced by `sync`: whenever the reminders change (here, or from Chronicles),
+/// Smith is closed or locked; so do medication doses not logged by their time (`syncDoses`).
+/// Smith sends no other notifications, so the whole set is simply replaced by each sync: whenever the reminders change (here, or from Chronicles),
 /// and each time Smith comes to the front unlocked. The second matters because the system
 /// keeps only so many waiting (the later ones are scheduled as the earlier ones pass), and
 /// because notifications may have been allowed in Settings since the last change.
@@ -16,6 +16,9 @@ final class ReminderNotifier: NSObject, UNUserNotificationCenterDelegate {
     /// They said no to notifications (or turned them off): the Reminders page says so.
     private(set) var turnedOff = false
     @ObservationIgnored private var running: Task<Void, Never>?
+    /// The latest of each list: either one changing sets both again.
+    @ObservationIgnored private var reminders: [Reminder] = []
+    @ObservationIgnored private var doses: [DoseAlert] = []
 
     /// The system keeps at most 64 waiting; Smith schedules the soonest of these.
     private static let most = 60
@@ -34,12 +37,30 @@ final class ReminderNotifier: NSObject, UNUserNotificationCenterDelegate {
     /// Replaces every waiting notification with the ones for these reminders. Call it with
     /// the real list only (never an emptied one while Smith is locked: that would cancel them all).
     func sync(_ reminders: [Reminder]) {
+        self.reminders = reminders
+        schedule()
+    }
+
+    /// Doses still to come that aren't logged: each is said if it isn't logged by its time
+    /// plus the grace (a later sync, once it's logged, takes the notification away).
+    func syncDoses(_ doses: [DoseAlert]) {
+        guard doses != self.doses else { return }
+        self.doses = doses
+        schedule()
+    }
+
+    private func schedule() {
         let now = Date()
         let calendar = Calendar.current
-        let due = reminders.filter { !$0.done }
-            .compactMap { r in r.fireDate(calendar: calendar).map { (text: r.text, id: r.id.uuidString, at: $0) } }
-            .filter { $0.at > now }.sorted { $0.at < $1.at }.prefix(Self.most)
-            .map { (text: $0.text, id: $0.id, when: calendar.dateComponents([.year, .month, .day, .hour, .minute], from: $0.at)) }
+        let doseItems = doses.map { d in
+            (title: "Medication", text: "\(d.name) was due at \(d.dueText) and isn't logged yet.", id: "dose-" + d.id,
+             at: d.due.addingTimeInterval(DoseSchedule.grace))
+        }.filter { $0.at > now }
+        let reminderItems = reminders.filter { !$0.done }
+            .compactMap { r in r.fireDate(calendar: calendar).map { (title: "Reminder", text: r.text, id: "reminder-" + r.id.uuidString, at: $0) } }
+            .filter { $0.at > now }
+        let due = (doseItems + reminderItems).sorted { $0.at < $1.at }.prefix(Self.most)
+            .map { (title: $0.title, text: $0.text, id: $0.id, when: calendar.dateComponents([.year, .month, .day, .hour, .minute], from: $0.at)) }
         let previous = running
         running = Task {
             await previous?.value
@@ -55,11 +76,11 @@ final class ReminderNotifier: NSObject, UNUserNotificationCenterDelegate {
             guard status != .denied, status != .notDetermined else { return }
             for item in due {
                 let content = UNMutableNotificationContent()
-                content.title = "Reminder"
+                content.title = item.title
                 content.body = item.text
                 content.sound = .default
                 let trigger = UNCalendarNotificationTrigger(dateMatching: item.when, repeats: false)
-                try? await center.add(UNNotificationRequest(identifier: "smith-reminder-" + item.id, content: content, trigger: trigger))
+                try? await center.add(UNNotificationRequest(identifier: "smith-" + item.id, content: content, trigger: trigger))
             }
         }
     }

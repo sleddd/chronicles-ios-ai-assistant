@@ -249,7 +249,7 @@ import Testing
         let list = fields(server, 70)["priorities"]?.array ?? []
         #expect(list.map { $0["id"]?.string } == ["p1", "p2"] && list[1]["done"]?.bool == true)
         #expect(try await s.tool("edit_priorities").run(["action": "add", "text": "Pay rent", "explicit": false]).contains("add \"Pay rent\""))
-        #expect(try await s.tool("edit_priorities").run(["action": "done", "item": "deck", "explicit": false]).contains("like you to tick off \"Ship the deck\""))
+        #expect(try await s.tool("edit_priorities").run(["action": "done", "item": "deck", "explicit": false]).contains("The change: tick off \"Ship the deck\""))
     }
 
     @Test func aPriorityIsFoundByIdWhenTheListWasReordered() async throws {

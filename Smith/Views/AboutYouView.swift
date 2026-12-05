@@ -33,11 +33,14 @@ struct AboutYouView: View {
             }
             .padding(.top, 10)
 
-            ForEach(Fact.Category.allCases, id: \.self) { c in
-                let facts = store.aboutYou.facts.filter { $0.category == c && (search.isEmpty || $0.text.localizedCaseInsensitiveContains(search)) }
-                if !facts.isEmpty {
-                    SectionLabel(c.label)
-                    VStack(spacing: 24) { ForEach(facts) { f in factRow(f) } }
+            // In the sections Smith keeps them in: about you first, then his own
+            let shown = store.aboutYou.facts.filter { search.isEmpty || $0.text.localizedCaseInsensitiveContains(search) }
+            ForEach([false, true], id: \.self) { his in
+                let mine = shown.filter { $0.aboutSmith == his }
+                let sections = Array(Set(mine.map(\.sectionName))).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+                ForEach(sections, id: \.self) { section in
+                    SectionLabel(his ? "\(name)'s own · \(section)" : section)
+                    VStack(spacing: 24) { ForEach(mine.filter { $0.sectionName == section }) { f in factRow(f) } }
                 }
             }
             if store.aboutYou.facts.isEmpty {
@@ -57,20 +60,6 @@ struct AboutYouView: View {
                                 .help("Delete this summary").accessibilityLabel("Delete this summary")
                         }.font(Theme.rounded(12, .medium))
                         Text(c.text).font(Theme.rounded(14))
-                    }
-                }
-            }
-
-            if !store.aboutYou.dontLearn.isEmpty {
-                SectionLabel("Won't learn again")
-                // Each can be removed: these words go along with every request, so they're yours to clear
-                ForEach(store.aboutYou.dontLearn) { d in
-                    HStack {
-                        Text(d.marker).font(Theme.rounded(12)).foregroundStyle(Theme.dim)
-                        Spacer()
-                        Button { store.aboutYou.removeDontLearn(d.id) } label: { Image(systemName: "xmark.circle") }
-                            .buttonStyle(.tap).foregroundStyle(Theme.dim)
-                            .accessibilityLabel("Remove \(d.marker)")
                     }
                 }
             }
@@ -100,12 +89,6 @@ struct AboutYouView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(f.text).font(Theme.rounded(14, .regular)).lineSpacing(3)
                 Caption("\(f.sourceLabel), \(f.updatedAt.formatted(.dateTime.day().month(.abbreviated)))", size: 8, color: Theme.faint)
-                if !f.confirmed {
-                    HStack(spacing: 14) {
-                        Button("Keep") { store.aboutYou.confirm(f.id) }.foregroundStyle(Theme.violet)
-                        Button("Not right") { store.aboutYou.delete(f.id) }.foregroundStyle(Theme.dim)
-                    }.buttonStyle(.tap).font(Theme.rounded(12, .medium))
-                }
             }
             Spacer()
             Button { editing = f } label: { Image(systemName: "pencil") }.buttonStyle(.tap).foregroundStyle(Theme.dim)
@@ -117,6 +100,6 @@ struct AboutYouView: View {
         .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .background(.ultraThinMaterial.opacity(0.5), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
-            .stroke(.white.opacity(f.confirmed ? 0.09 : 0.3), style: StrokeStyle(lineWidth: 1, dash: f.confirmed ? [] : [4, 4])))
+            .stroke(.white.opacity(0.09)))
     }
 }

@@ -117,30 +117,29 @@ import Testing
     @Test func editsAreTheTruth() {
         var a = AboutYouStore()
         let f = a.suggest([("Likes hiking", .likes)])[0]
-        #expect(!f.confirmed)
+        #expect(f.confirmed && f.source == .noticed)
         a.edit(f.id, text: "Likes short hikes on Sunday mornings")
         #expect(a.facts[0].confirmed && a.facts[0].source == .editedByYou)
     }
 
-    @Test func deletedFactsStayForgottenAndUndoWorks() {
+    @Test func deleteAndUndo() {
         var a = AboutYouStore()
         let f = a.remember("Drinks coffee after 2pm", category: .routines)
         let gone = a.delete(f.id)!
-        #expect(a.facts.isEmpty && a.dontLearn.count == 1)
-        #expect(a.suggest([("Drinks coffee after 2pm", .routines)]).isEmpty)
+        #expect(a.facts.isEmpty && a.tombstones.count == 1)
         a.undoDelete(gone)
-        #expect(a.facts.count == 1 && a.dontLearn.isEmpty && a.tombstones.isEmpty)
+        #expect(a.facts.count == 1 && a.tombstones.isEmpty)
     }
 
-    @Test func sensitiveOnlyByExplicitRememberAndFading() {
+    @Test func sensitiveOnlyByExplicitRememberAndNothingFades() {
         var a = AboutYouStore()
         #expect(a.suggest([("Has a condition", .sensitive)]).isEmpty)
         a.remember("Has a condition", category: .sensitive)
         #expect(a.facts.count == 1)
         let old = Date(timeIntervalSinceNow: -61 * 86_400)
         _ = a.suggest([("Likes jazz", .likes)], at: old)
-        a.fade()
-        #expect(a.facts.map(\.text) == ["Has a condition"])
+        a.keepAll()
+        #expect(a.facts.map(\.text) == ["Has a condition", "Likes jazz"])
         a.paused = true
         #expect(a.suggest([("Likes tea", .likes)]).isEmpty)
     }

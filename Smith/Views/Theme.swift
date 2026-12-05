@@ -1,4 +1,5 @@
 import SwiftUI
+import SmithCore
 #if os(macOS)
 import AppKit
 #else
@@ -224,12 +225,21 @@ struct GlassCard<Content: View>: View {
 /// A reply as it is read on the screen: the voice cues (*laughs*, *dryly*) are for the voice
 /// to perform, not words to read, so they are left out of the text.
 func emoteText(_ s: String, emote: Color) -> Text {
+    // **bold** keeps its words; a voice cue (*laughs*) is left out; emphasis (*keep*) stays, in italics
     var t = s.replacingOccurrences(of: "**", with: "")
-    t = t.replacingOccurrences(of: #"\*[^*\n]{1,40}\*"#, with: " ", options: .regularExpression)
+    t = Asterisks.map(t, cue: { _ in " " }, emphasis: { "\u{1}\($0)\u{2}" })
     t = t.replacingOccurrences(of: #"[ \t]{2,}"#, with: " ", options: .regularExpression)
     t = t.replacingOccurrences(of: #" +([.,;:!?…])"#, with: "$1", options: .regularExpression)
     t = t.replacingOccurrences(of: #"(?m)^ +"#, with: "", options: .regularExpression)
-    return Text(t.trimmingCharacters(in: .whitespacesAndNewlines))
+    t = t.trimmingCharacters(in: .whitespacesAndNewlines)
+    // The emphasized words, marked above, set in italics
+    var out = Text("")
+    for (i, piece) in t.components(separatedBy: "\u{1}").enumerated() {
+        if i == 0 { out = out + Text(piece); continue }
+        let parts = piece.components(separatedBy: "\u{2}")
+        out = out + Text(parts[0]).italic() + Text(parts.dropFirst().joined(separator: "\u{2}"))
+    }
+    return out
 }
 
 extension View {

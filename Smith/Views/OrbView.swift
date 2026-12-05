@@ -1,4 +1,5 @@
 import SwiftUI
+import SmithCore
 
 /// The talk button, as a little character: a soft round dot with two eyes.
 /// - Idle: it floats and breathes, blinks, and glances about now and then.
@@ -9,6 +10,9 @@ struct OrbView: View {
     enum Mode { case idle, listening, thinking, speaking }
     var mode: Mode
     var size: CGFloat = 112
+    /// A face he is making, and since when (it eases in, holds, and eases out over `OrbFace.duration`).
+    var expression: OrbExpression? = nil
+    var expressionAt: Date = .distantPast
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -28,39 +32,81 @@ struct OrbView: View {
         let resting = reduceMotion || !SceneActivity.shared.isVisible
         TimelineView(.animation(minimumInterval: active ? nil : Self.calmInterval, paused: resting)) { tl in
             let t = reduceMotion ? Self.stillMoment : tl.date.timeIntervalSinceReferenceDate
+            // How far into the face he's making (0: none), and which
+            let face = OrbFace(expression: expression, since: tl.date.timeIntervalSince(expressionAt), reduceMotion: reduceMotion)
+
+            // Bounce. Waiting: a small hop every ten seconds or so, squashing as it lands.
+            // A face: a springy pop as it begins. Speaking: a bounce with the voice.
+            let hopCycle = t.truncatingRemainder(dividingBy: 10.5)
+            let hop: CGFloat = mode == .idle && hopCycle < 0.55 ? CGFloat(sin(hopCycle / 0.55 * .pi)) : 0
+            let landing: CGFloat = mode == .idle && hopCycle >= 0.55 && hopCycle < 0.8 ? CGFloat(sin((hopCycle - 0.55) / 0.25 * .pi)) : 0
+            let since = tl.date.timeIntervalSince(expressionAt)
+            let pop: CGFloat = expression != nil && since >= 0 && since < 0.6 && !reduceMotion
+                ? CGFloat(sin(since / 0.6 * .pi * 2.5) * exp(-since * 5)) : 0
+            let lift = hop * max(size * 0.09, 3) + (mode == .speaking ? loud * max(size * 0.05, 2) : 0)
+                + (mode == .thinking ? CGFloat(sin(t * 3.0)) * max(size * 0.015, 0.8) : 0)
 
             // Breathing: a slow squash and stretch, and a gentle float
             let breath = sin(t * 1.5)
-            let stretchX = 1 + 0.018 * breath + (mode == .speaking ? loud * 0.04 : 0)
+            let stretchX = 1 + 0.018 * breath + (mode == .speaking ? loud * 0.04 : 0) + landing * 0.08 - hop * 0.03 + pop * 0.08
             let stretchY = 1 - 0.018 * breath + (mode == .listening ? 0.03 : 0) + (mode == .speaking ? loud * 0.03 : 0)
-            let float = mode == .idle ? CGFloat(sin(t * 0.9)) * size * 0.025 : 0
+                - landing * 0.08 + hop * 0.04 + pop * 0.08
+            // (At least a point and a half, so it still shows on a small orb beside a bubble)
+            let float: CGFloat = mode == .idle ? CGFloat(sin(t * 0.9)) * max(size * 0.025, 1.5)
+                // Listening: a gentle bob, and a small nod with their voice
+                : mode == .listening ? CGFloat(sin(t * 1.1)) * max(size * 0.012, 0.8) + loud * max(size * 0.03, 1.5) : 0
 
             // A blink every few seconds (two close together now and then)
             let cycle = t.truncatingRemainder(dividingBy: 4.6)
             let blinking = cycle < 0.13 || (cycle > 0.32 && cycle < 0.43 && Int(t / 4.6) % 3 == 0)
-            let lid: CGFloat = blinking ? 0.12 : 1
+            let lid: CGFloat = blinking || face.blinkNow ? 0.12 : 1
+            // Now and then while he waits: a smile in his eyes, squeezed into happy arcs for a moment
+            let smileCycle = t.truncatingRemainder(dividingBy: 19)
+            let eyeSmile = mode == .idle && face.kind == nil && !reduceMotion && smileCycle > 14.6 && smileCycle < 15.8
 
             // Where it is looking
             let glance: CGSize = {
                 switch mode {
                 case .idle:
-                    // Mostly straight ahead; a short look to one side every so often
-                    let g = t.truncatingRemainder(dividingBy: 9)
-                    let x: CGFloat = g > 6.2 && g < 7.4 ? 1 : g > 7.6 && g < 8.4 ? -1 : 0
-                    return CGSize(width: x * size * 0.045, height: 0)
-                case .listening: return CGSize(width: 0, height: -size * 0.01)
-                case .thinking: return CGSize(width: size * 0.05 * CGFloat(cos(t * 2.2)) + size * 0.03, height: -size * 0.055 + size * 0.02 * CGFloat(sin(t * 2.2)))
+                    // Waiting: the eyes wander slowly about (two rhythms, so it never repeats
+                    // exactly), with a quicker look to one side every so often
+                    let wander = 0.6 * sin(t * 0.55) + 0.4 * sin(t * 0.23 + 1.3)
+                    let g = t.truncatingRemainder(dividingBy: 11)
+                    let dart: Double = g > 7.0 && g < 7.9 ? 1 : g > 8.1 && g < 8.8 ? -1 : 0
+                    let x = CGFloat(dart != 0 ? dart : wander) * size * 0.07
+                    let y = CGFloat(0.5 * sin(t * 0.37 + 0.6)) * size * 0.035
+                    return CGSize(width: x, height: y)
+                case .listening:
+                    // Attentive: eyes on them, drifting only a little, lifting slightly as they speak up
+                    let drift = 0.6 * sin(t * 0.5) + 0.4 * sin(t * 0.21 + 2.0)
+                    return CGSize(width: CGFloat(drift) * size * 0.03, height: -size * 0.01 - loud * size * 0.015)
+                case .thinking:
+                    // Scanning: looking up and sweeping side to side, pausing a little at each end
+                    let sweep = sin(t * 1.4)
+                    let eased = sweep * (1.2 - 0.2 * sweep * sweep)
+                    return CGSize(width: CGFloat(eased) * size * 0.08, height: -size * 0.06 + size * 0.015 * CGFloat(sin(t * 2.8)))
                 case .speaking: return .zero
                 }
             }()
-            let eyeScale: CGFloat = mode == .listening ? 1.22 : 1
+            // Where the head points: turned left or right (yaw) and nodding or looking up (pitch), in degrees
+            let head = OrbHead.pose(mode: mode, t: t, loud: loud, scan: mode == .thinking ? glance.width / (size * 0.08) : 0)
+
+            // The head turns a little with the eyes
+            let tilt: Double = mode == .idle || mode == .thinking ? Double(glance.width / size) * 40
+                // Listening: a slow, curious tilt of the head, one way then the other
+                : mode == .listening ? 5 * sin(t * 0.4) : 0
+            // Thinking: the glow brightens and fades slowly
+            let glowPulse = mode == .thinking ? 0.12 * (1 + sin(t * 2.0)) : 0
+            let eyeScale: CGFloat = (mode == .listening ? 1.22 : 1) * face.eyeScale
             let eyeW = size * 0.085 * eyeScale
-            let eyeH = size * 0.15 * eyeScale * lid
+            let eyeH = size * 0.15 * eyeScale * lid * face.eyeOpen
+            // Afraid: a small tremble
+            let tremble = face.kind == .afraid && !reduceMotion ? CGFloat(sin(t * 38)) * size * 0.006 * face.amount : 0
 
             ZStack {
                 // Glow behind
                 Circle()
-                    .fill(RadialGradient(colors: [body2.opacity(active ? 0.5 : 0.32), .clear],
+                    .fill(RadialGradient(colors: [body2.opacity((active ? 0.5 : 0.32) + glowPulse), .clear],
                                          center: .center, startRadius: 4, endRadius: size * 0.95))
                     .frame(width: size * 1.9, height: size * 1.9)
                     .blur(radius: 26)
@@ -83,39 +129,89 @@ struct OrbView: View {
                         .frame(width: size, height: size)
                         .shadow(color: body2.opacity(0.55), radius: size * 0.16)
 
+                    // The face, turned with the head: it moves toward the side he looks to, a little
+                    // foreshortened, and down or up with a nod
+                    ZStack {
+
                     // Cheeks
                     HStack(spacing: size * 0.4) {
                         ForEach(0..<2) { _ in
                             Ellipse().fill(Theme.rose.opacity(0.45)).frame(width: size * 0.13, height: size * 0.075).blur(radius: size * 0.02)
                         }
                     }
+                    .opacity(1 + face.cheekGlow + (eyeSmile ? 0.5 : 0))
                     .offset(x: glance.width * 0.5, y: size * 0.1 + glance.height * 0.5)
 
                     // Eyes, each with a small highlight
                     HStack(spacing: size * 0.2) {
-                        ForEach(0..<2) { _ in
-                            Capsule().fill(Theme.ink.opacity(0.88))
-                                .frame(width: eyeW, height: max(size * 0.02, eyeH))
-                                .overlay(alignment: .top) {
-                                    if !blinking {
-                                        Circle().fill(.white.opacity(0.85)).frame(width: eyeW * 0.36, height: eyeW * 0.36)
-                                            .offset(x: eyeW * 0.14, y: eyeH * 0.14)
+                        ForEach(0..<2) { i in
+                            let winking = face.kind == .wink && i == 1 && face.amount > 0.3
+                            let h = winking ? size * 0.02 : max(size * 0.02, eyeH)
+                            if (face.kind == .laugh && face.amount > 0.4) || eyeSmile {
+                                // Laughing: eyes squeezed into happy arcs
+                                FaceArc(curve: -1).stroke(Theme.ink.opacity(0.88), style: StrokeStyle(lineWidth: max(1, size * 0.03), lineCap: .round))
+                                    .frame(width: eyeW * 1.5, height: size * 0.06)
+                            } else {
+                                Capsule().fill(Theme.ink.opacity(0.88))
+                                    .frame(width: eyeW, height: h)
+                                    .overlay(alignment: .top) {
+                                        if !blinking && !face.blinkNow && !winking {
+                                            Circle().fill(.white.opacity(0.85)).frame(width: eyeW * 0.36, height: eyeW * 0.36)
+                                                .offset(x: eyeW * 0.14, y: eyeH * 0.14)
+                                        }
                                     }
-                                }
+                            }
                         }
                     }
-                    .offset(x: glance.width, y: -size * 0.06 + glance.height)
+                    .offset(x: glance.width + tremble, y: -size * 0.06 + glance.height + face.eyeDrop * size)
 
-                    // A mouth, only while it talks
+                    // Brows: only for a frown, surprise or fear
+                    if let slant = face.browSlant {
+                        HStack(spacing: size * 0.18) {
+                            ForEach(0..<2) { i in
+                                Capsule().fill(Theme.ink.opacity(0.75))
+                                    .frame(width: eyeW * 1.7, height: max(1, size * 0.024))
+                                    .rotationEffect(.degrees(i == 0 ? slant : -slant))
+                            }
+                        }
+                        .opacity(face.amount)
+                        .offset(x: glance.width + tremble, y: -size * 0.06 - eyeH * 0.5 - size * (0.07 + face.browLift) + glance.height)
+                    }
+
+                    // A mouth: while it talks, or for a face
+                    if mode != .speaking, let mouth = face.mouth {
+                        Group {
+                            switch mouth {
+                            case .curve(let c):
+                                FaceArc(curve: c).stroke(Theme.ink.opacity(0.8), style: StrokeStyle(lineWidth: max(1, size * 0.032), lineCap: .round))
+                                    .frame(width: size * 0.2, height: size * 0.07)
+                            case .open:
+                                FaceArc(curve: 1, closed: true).fill(Theme.ink.opacity(0.8))
+                                    .frame(width: size * 0.2, height: size * 0.11)
+                            case .round:
+                                Ellipse().fill(Theme.ink.opacity(0.8)).frame(width: size * 0.09, height: size * 0.11)
+                            case .small:
+                                Ellipse().fill(Theme.ink.opacity(0.8)).frame(width: size * 0.1, height: size * 0.045)
+                            }
+                        }
+                        .opacity(face.amount)
+                        .offset(x: glance.width * 0.6 + tremble, y: size * 0.15)
+                    }
                     if mode == .speaking {
                         let wobble = 0.7 + 0.3 * CGFloat(sin(t * 9))
                         Capsule().fill(Theme.ink.opacity(0.8))
                             .frame(width: size * 0.12, height: max(size * 0.03, size * 0.14 * max(loud, 0.25) * wobble))
                             .offset(y: size * 0.14)
                     }
+                    }
+                    .rotation3DEffect(.degrees(head.yaw * 0.9), axis: (x: 0, y: 1, z: 0), perspective: 0.6)
+                    .rotation3DEffect(.degrees(head.pitch * 0.9), axis: (x: 1, y: 0, z: 0), perspective: 0.6)
+                    .offset(x: CGFloat(head.yaw / 20) * size * 0.11, y: CGFloat(head.pitch / 10) * size * 0.045)
                 }
+                .rotation3DEffect(.degrees(head.yaw * 0.25), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
                 .scaleEffect(x: stretchX, y: stretchY, anchor: .bottom)
-                .offset(y: float)
+                .rotationEffect(.degrees(tilt), anchor: .bottom)
+                .offset(y: float - lift)
             }
         }
         .frame(width: size * 1.95, height: size * 1.95)
@@ -132,7 +228,7 @@ struct TalkOrb: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        OrbView(mode: mode, size: size)
+        OrbView(mode: mode, size: size, expression: app.brain.expression?.kind, expressionAt: app.brain.expression?.at ?? .distantPast)
             .contentShape(Circle())
             .onTapGesture { app.orbTapped() }
             // A button to VoiceOver and the keyboard too: Space or Return talks
@@ -160,5 +256,111 @@ struct TalkOrb: View {
         if app.voice.state == .listening { return "Listening. A pause sends what you said" }
         if app.draftFromVoice, app.hasDraft, !app.brain.isThinking { return "Sends what is in the box" }
         return "Starts listening"
+    }
+}
+
+/// Where a face is at a moment: it eases in, holds, and eases out.
+struct OrbFace {
+    static let duration: TimeInterval = 4
+    enum Mouth { case curve(CGFloat), open, round, small }
+
+    var kind: OrbExpression?
+    /// 0 (no face) to 1 (the full face).
+    var amount: CGFloat = 0
+    var blinkNow = false
+
+    init(expression: OrbExpression?, since t: TimeInterval, reduceMotion: Bool) {
+        guard let expression, t >= 0, t < Self.duration else { return }
+        kind = expression
+        let fade: TimeInterval = 0.25
+        amount = CGFloat(min(1, t / fade, (Self.duration - t) / fade))
+        // A blink as a face: two, close together
+        if expression == .blink { blinkNow = (t > 0.1 && t < 0.25) || (t > 0.45 && t < 0.6) }
+    }
+
+    private func lerp(_ to: CGFloat) -> CGFloat { 1 + (to - 1) * amount }
+    var eyeScale: CGFloat {
+        switch kind { case .surprised: lerp(1.35); case .afraid: lerp(1.25); default: 1 }
+    }
+    /// How open the eyes are (a smile squints them).
+    var eyeOpen: CGFloat {
+        switch kind { case .smile: lerp(0.7); case .wink: lerp(0.8); case .frown: lerp(0.8); default: 1 }
+    }
+    var eyeDrop: CGFloat {
+        switch kind { case .frown: 0.015 * amount; case .smile, .laugh: -0.01 * amount; default: 0 }
+    }
+    /// Degrees each brow turns (the inner ends down for a frown, up for fear); nil: no brows.
+    var browSlant: Double? {
+        switch kind { case .frown: 16; case .afraid: -16; case .surprised: 0; default: nil }
+    }
+    var browLift: CGFloat {
+        switch kind { case .surprised: 0.05 * amount; case .afraid: 0.025 * amount; default: 0 }
+    }
+    var cheekGlow: Double {
+        switch kind { case .smile, .laugh, .wink: 0.6 * Double(amount); default: 0 }
+    }
+    var mouth: Mouth? {
+        guard amount > 0 else { return nil }
+        switch kind {
+        case .smile, .wink: return .curve(1)
+        case .laugh: return .open
+        case .frown: return .curve(-1)
+        case .surprised: return .round
+        case .afraid: return .small
+        default: return nil
+        }
+    }
+}
+
+/// A curve across its box: `curve` 1 bows down (a smile), -1 bows up (a frown, or a happy eye).
+/// `closed`: the curve closed across its top (an open, laughing mouth).
+struct FaceArc: Shape {
+    var curve: CGFloat
+    var closed = false
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        let top = curve > 0 ? r.minY : r.maxY, bottom = curve > 0 ? r.maxY : r.minY
+        p.move(to: CGPoint(x: r.minX, y: top))
+        p.addQuadCurve(to: CGPoint(x: r.maxX, y: top), control: CGPoint(x: r.midX, y: bottom + (bottom - top)))
+        if closed { p.closeSubpath() }
+        return p
+    }
+}
+
+/// Where his head points at a moment: turned left (negative yaw) or right, nodding down
+/// (positive pitch) or looking up. Smooth, and different for each mood.
+enum OrbHead {
+    struct Pose { var yaw: Double; var pitch: Double }
+
+    /// 0 outside the window; rises over the first quarter, holds, falls over the last.
+    static func bump(_ t: Double, start: Double, length: Double) -> Double {
+        let x = (t - start) / length
+        guard x > 0, x < 1 else { return 0 }
+        let edge = 0.25
+        let v = x < edge ? x / edge : x > 1 - edge ? (1 - x) / edge : 1
+        return v * v * (3 - 2 * v)
+    }
+
+    static func pose(mode: OrbView.Mode, t: Double, loud: CGFloat, scan: CGFloat) -> Pose {
+        let l = Double(loud)
+        switch mode {
+        case .idle:
+            // A loose routine while he waits: look left, a nod, look right, a quick glance, look up
+            let g = t.truncatingRemainder(dividingBy: 16)
+            let yaw = -22 * bump(g, start: 1.5, length: 2.4) + 22 * bump(g, start: 7.5, length: 2.4)
+                - 12 * bump(g, start: 11.2, length: 1.0) + 4 * sin(t * 0.3)
+            let nod = bump(g, start: 4.6, length: 1.4) * sin((g - 4.6) / 1.4 * .pi * 4) * 9
+            let up = -10 * bump(g, start: 13, length: 2.2)
+            return Pose(yaw: yaw, pitch: nod + up)
+        case .speaking:
+            // A slow sway as he talks, nodding on the louder words
+            return Pose(yaw: 9 * sin(t * 0.7) + 4 * sin(t * 1.9), pitch: l * 10 * sin(t * 7) + 2 * sin(t * 1.3))
+        case .listening:
+            // Turned toward them, slowly one way and the other, nodding along with their voice
+            return Pose(yaw: 8 * sin(t * 0.35), pitch: l * 7 * sin(t * 5) - 3)
+        case .thinking:
+            // The head follows the scanning eyes, tipped up a little
+            return Pose(yaw: Double(scan) * 14, pitch: -6 + 2 * sin(t * 2.8))
+        }
     }
 }

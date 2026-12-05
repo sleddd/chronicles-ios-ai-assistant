@@ -9,7 +9,10 @@ struct InputBar: View {
     let prompt: String
     var sidePadding: CGFloat = 40
     /// In a chat the orb sits here; on the home screen the large one in the middle is used.
+    /// (Not used for now: in a chat Smith sits beside his current bubble instead.)
     var showsOrb = false
+    /// A mic button in the box (in a chat, where the orb is beside Smith's bubble).
+    var showsMic = false
     let onSend: () -> Void
     @FocusState private var typing: Bool
     /// Shift-Return was pressed: the newline it types is meant, not a send.
@@ -78,6 +81,13 @@ struct InputBar: View {
                 roundButton("stop.fill", Theme.rose, "Stop") { app.stopAll() }.help("Stop (Esc)")
             } else if !listening, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 roundButton("arrow.up", Theme.teal, "Send", action: onSend).help("Send")
+            } else if showsMic {
+                // In a chat Smith sits beside his bubble, not by the box: the mic is here.
+                // While listening, a tap sends what was heard (a pause does too)
+                roundButton(listening ? "arrow.up" : "mic.fill", Theme.violet, listening ? "Send what you said" : "Talk") {
+                    app.orbTapped()
+                }
+                .help(listening ? "Send what you said" : "Talk to \(app.store.settings.name)")
             }
         }
         .padding(.leading, 22).padding(.trailing, 12).padding(.vertical, 11)

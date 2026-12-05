@@ -365,23 +365,45 @@ final class ChroniclesConnection {
 
     @ObservationIgnored private var refreshAgain = false
 
+    /// Before a tool reads: Smith's copy brought up to date. A sync already under way is waited
+    /// for (up to 20 seconds); otherwise one is made unless the last was moments ago.
+    func refreshIfStale(olderThan seconds: TimeInterval = 5) async {
+        guard state == .unlocked, sync != nil else { return }
+        var waited = 0
+        while syncing && waited < 200 && Date().timeIntervalSince(syncStarted) < Self.stuckAfter {
+            try? await Task.sleep(for: .milliseconds(100)); waited += 1
+        }
+        if let last = lastSync, Date().timeIntervalSince(last) < seconds { return }
+        await refresh()
+    }
+
     /// Pulls what changed. Journal entries are summarized on the device as they
     /// arrive (for the digest) and held in memory, for Smith to read and search, until
     /// the next lock.
+    ///
+    /// A sync that hasn't finished after `stuckAfter` seconds is taken to be stuck (a request
+    /// that never came back): a new one goes ahead, and whatever the stuck one brings, if it
+    /// ever finishes, is not kept. Otherwise one stuck sync would stop every later one.
     func refresh() async {
         guard let sync else { return }
-        if syncing { refreshAgain = true; return }
+        if syncing, Date().timeIntervalSince(syncStarted) < Self.stuckAfter { refreshAgain = true; return }
+        syncGeneration += 1
+        let generation = syncGeneration
+        // Still the newest sync (a newer one went ahead if this one was taken to be stuck)
+        var current: Bool { generation == syncGeneration }
         defer {
-            if refreshAgain { refreshAgain = false; Task { await self.refresh() } }
+            if current, refreshAgain { refreshAgain = false; Task { await self.refresh() } }
         }
         syncing = true
+        syncStarted = Date()
         lastAttempt = Date()
-        defer { syncing = false }
+        defer { if current { syncing = false } }
         do {
             let r = try await sync.refresh()
             // Locked (or signed in afresh) while this was under way: nothing from it is kept.
             // Otherwise the account's Anthropic key would be put back in memory after the lock.
-            guard self.sync === sync, state == .unlocked else { return }
+            // Taken to be stuck meanwhile: a newer sync has it in hand.
+            guard current, self.sync === sync, state == .unlocked else { return }
             hiddenTopicIDs = r.hiddenTopicIDs
             hiddenFeatures = r.hiddenFeatures
             if let p = r.sealedPrivacy, p != store.settings.chroniclesPrivacy || store.settings.chroniclesPrivacyAccount != store.settings.chroniclesEmail {
@@ -404,7 +426,7 @@ final class ChroniclesConnection {
                                                             summarizer: OnDeviceJournalSummarizer())
             // Locked, or another account signed in, while the summaries were made: nothing
             // of this account's is put back in memory (or saved under the other's key)
-            guard self.sync === sync, state == .unlocked else { return }
+            guard current, self.sync === sync, state == .unlocked else { return }
             var merged = r.isFullLoad ? [:] : existing
             for rec in updated { merged[rec.id] = rec }
             for id in r.removedJournalIDs { merged[id] = nil }
@@ -432,9 +454,24 @@ final class ChroniclesConnection {
             Self.forgetQuickUnlock()
             lock()
         } catch {
+            guard current else { return }
             lastError = error.localizedDescription
             failedRefreshes += 1
         }
+    }
+
+    static let stuckAfter: TimeInterval = 90
+    @ObservationIgnored private var syncGeneration = 0
+    @ObservationIgnored private var syncStarted = Date.distantPast
+
+    /// For the menu: when Smith last synced, or that the last try failed.
+    var syncStatus: String {
+        if syncing { return "Syncing…" }
+        if let e = lastError { return "Last sync failed: \(e)" }
+        guard let last = lastSync else { return "Not synced yet" }
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = Calendar.current.isDateInToday(last) ? "h:mm a" : "EEE d MMM, h:mm a"
+        return "Synced \(f.string(from: last))"
     }
 
     /// Failed syncs in a row: each makes the loop wait longer before it tries again.

@@ -74,7 +74,7 @@ public struct PlanReviewTool: LocalTool {
     }
     public var name: String { "plan_review" }
     public var description: String {
-        "The whole picture for a stretch of days (default: the next 7), as Chronicles has it (Smith reads it again after every change): each day's events and tasks with ids, deadlines, what is overdue, what they want to do and haven't placed, what is set aside, their goals and milestones, what blocks what, and how full each day is. Use it before planning or rearranging more than one thing."
+        "The whole picture for a stretch of days (default: the next 7), as Chronicles has it: each day's events and tasks with ids, deadlines and habits, their priorities list, what is overdue, what they want to do and haven't placed, what is set aside, their goals and milestones, what blocks what, and how full each day is."
     }
     public var inputSchema: JSONValue {
         ["type": "object", "properties": [
@@ -94,10 +94,19 @@ public struct PlanReviewTool: LocalTool {
         let goals = Dictionary(s.goals.map { ($0.id, $0.title) }, uniquingKeysWith: { a, _ in a })
         let open = s.tasks.filter(\.isOpen)
 
-        func line(_ t: PlanTask) -> String {
+        /// `on`: the day it is listed under. Its scheduled day is named whenever it's another one,
+        /// so a time never reads as being on the day it is listed under.
+        func line(_ t: PlanTask, on day: String? = nil) -> String {
             var bits = [Commitment.of(t).rawValue]
             if t.priority != "none" { bits.append("\(t.priority) priority") }
-            if let time = t.scheduledTime { bits.append(time) } else if let p = t.scheduledPart { bits.append(p) }
+            let when = t.scheduledTime ?? t.scheduledPart
+            if let d = t.scheduledDate, d != day {
+                bits.append("scheduled \(d)" + (when.map { " \($0)" } ?? ""))
+            } else if t.scheduledDate == nil, day != nil {
+                bits.append("not scheduled for a day")
+            } else if let when {
+                bits.append(when)
+            }
             if let d = t.deadline { bits.append("deadline \(d)") }
             if let g = t.goalID.flatMap({ goals[$0] }) { bits.append("goal: \(g)") }
             let blocked = t.blockerWords(in: s.tasks)
@@ -108,11 +117,12 @@ public struct PlanReviewTool: LocalTool {
 
         var out = ["Plan review, \(Day.short(from)) to \(Day.short(to)) (today is \(today)). From Smith's latest read of Chronicles."]
         out.append("Where a thing stands: wanted = no day yet; committed = has a day or a deadline; working on; set aside = backlog or paused; done.")
+        out.append("Under each day: Scheduled = tasks planned for that day; Habits = habits that fall on that day. A task's deadline is not a day it is scheduled for: deadlines in these days are listed after the days.")
+        out.append(PriorityList.text(s.priorities?.items ?? []))
         var load: [(day: String, tasks: Int, minutes: Int)] = []
         for day in days {
             let evs = events(on: day, in: s)
             let tasks = open.filter { $0.scheduledDate == day }
-            let due = open.filter { $0.deadline == day && $0.scheduledDate != day }
             var timed = 0
             var lines: [String] = []
             for e in evs {
@@ -120,10 +130,27 @@ public struct PlanReviewTool: LocalTool {
                 if !e.allDay, let a = minutes(e.startTime), let b = minutes(e.endTime), b > a { when += "–\(e.endTime ?? "")"; timed += b - a }
                 lines.append("  Event: \(e.title) (\(when)\(e.repeatRule != nil ? ", repeats" : ""), id \(e.id))")
             }
-            lines += tasks.map { "  Task: \(line($0))" }
-            lines += due.map { "  Due: \(line($0))" }
+            lines += tasks.map { "  Scheduled: \(line($0, on: day))" }
+            // Habits that fall on that day, with the check-ins so far
+            let habits = s.habits.filter { $0.isActive && $0.isScheduled(on: day) }
+                .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+            if !habits.isEmpty {
+                lines.append("  Habits: " + habits.map { h in
+                    let target = h.targetPeriod == "day" ? max(1, h.targetCount) : 1
+                    let count = h.count(on: day)
+                    let state = count >= target ? "done" : target > 1 ? "\(count) of \(target)" : (day <= today ? "not yet" : "")
+                    return state.isEmpty ? h.name : "\(h.name) (\(state))"
+                }.joined(separator: "; "))
+            }
             load.append((day, tasks.count, timed))
             out.append("\(Day.short(day)) (\(day)):" + (lines.isEmpty ? " nothing planned." : "\n" + lines.joined(separator: "\n")))
+        }
+
+        // Deadlines in this stretch, by deadline (each with the day it is scheduled for, if any)
+        let dueHere = open.filter { t in t.deadline.map { $0 >= from && $0 <= to } ?? false }
+            .sorted { ($0.deadline ?? "", $0.title) < ($1.deadline ?? "", $1.title) }
+        if !dueHere.isEmpty {
+            out.append("Deadlines in these days (\(dueHere.count)):\n" + dueHere.map { "  \(line($0, on: ""))" }.joined(separator: "\n"))
         }
 
         let overdue = open.filter { ($0.scheduledDate.map { $0 < today } ?? false) || ($0.deadline.map { $0 < today } ?? false) }
@@ -153,7 +180,7 @@ public struct PlanReviewTool: LocalTool {
             let free = load.filter { $0.tasks == 0 && $0.minutes == 0 }.map { Day.short($0.day) }
             out.append("Load: \(total) tasks over \(days.count) days. Fullest: \(Day.short(heavy.day)) (\(heavy.tasks) tasks\(heavy.minutes > 0 ? ", \(hoursText(heavy.minutes)) of events" : "")). "
                        + (free.isEmpty ? "No empty days." : "Empty: \(free.joined(separator: ", ")).")
-                       + " Tasks have no time estimates in Chronicles: judge their size from what they are, and ask when it matters.")
+                       + " Tasks have no time estimates in Chronicles.")
         }
         return out.joined(separator: "\n")
     }
@@ -202,7 +229,7 @@ public struct ApplyPlanTool: LocalTool {
     public var changesData: Bool { true }
     public var name: String { "apply_plan" }
     public var description: String {
-        "Change several things in their plan as ONE change: move or reschedule tasks, change their priority or where they stand, move events, and update the roadmap (a goal's or milestone's status and dates). Everything is checked first; if any item can't be done, nothing is changed. Applied together, undone together with undo_change, and recorded in Chronicles (topic \"Smith changes\") with what changed, why, what depended on it and what was left alone. Call plan_review first. With explicit=false nothing is saved and you get the plan back to show them."
+        "Change several things in their plan as ONE change: move or reschedule tasks, change their priority or where they stand, move events, and update the roadmap (a goal's or milestone's status and dates). Everything is checked first; if any item can't be done, nothing is changed. Applied together, undone together with undo_change, and recorded in Chronicles (topic \"Smith changes\") with what changed, why, what depended on it and what was left alone. With explicit=false nothing is saved and the plan comes back as text."
     }
     public var inputSchema: JSONValue {
         ["type": "object", "properties": [
@@ -286,7 +313,6 @@ public struct ApplyPlanTool: LocalTool {
 
         guard input["explicit"]?.bool == true else {
             return "Not done; nothing is saved. This is the plan as it would be applied:\n\(title)\n" + text.joined(separator: "\n")
-                + "\nTell them the plan in your own words and ask. Call again with explicit=true only after they say yes."
         }
         guard let writer = await ctx.writer() else { return "Smith is locked; unlock first." }
 
@@ -390,9 +416,16 @@ public struct ApplyPlanTool: LocalTool {
             said.append(["todo": "back to to-do", "in_progress": "in progress", "done": "done", "set_aside": "set aside (backlog)"][s]! + " (was \(Commitment.of(task).rawValue))")
         }
         guard !set.isEmpty || status != nil else { return .failure(Problem(text: "nothing to change on \"\(task.title)\".")) }
+        // Moved to another day: the deadline moves with it (unless this item sets the deadline)
+        var movedDeadline: String?
+        if set["deadline"] == nil, let d = newDate ?? nil,
+           let moved = ChroniclesShapes.movedDeadline(from: task.scheduledDate, to: d, deadline: task.deadline) {
+            movedDeadline = moved
+            said.append("deadline moved with it to \(Day.short(String(moved.prefix(10))))" + was(task.deadline))
+        }
         // A day after its own deadline is worth saying
         let finalDate = (newDate ?? task.scheduledDate) ?? nil
-        let finalDeadline = set["deadline"]?.string.map { $0.isEmpty ? nil : $0 } ?? task.deadline
+        let finalDeadline = set["deadline"]?.string.map { $0.isEmpty ? nil : $0 } ?? movedDeadline ?? task.deadline
         if let d = finalDate, let dl = finalDeadline, d > dl, newDate != nil || set["deadline"] != nil { said.append("note: that is after its deadline, \(Day.short(dl))") }
         let today = ctx.today
         return .success(Step(entryID: id, label: "Task \"\(task.title)\"", what: said.joined(separator: ", "), why: why, taskID: task.id, newDate: newDate) { [set, status] content, meta in

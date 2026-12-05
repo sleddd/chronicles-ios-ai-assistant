@@ -1,4 +1,5 @@
 import Foundation
+import SmithCore
 import AVFoundation
 
 // Text in and out of speech, and the list of voices: nothing here touches the
@@ -32,8 +33,8 @@ extension VoiceIO {
             "pauses": "short pause", "pause": "short pause", "nods": "", "leans in": "", "raises an eyebrow": "wryly",
         ]
         var out = ""
-        // **bold** is emphasis, not an emote: its words are said
-        let s = s.replacingOccurrences(of: "**", with: "")
+        // **bold** is emphasis, not an emote: its words are said; so is *emphasis* in single asterisks
+        let s = Asterisks.map(s.replacingOccurrences(of: "**", with: ""), cue: { "*\($0)*" }, emphasis: { $0 })
         var rest = Substring(s)
         while let r = rest.range(of: #"\*[^*\n]{1,40}\*"#, options: .regularExpression) {
             out += rest[..<r.lowerBound]
@@ -49,7 +50,8 @@ extension VoiceIO {
     static func speakable(_ s: String) -> String {
         // **bold** keeps its words; an *emote* is on one line (two "* " bullets are not one)
         var t = s.replacingOccurrences(of: "**", with: "")
-        t = t.replacingOccurrences(of: #"\*[^*\n]{1,60}\*"#, with: "", options: .regularExpression)
+        // A voice cue is left out; emphasis keeps its words
+        t = Asterisks.map(t, cue: { _ in "" }, emphasis: { $0 })
         t = t.replacingOccurrences(of: #"[#*_`>]"#, with: "", options: .regularExpression)
         t = t.unicodeScalars.filter { !$0.properties.isEmojiPresentation }.map(String.init).joined()
         return t.trimmingCharacters(in: .whitespacesAndNewlines)

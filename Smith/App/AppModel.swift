@@ -68,6 +68,14 @@ final class AppModel {
         Task { await ReminderNotifier.shared.readPermission() }
         guard chronicles.isUnlocked, store.loaded else { return }
         ReminderNotifier.shared.sync(store.reminders)
+        syncDoseNotifications()
+    }
+
+    /// Doses not logged yet, as notifications for when each would count as missed: after
+    /// each sync with Chronicles (a dose logged there takes its notification away).
+    func syncDoseNotifications() {
+        guard chronicles.isUnlocked, store.loaded else { return }
+        ReminderNotifier.shared.syncDoses(brain.doseAlertsPossible ? store.snapshot.map { DoseSchedule.upcoming($0) } ?? [] : [])
     }
 
     /// One-time corrections to saved settings. Run at launch, and again if the saved
@@ -228,13 +236,9 @@ final class AppModel {
         }
         showChat = true
         await brain.send(t, spoken: true)
-        if brain.conversationMode {
-            voice.whenDoneSpeaking { [weak self] in
-                // Already listening (they cut in), or another reply is on its way: leave it be
-                guard let self, self.voice.state != .listening, !self.brain.isThinking else { return }
-                self.listenOnce()
-            }
-        }
+        // The microphone doesn't open again by itself after his reply: it waits for the
+        // mic button or the orb, so it is on only when they choose
+        brain.conversationMode = false
     }
 
     static func isGoodbye(_ t: String) -> Bool {
@@ -296,8 +300,12 @@ final class AppModel {
         showChat = false
     }
 
+    /// Off for now (4 December 2026), with the other assistant features: Smith is given no
+    /// briefing tool, so there is nothing to brief with. Set back to `true` to bring it back.
+    static let briefingAvailable = false
+
     func morningBriefing() {
-        guard chronicles.isUnlocked else { return }
+        guard Self.briefingAvailable, chronicles.isUnlocked else { return }
         showChat = true
         Task { await brain.briefing() }
     }

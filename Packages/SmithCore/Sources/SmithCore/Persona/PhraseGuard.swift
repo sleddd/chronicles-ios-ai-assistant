@@ -10,9 +10,9 @@ public enum BannedPhrases {
         "got it", "ha", "haha", "hahaha", "my bad", "gotcha", "I got it", "nah", "yeah", "noted",
         "understood", "I hear you", "still here", "I am available", "I am here", "I'm here",
         "fair enough", "okay, okay", "I know, I know", "ok, ok", "right back at you", "fair",
-        "you're right", "my apologies", "apologies", "I know", "that is real", "that's real",
+        "you're right", "my apologies", "apologies", "that is real", "that's real",
         "the loss is real", "sit with", "just be here", "I'm here for you", "lovely", "wonderful",
-        "there it is", "there she is",
+        "there it is", "there she is", "I'm rooting for yyou",
     ]
 
     /// Smith's own additions.
@@ -131,5 +131,41 @@ public struct PhraseGuard: Sendable {
             previous = ch
         }
         return out
+    }
+}
+
+/// Text in asterisks is one of two things: a voice cue (*laughs*, *warmly*, *whispers*), which
+/// a voice performs and the screen leaves out, or emphasis (*keep*, *so* good), whose words
+/// are part of the sentence and must stay. Told apart by the words.
+public enum Asterisks {
+    /// Words a cue starts with: a sound, a tone of voice, or a gesture.
+    static let cueStarts = [
+        "laugh", "chuckl", "giggl", "sigh", "gasp", "smil", "grin", "wink", "nod", "shrug", "smirk", "wince", "beam",
+        "pause", "clears", "whisper", "warm", "soft", "gentl", "excit", "curious", "amus", "teas", "deadpan", "sarcas",
+        "playful", "wry", "dry", "quiet", "cheer", "grumbl", "exasperat", "hum", "yawn", "snort", "cough", "groan",
+        "breath", "sniff", "lean", "raises", "rolls", "tilts", "frown", "scoff", "mutter", "murmur", "blink", "stretch",
+        "snicker", "hesitat", "thought", "sheepish", "mock", "dramatic", "fond", "light", "brightly", "happily", "sadly",
+    ]
+
+    /// Whether the words inside a pair of asterisks are a voice cue rather than emphasis.
+    public static func isCue(_ inner: String) -> Bool {
+        let first = inner.trimmingCharacters(in: .whitespaces).lowercased()
+            .split(whereSeparator: { !$0.isLetter }).first.map(String.init) ?? ""
+        return !first.isEmpty && cueStarts.contains { first.hasPrefix($0) }
+    }
+
+    static let pair = try! NSRegularExpression(pattern: #"\*([^*\n]{1,40})\*"#)
+
+    /// Each *…* in the text: cues replaced by `cue(inner)`, emphasis by `emphasis(inner)`.
+    public static func map(_ text: String, cue: (String) -> String, emphasis: (String) -> String) -> String {
+        let ns = text as NSString
+        var out = "", last = 0
+        for m in pair.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            out += ns.substring(with: NSRange(location: last, length: m.range.location - last))
+            let inner = ns.substring(with: m.range(at: 1))
+            out += isCue(inner) ? cue(inner) : emphasis(inner)
+            last = m.range.location + m.range.length
+        }
+        return out + ns.substring(from: last)
     }
 }

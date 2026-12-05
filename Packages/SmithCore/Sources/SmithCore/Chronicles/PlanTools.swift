@@ -80,7 +80,7 @@ public struct EditTaskTool: LocalTool {
     public var changesData: Bool { true }
     public var name: String { "edit_task" }
     public var description: String {
-        "Change a Chronicles task: move or reschedule it (date, time, part of the day), or change its title, deadline, priority, goal or type. Set only what they asked to change; \"none\" clears a field. For status use set_task_status."
+        "Change a Chronicles task: move or reschedule it (date, time, part of the day), or change its title, deadline, priority, goal or type. Fields left out stay as they are; \"none\" clears a field. For status use set_task_status."
     }
     public var inputSchema: JSONValue {
         ["type": "object", "properties": [
@@ -122,6 +122,10 @@ public struct EditTaskTool: LocalTool {
             else { return "\(key) must be HH:MM (24-hour)." }
         }
         if timeWithoutDay(set) { return "A time needs a day: give the date it's planned for, or leave the date as it is." }
+        if set["deadline"] == nil, let d = set["scheduledDate"]?.string, !d.isEmpty,
+           let moved = ChroniclesShapes.movedDeadline(from: task.scheduledDate, to: d, deadline: task.deadline) {
+            said.append("deadline moved with it to \(Day.short(String(moved.prefix(10)))) (was \(Day.short(String((task.deadline ?? "").prefix(10)))))")
+        }
         if let p = input["part"]?.string {
             guard let part = partOfDay(p) else { return "part must be morning, noon, night, all_day or none." }
             set.merge(part.fields) { _, new in new }; said.append(part.said)
@@ -174,7 +178,7 @@ public struct DeleteTaskTool: LocalTool {
     public var changesData: Bool { true }
     public var name: String { "delete_task" }
     public var description: String {
-        "Delete a Chronicles task. Chronicles keeps a copy they can put back for two weeks, and Undo works for two minutes. Tasks only: never anything else."
+        "Delete a Chronicles task. Chronicles keeps a copy they can put back for two weeks, and Undo works for two minutes. Tasks only."
     }
     public var inputSchema: JSONValue {
         ["type": "object", "properties": [
@@ -423,7 +427,7 @@ public struct EditEventTool: LocalTool {
     public var changesData: Bool { true }
     public var name: String { "edit_event" }
     public var description: String {
-        "Move or change an event or meeting in their Chronicles calendar: its title, day, start and end time, all-day or not, or place. Set only what they asked to change."
+        "Move or change an event or meeting in their Chronicles calendar: its title, day, start and end time, all-day or not, or place. Fields left out stay as they are."
     }
     public var inputSchema: JSONValue {
         ["type": "object", "properties": [
@@ -492,7 +496,7 @@ public struct EditEventTool: LocalTool {
         }
         guard !set.isEmpty else { return "Nothing to change on \"\(ev.title)\"." }
         if ev.repeatRule != nil, input["whole_series"]?.bool != true {
-            return "Not done. \"\(ev.title)\" repeats, and this would change every time it repeats. Ask whether they mean the whole series; only call again with whole_series=true after they say yes. Changing just one day is done in Chronicles."
+            return "Not done. \"\(ev.title)\" repeats, and this would change every time it repeats. whole_series=true changes the whole series. Changing just one day is done in Chronicles."
         }
         let what = said.joined(separator: ", ")
         guard input["explicit"]?.bool == true else { return askFirst("change \"\(ev.title)\" (\(what))") }

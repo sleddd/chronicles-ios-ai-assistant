@@ -8,6 +8,14 @@ enum ChatBubbleStyle {
     static let edge = Color.white.opacity(0.09)
     /// How far the rows of icons under a bubble sit in from its outer edge.
     static let rowInset: CGFloat = 22
+    /// Smith himself (the orb) beside his current bubble, and the room kept for him by every
+    /// one of his bubbles, so they line up whether he is beside them or not.
+    static let orbSize: CGFloat = 30
+    static let orbGutter: CGFloat = 44
+    /// Emoji, in a reply or as a reaction, softened to sit with the dark glass rather than glare.
+    /// (Applied to whole bubbles: their text is white, so only the emoji change.)
+    static let emojiSaturation: Double = 0.55
+    static let emojiOpacity: Double = 0.85
 
     static func shape(mine: Bool) -> UnevenRoundedRectangle {
         let round: CGFloat = 24, tail: CGFloat = 6
@@ -60,10 +68,12 @@ struct ChatView: View {
                     VStack(alignment: .leading, spacing: 16) {
                         ForEach(brain.lines) { line in row(line).id(line.id) }
                         // Thinking: shown until his first words arrive, and again whenever he is using a tool
-                        if brain.isThinking, brain.workingOn != nil || brain.latestReplyID == nil {
+                        if thinkingShown {
+                            // At the left edge, where he sits beside a reply; shown in place, with no
+                            // animation (one under way, the scroll's, would slide it in)
                             ThinkingBubble(doing: brain.workingOn)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .transition(.opacity)
+                                .transaction { $0.animation = nil }
                         }
                         Color.clear.frame(height: 1).id("bottom")
                     }
@@ -78,6 +88,26 @@ struct ChatView: View {
                 .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
             }
         }
+    }
+
+    /// Emoji for reacting to one of Smith's messages, and a way to take a reaction back.
+    static let reactions = ["❤️", "😂", "👍", "😮", "😢", "🙏", "🔥", "👎"]
+
+    @ViewBuilder private func reactionMenu(_ line: ChatLine) -> some View {
+        ForEach(Self.reactions, id: \.self) { e in
+            Button { app.brain.react(to: line.id, with: line.reaction == e ? nil : e) } label: {
+                Text(line.reaction == e ? "\(e)  ✓" : e)
+            }
+        }
+        if line.reaction != nil {
+            Divider()
+            Button("Remove reaction") { app.brain.react(to: line.id, with: nil) }
+        }
+    }
+
+    /// Thinking: shown until his first words arrive, and again whenever he is using a tool.
+    private var thinkingShown: Bool {
+        app.brain.isThinking && (app.brain.workingOn != nil || app.brain.latestReplyID == nil)
     }
 
     private func startRewrite(_ text: String) {
@@ -118,6 +148,14 @@ struct ChatView: View {
                             .lineSpacing(6).textSelection(.enabled)
                             .padding(.horizontal, 22).padding(.vertical, 18)
                             .glassBubble()
+                            // Smith's reaction, on the bubble's top corner like one on a text message
+                            .overlay(alignment: .topLeading) {
+                                if let r = line.reaction {
+                                    ReactionBadge(emoji: r).offset(x: -12, y: -16)
+                                        .transition(.scale(scale: 0.3).combined(with: .opacity))
+                                }
+                            }
+                            .animation(.spring(response: 0.35, dampingFraction: 0.6), value: line.reaction)
                     }
                 }
                 if rewriting {
@@ -160,12 +198,29 @@ struct ChatView: View {
             // The same see-through bubble as theirs, no point; emotes in soft italics
             // (a little room between the bubble and the hear / regenerate row under it)
             VStack(alignment: .leading, spacing: 12) {
-                HStack {
+                HStack(alignment: .bottom, spacing: 0) {
+                    // He sits beside his current bubble only (and beside the thinking bubble
+                    // instead, while that shows); the others keep his place empty
+                    if line.id == app.brain.latestReplyID && !thinkingShown {
+                        SmithBeside()
+                    } else {
+                        Color.clear.frame(width: ChatBubbleStyle.orbGutter, height: 1)
+                    }
                     emoteText(line.text, emote: Theme.dim)
                         .font(Theme.rounded(17)).foregroundStyle(Theme.soft).lineSpacing(7).textSelection(.enabled)
+                        .saturation(ChatBubbleStyle.emojiSaturation)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 22).padding(.vertical, 20)
                         .glassBubble(dark: true)
+                        // Their reaction, on the bubble's top corner like one on a text message
+                        .overlay(alignment: .topTrailing) {
+                            if let r = line.reaction {
+                                ReactionBadge(emoji: r).offset(x: 12, y: -16)
+                                    .transition(.scale(scale: 0.3).combined(with: .opacity))
+                            }
+                        }
+                        .animation(.spring(response: 0.35, dampingFraction: 0.6), value: line.reaction)
+                        .contextMenu { reactionMenu(line) }
                         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { bubbleWidths[line.id] = $0 }
                     Spacer(minLength: 40)
                 }
@@ -174,6 +229,13 @@ struct ChatView: View {
                 let isLatest = line.id == app.brain.latestReplyID
                 let controls = HStack(spacing: 18) {
                     CopyButton(text: line.text, compact: true, what: "Copy")
+                    // React with an emoji, as to a text message; he hears of it with their next message
+                    Menu { reactionMenu(line) } label: {
+                        Image(systemName: line.reaction == nil ? "face.smiling" : "face.smiling.inverse")
+                            .frame(width: 20, height: 16).contentShape(Rectangle())
+                    }
+                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                    .help("React").accessibilityLabel("React")
                     HearButton(busy: mine && app.voice.state == .speaking, loading: mine && app.voice.preparing, compact: true) {
                         replayingID = line.id
                         app.voice.preview(app.smithSpeaker, text: line.text)
@@ -211,7 +273,7 @@ struct ChatView: View {
                     }
                 }
                 .frame(width: rowWidth, alignment: .leading)
-                .padding(.leading, ChatBubbleStyle.rowInset)
+                .padding(.leading, ChatBubbleStyle.orbGutter + ChatBubbleStyle.rowInset)
             }
             // Room under the hear / regenerate row before the next bubble
             .padding(.bottom, 14)
@@ -225,8 +287,35 @@ struct ChatView: View {
     }
 }
 
-/// Where Smith's reply will be, while he is still thinking: three dots that rise and fall
-/// in turn, what he is doing, and (once it has been a while) how long it has been.
+/// Smith beside his bubble: the orb, small, doing what he is doing (thinking, speaking,
+/// listening). A tap talks to him, as the orb on the home screen does.
+struct SmithBeside: View {
+    var body: some View {
+        TalkOrb(size: ChatBubbleStyle.orbSize)
+            // The orb draws its glow beyond its size: held to its place beside the bubble
+            .frame(width: ChatBubbleStyle.orbSize + 4, height: ChatBubbleStyle.orbSize + 4)
+            .frame(width: ChatBubbleStyle.orbGutter, alignment: .leading)
+            .padding(.bottom, 2)
+    }
+}
+
+/// An emoji reaction on a message: a small dark glass disc on the bubble's corner.
+struct ReactionBadge: View {
+    let emoji: String
+    var body: some View {
+        Text(emoji).font(.system(size: 17))
+            .saturation(ChatBubbleStyle.emojiSaturation).opacity(ChatBubbleStyle.emojiOpacity)
+            .frame(width: 32, height: 32)
+            .background(Color.black.opacity(0.45), in: Circle())
+            .background(.ultraThinMaterial.opacity(0.6), in: Circle())
+            .overlay(Circle().stroke(Color.white.opacity(0.12)))
+            .shadow(color: .black.opacity(0.25), radius: 4, y: 2)
+            .accessibilityLabel("Reacted with \(emoji)")
+    }
+}
+
+/// Where Smith's reply will be, while he is still thinking: three dots that rise and fall in
+/// turn, what he is doing, and (once it has been a while) how long it has been.
 struct ThinkingBubble: View {
     /// The tool he is using, in words; nil while he is simply thinking.
     let doing: String?
@@ -234,24 +323,26 @@ struct ThinkingBubble: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 20, paused: reduceMotion)) { tl in
-            let t = tl.date.timeIntervalSince(began)
-            HStack(spacing: 12) {
-                HStack(spacing: 5) {
-                    ForEach(0..<3, id: \.self) { i in
-                        // Each dot a third of a beat behind the one before
-                        let wave = reduceMotion ? 0.5 : (sin(t * 4.2 - Double(i) * 0.9) + 1) / 2
-                        Circle().fill(Theme.teal.opacity(0.35 + 0.65 * wave))
-                            .frame(width: 7, height: 7)
-                            .offset(y: -3 * wave)
+        HStack(spacing: 10) {
+            TimelineView(.animation(minimumInterval: 1 / 20, paused: reduceMotion)) { tl in
+                let t = tl.date.timeIntervalSince(began)
+                HStack(spacing: 8) {
+                    HStack(spacing: 4) {
+                        ForEach(0..<3, id: \.self) { i in
+                            // Each dot a third of a beat behind the one before
+                            let wave = reduceMotion ? 0.5 : (sin(t * 4.2 - Double(i) * 0.9) + 1) / 2
+                            Circle().fill(Theme.teal.opacity(0.35 + 0.65 * wave))
+                                .frame(width: 5, height: 5)
+                                .offset(y: -2.5 * wave)
+                        }
                     }
+                    Text(label(seconds: Int(t))).font(Theme.rounded(14)).foregroundStyle(Theme.dim)
+                        .monospacedDigit().contentTransition(.numericText())
                 }
-                Text(label(seconds: Int(t))).font(Theme.rounded(14)).foregroundStyle(Theme.dim)
-                    .monospacedDigit().contentTransition(.numericText())
             }
-            .padding(.horizontal, 22).padding(.vertical, 18)
-            .glassBubble(dark: true)
         }
+        .padding(.horizontal, 22).padding(.vertical, 18)
+        .glassBubble(dark: true)
         .onAppear { began = Date() }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(doing ?? "Thinking")

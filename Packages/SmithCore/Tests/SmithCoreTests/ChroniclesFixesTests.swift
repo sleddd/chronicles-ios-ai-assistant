@@ -193,7 +193,7 @@ import Testing
     @Test func mediaIsAddedOnceAndOnlyWhenAsked() async throws {
         let server = try seededServer()
         let tools = try await actions(server)
-        #expect(try await run(tools, "add_media", ["title": "Piranesi", "type": "book", "explicit": false]).contains("ask first"))
+        #expect(try await run(tools, "add_media", ["title": "Piranesi", "type": "book", "explicit": false]).contains("explicit was false"))
         #expect(try await run(tools, "add_media", ["title": "Piranesi", "type": "podcast", "explicit": true]).contains("type must be"))
         #expect(server.created.isEmpty)
         let said = try await run(tools, "add_media", ["title": "Piranesi", "type": "book", "creator": "Susanna Clarke", "year": "2020",

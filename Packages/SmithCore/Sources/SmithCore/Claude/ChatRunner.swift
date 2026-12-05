@@ -75,14 +75,22 @@ public struct ChatRunner: Sendable {
     public let phraseGuard: PhraseGuard
     /// Stop a runaway tool loop.
     public var maxRounds = 8
+    /// When set, only these of `tools` are offered, and the set can grow between steps
+    /// (`more_tools`). nil: every tool is offered.
+    public var exposure: ToolExposure?
 
     public init(transport: ClaudeTransport, tools: [LocalTool], phraseGuard: PhraseGuard = PhraseGuard()) {
         self.transport = transport; self.tools = tools; self.phraseGuard = phraseGuard
     }
 
     public func toolDefinitions(webSearch: Bool) -> [JSONValue] {
+        if let exposure {
+            let names = exposure.current
+            return tools.filter { names.contains($0.name) }.sorted { $0.name < $1.name }.map(\.definition)
+                + (webSearch && exposure.webSearch ? [webSearchTool] : [])
+        }
         // Sorted by name so the tool list is byte-identical each request (cache prefix).
-        tools.sorted { $0.name < $1.name }.map(\.definition) + (webSearch ? [webSearchTool] : [])
+        return tools.sorted { $0.name < $1.name }.map(\.definition) + (webSearch ? [webSearchTool] : [])
     }
 
     /// Said in place of an answer the AI declined to give.
@@ -144,6 +152,8 @@ public struct ChatRunner: Sendable {
         }
 
         for _ in 0..<maxRounds {
+            // A group asked for in the step before is offered from this one on
+            if exposure != nil { request.tools = toolDefinitions(webSearch: true) }
             var acc = StreamAccumulator()
             do {
                 for try await e in transport.stream(request) {
@@ -179,7 +189,7 @@ public struct ChatRunner: Sendable {
                         results.append(toolResult(id, "The tool input was incomplete or not valid JSON. Try again.", error: true))
                         continue
                     }
-                    guard let tool = tools.first(where: { $0.name == name }) else {
+                    guard let tool = tools.first(where: { $0.name == name }), exposure?.contains(name) ?? true else {
                         results.append(toolResult(id, "No tool named \(name).", error: true))
                         continue
                     }

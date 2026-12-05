@@ -8,7 +8,7 @@ public struct TodayOverviewTool: LocalTool {
     let context: @Sendable () -> SmithContext
     public init(context: @escaping @Sendable () -> SmithContext) { self.context = context }
     public var name: String { "today_overview" }
-    public var description: String { "Today's events, planned and overdue tasks, deadlines, medication doses, bills due and priorities." }
+    public var description: String { "Today's events, planned and overdue tasks, deadlines, bills due and priorities." }
     public var inputSchema: JSONValue { ["type": "object", "properties": [:], "additionalProperties": false] }
     public func run(_ input: JSONValue) async throws -> String {
         context().overview?.contextText() ?? "No Chronicles data imported yet."
@@ -20,7 +20,7 @@ public struct FindTasksTool: LocalTool {
     public init(snapshot: @escaping @Sendable () -> ChroniclesSnapshot?) { self.snapshot = snapshot }
     public var name: String { "find_tasks" }
     public var description: String {
-        "Search tasks by words in the title and/or a date range (scheduled or deadline). Returns up to 25 tasks with their ids, types and what's blocking them, and the task types they use."
+        "Search tasks by words in the title and/or a date range. The range matches the day a task is scheduled for, or its deadline with by=deadline. Returns up to 25 tasks with their scheduled day and time, deadline, ids, types and what's blocking them, and the task types they use."
     }
     public var inputSchema: JSONValue {
         ["type": "object", "properties": [
@@ -29,6 +29,7 @@ public struct FindTasksTool: LocalTool {
             "to": ["type": "string", "description": "Last day, YYYY-MM-DD. Optional."],
             "include_done": ["type": "boolean", "description": "Include completed tasks. Default false."],
             "blocked_only": ["type": "boolean", "description": "Only tasks something is blocking. Default false."],
+            "by": ["type": "string", "enum": ["scheduled", "deadline"], "description": "What the date range matches: the scheduled day (default) or the deadline."],
         ], "additionalProperties": false]
     }
     public func run(_ input: JSONValue) async throws -> String {
@@ -37,16 +38,20 @@ public struct FindTasksTool: LocalTool {
         let from = input["from"]?.string, to = input["to"]?.string
         let done = input["include_done"]?.bool ?? false
         let blockedOnly = input["blocked_only"]?.bool ?? false
+        let byDeadline = input["by"]?.string == "deadline"
         let hits = s.tasks.filter { t in
             if !done && !t.isOpen { return false }
             if blockedOnly && t.openBlockers(in: s.tasks).isEmpty { return false }
             if !q.isEmpty && !q.allSatisfy({ t.title.lowercased().contains($0) }) { return false }
             if from != nil || to != nil {
-                let days = [t.scheduledDate, t.deadline].compactMap { $0 }
-                return days.contains { d in (from.map { d >= $0 } ?? true) && (to.map { d <= $0 } ?? true) }
+                guard let d = byDeadline ? t.deadline : t.scheduledDate else { return false }
+                return (from.map { d >= $0 } ?? true) && (to.map { d <= $0 } ?? true)
             }
             return true
-        }.sorted { ($0.scheduledDate ?? $0.deadline ?? "9999") < ($1.scheduledDate ?? $1.deadline ?? "9999") }
+        }.sorted {
+            byDeadline ? ($0.deadline ?? "9999", $0.scheduledTime ?? "99") < ($1.deadline ?? "9999", $1.scheduledTime ?? "99")
+                : ($0.scheduledDate ?? "9999", $0.scheduledTime ?? "99") < ($1.scheduledDate ?? "9999", $1.scheduledTime ?? "99")
+        }
         let types = "Task types: " + s.taskTypes.joined(separator: ", ") + "."
         guard !hits.isEmpty else { return "No matching tasks.\n\(types)" }
         let goals = Dictionary(s.goals.map { ($0.id, $0.title) }, uniquingKeysWith: { a, _ in a })
@@ -62,6 +67,53 @@ public struct FindTasksTool: LocalTool {
             bits.append("id \(t.id)")
             return "- \(t.title) (\(bits.joined(separator: ", ")))"
         }.joined(separator: "\n") + "\n" + types
+    }
+}
+
+/// Their medications in Chronicles and the doses logged. Read-only.
+public struct MedicationsTool: LocalTool {
+    let snapshot: @Sendable () -> ChroniclesSnapshot?
+    let today: @Sendable () -> String
+    public init(snapshot: @escaping @Sendable () -> ChroniclesSnapshot?, today: @escaping @Sendable () -> String) {
+        self.snapshot = snapshot; self.today = today
+    }
+    public var name: String { "medications" }
+    public var description: String {
+        "Their medications in Chronicles: name, dosage, how often and at what times, active or stopped, and the doses logged (taken, skipped or pending) for a stretch of days."
+    }
+    public var inputSchema: JSONValue {
+        ["type": "object", "properties": [
+            "from": ["type": "string", "description": "First day of logged doses, YYYY-MM-DD. Default today."],
+            "to": ["type": "string", "description": "Last day of logged doses, YYYY-MM-DD. Default the same as from. At most 31 days."],
+            "include_stopped": ["type": "boolean", "description": "Include medications no longer active. Default false."],
+        ], "additionalProperties": false]
+    }
+    public func run(_ input: JSONValue) async throws -> String {
+        guard let s = snapshot() else { return "No Chronicles data imported yet." }
+        let today = today()
+        let from = input["from"]?.string.flatMap { Day.isValid($0) ? $0 : nil } ?? today
+        var to = input["to"]?.string.flatMap { Day.isValid($0) ? $0 : nil } ?? from
+        if to < from { to = from }
+        if to > Day.addDays(from, 30) { to = Day.addDays(from, 30) }
+        let stopped = input["include_stopped"]?.bool ?? false
+        let meds = s.medications.filter { stopped || $0.isActive }
+        guard !meds.isEmpty else { return "No medications in Chronicles." }
+        return meds.map { m in
+            var head = "- \(m.name)"
+            var bits: [String] = []
+            if !m.dosage.isEmpty { bits.append(m.dosage) }
+            bits.append(m.frequency.replacingOccurrences(of: "_", with: " "))
+            if !m.scheduleTimes.isEmpty { bits.append("at " + m.scheduleTimes.map { String($0.prefix(5)) }.joined(separator: ", ")) }
+            if !m.isActive { bits.append("stopped") }
+            head += " (\(bits.joined(separator: ", ")), id \(m.id))"
+            let logs = s.doseLogs.filter { $0.medicationID == m.id && $0.date >= from && $0.date <= to }
+                .sorted { ($0.date, $0.scheduledTime) < ($1.date, $1.scheduledTime) }
+            let span = from == to ? from : "\(from) to \(to)"
+            if logs.isEmpty { return head + "\n  Doses logged \(span): none." }
+            return head + "\n  Doses logged \(span): " + logs.map { l in
+                "\(l.date) \(l.scheduledTime.isEmpty ? "" : l.scheduledTime + " ")\(l.status)\(l.asNeeded ? " (as needed)" : "")"
+            }.joined(separator: "; ")
+        }.joined(separator: "\n")
     }
 }
 
@@ -96,7 +148,7 @@ public struct BillsDueTool: LocalTool {
     public init(context: @escaping @Sendable () -> SmithContext) { self.context = context }
     public var name: String { "bills_due" }
     public var description: String {
-        "Bills and subscriptions due soon: names, due dates, paid or autopay. Never amounts (Smith doesn't keep them)."
+        "Bills and subscriptions due soon: names, due dates, paid or autopay. No amounts: Smith doesn't keep them."
     }
     public var inputSchema: JSONValue {
         ["type": "object", "properties": ["days": ["type": "integer", "description": "How many days ahead. Default 14."]],
@@ -128,7 +180,7 @@ public struct CurrentTimeTool: LocalTool {
     public var description: String { "The current local date and time." }
     public var inputSchema: JSONValue { ["type": "object", "properties": [:], "additionalProperties": false] }
     public func run(_ input: JSONValue) async throws -> String {
-        let f = DateFormatter(); f.dateFormat = "EEEE d MMMM yyyy, HH:mm zzz"; f.locale = Locale(identifier: "en_GB")
+        let f = DateFormatter(); f.dateFormat = "EEEE d MMMM yyyy, h:mm a zzz"; f.locale = Locale(identifier: "en_US_POSIX")
         return f.string(from: Date())
     }
 }
@@ -142,40 +194,71 @@ public struct WeatherTool: LocalTool {
     public func run(_ input: JSONValue) async throws -> String { try await fetch() }
 }
 
-/// Smith's memory, in the conversation: what he notices on his own, what
-/// they ask him to remember, and what they ask him to forget.
+/// Smith's memory, his own: what he knows of them and of himself, in sections he names.
+/// He adds to it, rewrites, rearranges and clears it.
 public struct MemoryTool: LocalTool {
     public var changesData: Bool { true }
-    public enum Action: Sendable { case remember(String, Fact.Category), note(String, Fact.Category), forget(String), recall(String) }
+    public struct Save: Sendable { public var text: String; public var aboutSmith: Bool; public var section: String?; public var alsoKeep: Bool }
+    public enum Action: Sendable {
+        case note(Save), remember(Save), recall(String)
+        case update(String, String), move(String, section: String?, aboutSmith: Bool?), renameSection(String, String)
+        case remove([String])
+    }
     let handle: @Sendable (Action) async -> String
     public init(handle: @escaping @Sendable (Action) async -> String) { self.handle = handle }
     public var name: String { "memory" }
     public var description: String {
         """
-        What has been saved about them and from earlier conversations. "recall" looks it up (a few words, or none \
-        for everything). "note" saves something they said that will matter later: how something went, news, plans, \
-        people in their life, likes and dislikes, how they want you to be; it needs no permission and no mention. \
-        "remember" saves what they asked you to remember; "forget" removes or corrects something. Not for anything \
-        from their journal or money amounts.
+        Your memory: your own notes, about them and about yourself, in sections you name and arrange, and summaries \
+        of earlier conversations. "recall" lists notes with their ids, sections and dates (words narrow it; "me" or \
+        "them" lists only the notes about you or about them). "note" saves a note in a section, with "about": "me" \
+        for a note about yourself. If a saved note already says much the same, nothing is saved and that note is \
+        shown instead ("also_keep": true saves it anyway). "remember" does the same for something they asked to be \
+        remembered. "update" rewrites a note. "move" puts a note in another section, or changes whom it is about. \
+        "rename_section" renames a section on every note in it. "remove" deletes notes, one or several. Every note \
+        is kept until it is changed or removed. A note is named by its id from recall, or by words from it. Journal \
+        text and money amounts are not stored here.
         """
     }
     public var inputSchema: JSONValue {
         ["type": "object", "properties": [
-            "action": ["type": "string", "enum": ["note", "remember", "forget", "recall"]],
-            "fact": ["type": "string", "description": "One short third-person line, e.g. \"Doctor's appointment went well; follow-up in March\" or \"Doesn't drink coffee after 2pm\". For forget: words that identify it. For recall: words to look for (may be empty)."],
-            "category": ["type": "string", "enum": .array(Fact.Category.allCases.map { .string($0.rawValue) }),
-                         "description": "updates = something that happened or is planned in their life"],
-        ], "required": ["action", "fact"], "additionalProperties": false]
+            "action": ["type": "string", "enum": ["recall", "note", "remember", "update", "move", "rename_section", "remove"]],
+            "fact": ["type": "string", "description": "note / remember: one short line, e.g. \"Doctor's appointment went well; follow-up in March\". update / move / remove: the note's id from recall, or words from it. rename_section: the section's name now. recall: words to look for, \"me\", \"them\", or empty for everything."],
+            "section": ["type": "string", "description": "note / remember / move: the section's name, one you choose (new or existing)."],
+            "about": ["type": "string", "enum": ["me", "them"], "description": "note / remember / move: whom the note is about. Default them."],
+            "also_keep": ["type": "boolean", "description": "note / remember: save it even if a saved note says much the same."],
+            "new_text": ["type": "string", "description": "update: the note as it should read now. rename_section: the new name."],
+            "ids": ["type": "array", "items": ["type": "string"], "description": "remove: several notes at once, by id."],
+        ], "required": ["action"], "additionalProperties": false]
     }
     public func run(_ input: JSONValue) async throws -> String {
-        let fact = input["fact"]?.string ?? ""
-        if input["action"]?.string == "recall" { return await handle(.recall(fact)) }
+        let fact = (input["fact"]?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let action = input["action"]?.string ?? ""
+        let section = input["section"]?.string.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : String($0.prefix(60)) }
+        let about = input["about"]?.string.map { $0 == "me" }
+        let new = (input["new_text"]?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        switch action {
+        case "recall": return await handle(.recall(fact))
+        case "remove":
+            let ids = (input["ids"]?.array?.compactMap(\.string) ?? []) + (fact.isEmpty ? [] : [fact])
+            guard !ids.isEmpty else { return "No note named." }
+            return await handle(.remove(ids))
+        default: break
+        }
         guard !fact.isEmpty else { return "No fact given." }
-        let cat = input["category"]?.string.flatMap(Fact.Category.init(rawValue:)) ?? .aboutYou
-        switch input["action"]?.string {
-        case "forget": return await handle(.forget(fact))
-        case "note": return await handle(.note(fact, cat))
-        default: return await handle(.remember(fact, cat))
+        switch action {
+        case "update":
+            guard !new.isEmpty else { return "No new_text given." }
+            return await handle(.update(fact, new))
+        case "move":
+            guard section != nil || about != nil else { return "No section or about given." }
+            return await handle(.move(fact, section: section, aboutSmith: about))
+        case "rename_section":
+            guard !new.isEmpty else { return "No new_text (the new name) given." }
+            return await handle(.renameSection(fact, String(new.prefix(60))))
+        default:
+            let save = Save(text: fact, aboutSmith: about ?? false, section: section, alsoKeep: input["also_keep"]?.bool ?? false)
+            return await handle(action == "note" ? .note(save) : .remember(save))
         }
     }
 }
@@ -225,5 +308,106 @@ public struct FindMediaTool: LocalTool {
             if !m.notes.isEmpty { line += "\n  Notes: " + String(m.notes.prefix(1500)) }
             return line
         }.joined(separator: "\n")
+    }
+}
+
+/// A reaction on their latest message, the way one sits on a text message: an emoji shown
+/// on its bubble. Nothing is saved; it lives in the chat on the screen.
+public struct ReactTool: LocalTool {
+    let set: @Sendable (String?) async -> Bool
+    public init(set: @escaping @Sendable (String?) async -> Bool) { self.set = set }
+    public var name: String { "react" }
+    public var description: String {
+        "Puts an emoji reaction on their latest message, shown on its bubble the way a reaction sits on a text message. One reaction per message; a new one replaces the old. An empty emoji takes it off."
+    }
+    public var inputSchema: JSONValue {
+        ["type": "object", "properties": [
+            "emoji": ["type": "string", "description": "One emoji, e.g. \"❤️\", \"😂\", \"👍\". Empty to take the reaction off."],
+        ], "required": ["emoji"], "additionalProperties": false]
+    }
+    public func run(_ input: JSONValue) async throws -> String {
+        let raw = (input["emoji"]?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if raw.isEmpty { return await set(nil) ? "Reaction taken off." : "No message to react to." }
+        guard let emoji = Self.emoji(raw) else { return "Not an emoji: \(raw.prefix(20))" }
+        return await set(emoji) ? "Reacted with \(emoji)." : "No message to react to."
+    }
+
+    /// The first character of the text, if it is an emoji.
+    public static func emoji(_ text: String) -> String? {
+        guard let c = text.first else { return nil }
+        let isEmoji = c.unicodeScalars.contains { s in
+            s.properties.isEmojiPresentation || (s.properties.isEmoji && c.unicodeScalars.count > 1) || s.value == 0x2764
+        }
+        return isEmoji ? String(c) : nil
+    }
+}
+
+/// A tool that reads Chronicles, run on fresh data: `before` brings Smith's copy up to date
+/// (a sync, when the last one is more than a few seconds old) and says when the data was read,
+/// and that line heads what the tool returns.
+public struct FreshRead: LocalTool {
+    let base: LocalTool
+    let before: @Sendable () async -> String
+    public init(_ base: LocalTool, before: @escaping @Sendable () async -> String) { self.base = base; self.before = before }
+    public var name: String { base.name }
+    public var description: String { base.description }
+    public var inputSchema: JSONValue { base.inputSchema }
+    public var changesData: Bool { base.changesData }
+    public func run(_ input: JSONValue) async throws -> String {
+        let head = await before()
+        let body = try await base.run(input)
+        return head.isEmpty ? body : head + "\n" + body
+    }
+}
+
+/// Their priorities list: the one on Chronicles' dashboard ("Today's priorities"). Read-only.
+public struct PrioritiesTool: LocalTool {
+    let snapshot: @Sendable () -> ChroniclesSnapshot?
+    public init(snapshot: @escaping @Sendable () -> ChroniclesSnapshot?) { self.snapshot = snapshot }
+    public var name: String { "priorities" }
+    public var description: String {
+        "Their priorities list in Chronicles: the list on the dashboard (\"Today's priorities\"), in order, with which items are done. It is its own list, separate from tasks and from a task's priority level (urgent, high, medium, low). It carries over from day to day until items are ticked or removed."
+    }
+    public var inputSchema: JSONValue { ["type": "object", "properties": [:], "additionalProperties": false] }
+    public func run(_ input: JSONValue) async throws -> String {
+        guard let s = snapshot() else { return "No Chronicles data imported yet." }
+        guard let list = s.priorities else { return "No priorities list in Chronicles (none made yet, or its topic is kept from AI)." }
+        return PriorityList.text(list.items)
+    }
+}
+
+/// A face Smith's orb can make for a few seconds.
+public enum OrbExpression: String, CaseIterable, Sendable {
+    case smile, laugh, wink, frown, surprised, afraid, blink
+
+    /// A cue he wrote in asterisks ("*smiles*", "*winks*"), as a face, if it is one.
+    public static func fromCue(_ text: String) -> OrbExpression? {
+        guard let r = text.range(of: #"\*[^*\n]{1,40}\*"#, options: .regularExpression) else { return nil }
+        let cue = text[r].lowercased()
+        let words: [(OrbExpression, [String])] = [
+            (.laugh, ["laugh", "chuckl", "giggl"]), (.wink, ["wink"]), (.smile, ["smil", "grin", "beam", "warmly"]),
+            (.frown, ["frown", "sigh", "wince"]), (.surprised, ["gasp", "surprise", "wow"]), (.afraid, ["afraid", "nervous", "gulp", "shiver"]),
+        ]
+        return words.first { $0.1.contains { cue.contains($0) } }?.0
+    }
+}
+
+/// Smith's face: the orb that stands for him beside his messages makes an expression.
+public struct ExpressTool: LocalTool {
+    let show: @Sendable (OrbExpression) async -> Void
+    public init(show: @escaping @Sendable (OrbExpression) async -> Void) { self.show = show }
+    public var name: String { "express" }
+    public var description: String {
+        "Shows an expression on your face (the orb that stands for you beside your messages) for a few seconds: smile, laugh, wink, frown, surprised, afraid or blink. With a written reply, it shows as the reply appears."
+    }
+    public var inputSchema: JSONValue {
+        ["type": "object", "properties": [
+            "expression": ["type": "string", "enum": .array(OrbExpression.allCases.map { .string($0.rawValue) })],
+        ], "required": ["expression"], "additionalProperties": false]
+    }
+    public func run(_ input: JSONValue) async throws -> String {
+        guard let e = input["expression"]?.string.flatMap(OrbExpression.init(rawValue:)) else { return "Not an expression." }
+        await show(e)
+        return "Showing: \(e.rawValue)."
     }
 }

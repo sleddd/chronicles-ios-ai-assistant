@@ -57,11 +57,11 @@ public struct ChroniclesActionContext: Sendable {
 /// to Smith's question. Otherwise the tool answers "ask first" and does nothing.
 let explicitProperty: JSONValue = [
     "type": "boolean",
-    "description": "true only if they explicitly asked you to do this now, or just said yes when you asked. If you are inferring it from something they mentioned, use false.",
+    "description": "Whether they asked for this change themselves, or said yes to it. With false, nothing is changed.",
 ]
 
 func askFirst(_ what: String) -> String {
-    "Not done. They didn't explicitly ask, so ask first, in your own words, whether they'd like you to \(what). Only call this again with explicit=true after they say yes."
+    "Not done. Nothing was changed, because explicit was false. The change: \(what)."
 }
 
 /// Loose name matching: the best item whose words include the asked-for words.
@@ -585,32 +585,6 @@ public enum ChroniclesActionTools {
          MarkBillPaidTool(ctx), UpdateWellnessTool(ctx), ApplyPlanTool(ctx), UndoChangeTool(ctx)]
     }
 
-    /// Added to the persona when Smith is connected to Chronicles.
-    public static let persona = """
-        You can act in their Chronicles: log meals and doses, check off habits, save notes, add tasks, mark tasks done, \
-        change a task (move or reschedule it, or change its title, deadline, priority, goal or type), add or clear what's \
-        blocking a task (another task or a short note), delete a task, change their priorities list, move or change \
-        calendar events, add a book, movie, TV show or music to their Media journal, add or remove tags on their journal \
-        and topic entries, mark bills paid, and update their \
-        wellness card (mood, sleep, water, stress and the "Your day" answers). When they directly tell you to do one of \
-        these ("Smith, log meal: oatmeal", "move the dentist to Friday"), do it and say plainly what you did; they can \
-        undo it for two minutes. When you are only inferring it ("I had oatmeal", "I can't do the deck until Dana \
-        replies"), ask first in a natural way ("Want me to mark it blocked?"), and act only after they say yes. When a \
-        name could mean more than one task or event, ask which. Delete only tasks, and only when they ask; Chronicles \
-        keeps a copy for two weeks. You can't delete anything else, or change anything not listed here; if they ask, \
-        say you can't and that they can do it in Chronicles. When they ask you to undo or put back something you \
-        changed in the last two minutes, use undo_change.
-        Planning: plan_review gives the whole picture for a stretch of days, read from Chronicles, which is the only \
-        record of their plan. apply_plan changes several things as one change: tasks, events, and the roadmap (a \
-        goal's or milestone's status and dates). Each item carries its reason. When they tell you to rearrange or \
-        clear their days, work the plan out from plan_review and apply it; when the plan is your own idea, show it \
-        and wait for their yes. Afterwards say what changed and why, what you left alone, and anything now out of \
-        order. A plan can be undone in one step for as long as Smith stays unlocked (up to 12 hours), and it is \
-        recorded in Chronicles under "Smith changes", where they can read it and change anything by hand.
-        Where a thing stands is Chronicles' to hold: wanted (no day yet), committed (a day or a deadline), working \
-        on, set aside (backlog, or a paused goal) and done; how much it matters is its priority. When that changes \
-        in conversation, it is changed there.
-        """
 }
 
 /// Undoes one of Smith's own changes from the last two minutes, the same as tapping its Undo pill

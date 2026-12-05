@@ -201,6 +201,10 @@ struct HomeView: View {
             Button { Task { await app.chronicles.refresh() } } label: {
                 Label("Sync now", systemImage: "arrow.triangle.2.circlepath")
             }
+            if app.chronicles.isUnlocked {
+                // When it last worked, or why it didn't
+                Text(app.chronicles.syncStatus)
+            }
             Divider()
             Button { app.chronicles.lock() } label: { Label("Lock", systemImage: "lock") }
             Button { app.chronicles.signOut() } label: { Label("Sign out", systemImage: "rectangle.portrait.and.arrow.right") }
@@ -239,7 +243,7 @@ struct HomeView: View {
     /// The typing box at the bottom.
     private var inputArea: some View {
         VStack(spacing: 6) {
-            InputBar(text: Bindable(app).draft, prompt: askPrompt, sidePadding: sidePadding, showsOrb: app.showChat) { send() }
+            InputBar(text: Bindable(app).draft, prompt: askPrompt, sidePadding: sidePadding, showsMic: app.showChat) { send() }
                 .padding(.top, app.showChat ? 12 : 22)
             Color.clear.frame(height: compact ? 12 : 22)
         }

@@ -282,6 +282,14 @@ public struct PriorityList: Codable, Equatable, Sendable {
         /// Stable while the list changes around it (for the Today page's checkboxes).
         public var key: String { id ?? "text:" + text }
     }
+    /// The list as Smith reads it: numbered, in order, done ones marked.
+    public static func text(_ items: [Item]) -> String {
+        guard !items.isEmpty else { return "Priorities list: empty." }
+        let open = items.filter { !$0.done }.count
+        return "Priorities list (\(items.count) items, \(open) not done):\n"
+            + items.enumerated().map { "\($0.offset + 1). \($0.element.text)\($0.element.done ? " (done)" : "")" }.joined(separator: "\n")
+    }
+
     /// The items in a Priorities entry's fields (`priorities`), as Chronicles saves them.
     public static func items(from v: JSONValue?) -> [Item] {
         (v?.array ?? []).compactMap { i in

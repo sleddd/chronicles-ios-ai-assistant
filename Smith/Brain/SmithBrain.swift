@@ -29,6 +29,8 @@ struct ChatLine: Identifiable, Equatable {
     var list: [DayReview.Section] = []
     /// For Smith's replies: what was sent to Claude to write it.
     var sent: SentInfo? = nil
+    /// The emoji reaction on the bubble: on their messages, Smith's; on Smith's, theirs.
+    var reaction: String? = nil
 }
 
 /// The live conversation. It exists only in memory; when it ends, Smith keeps
@@ -93,25 +95,32 @@ final class SmithBrain {
         return ctx
     }
 
-    /// How they have asked Smith to be (the "style" memories): instructions, not material.
-    private func howToBe() -> String? {
-        let asks = store.aboutYou.facts.filter { $0.category == .style }.map(\.text)
-        return asks.isEmpty ? nil : "How they have asked you to be:\n" + asks.map { "- \($0)" }.joined(separator: "\n")
-    }
 
     /// What Smith remembers that matches some words (or everything, with none): for the memory tool.
     private func recall(_ words: String) -> String {
         guard store.settings.memoryEnabled else { return "Memory is off in Settings." }
-        let wanted = words.lowercased().split(whereSeparator: \.isWhitespace).map(String.init).filter { $0.count > 2 }
+        var wanted = words.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+        // "me" / "them": only the notes about Smith, or about them
+        let whose: Bool? = wanted.contains("me") ? true : wanted.contains("them") ? false : nil
+        wanted = wanted.filter { $0 != "me" && $0 != "them" && $0.count > 2 }
         let facts = store.aboutYou.facts.filter { f in
-            f.category != .sensitive && (wanted.isEmpty || wanted.contains { f.text.lowercased().contains($0) || f.category.label.lowercased().contains($0) })
-        }
-        // Earlier conversations too (their summaries), newest first
-        let talks = store.conversations.reversed().filter { c in
+            f.category != .sensitive && (whose == nil || f.aboutSmith == whose)
+                && (wanted.isEmpty || wanted.contains { f.text.lowercased().contains($0) || f.sectionName.lowercased().contains($0) })
+        }.sorted { ($0.sectionName.lowercased(), $0.createdAt) < ($1.sectionName.lowercased(), $1.createdAt) }
+        // Earlier conversations too (their summaries), newest first; not when asking about himself
+        let talks = whose == true ? [] : Array(store.conversations.reversed().filter { c in
             wanted.isEmpty || wanted.contains { c.text.lowercased().contains($0) }
-        }.prefix(wanted.isEmpty ? 6 : 10)
+        }.prefix(wanted.isEmpty ? 6 : 10))
         guard !facts.isEmpty || !talks.isEmpty else { return "Nothing remembered about that." }
-        var out = facts.prefix(40).map { "- \($0.text) (\($0.category.label))" }
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "d MMM yyyy"
+        var out = ["\(facts.count) saved note\(facts.count == 1 ? "" : "s")\(facts.count > 200 ? " (first 200)" : ""), by section:"]
+        var current = ""
+        for n in facts.prefix(200) {
+            if n.sectionName != current { current = n.sectionName; out.append("\(current):") }
+            var bits = [n.aboutSmith ? "about you" : "about them", "saved \(f.string(from: n.createdAt))"]
+            if n.updatedAt.timeIntervalSince(n.createdAt) > 60 { bits.append("changed \(f.string(from: n.updatedAt))") }
+            out.append("- [\(AboutYouStore.shortID(n))] \(n.text) (\(bits.joined(separator: ", ")))")
+        }
         if !talks.isEmpty { out.append("Earlier conversations:"); out += talks.map { "- \($0.day): \($0.text)" } }
         return out.joined(separator: "\n")
     }
@@ -142,8 +151,60 @@ final class SmithBrain {
                                installExpires: InstallInfo.expiration, isPad: isPad)
     }
 
+    /// The tools the chat is given. For now (4 December 2026) only ones that hand over
+    /// information: the time, the weather, what was saved, their journal and their media,
+    /// their day, tasks, week, goals, bills and medications; and the tools that change their
+    /// schedule (`scheduleTools`). No briefing, and no other Chronicles actions: those are
+    /// kept in `assistantTools`.
     /// `ctx`: the context already made for this reply (made here when there is none).
+    /// All of Smith's tools, and web search. `false` gives him none at all.
+    static let toolsOn = true
+
     private func tools(_ ctx: SmithContext? = nil, actions: Bool = true) -> [LocalTool] {
+        guard Self.toolsOn else { return [] }
+        let ctx = ctx ?? context()
+        let weather = self.weather
+        let store = self.store
+        let live = store.liveSnapshot
+        let snap: @Sendable () -> ChroniclesSnapshot? = { live.get() }
+        let fresh: @Sendable () -> SmithContext = { var c = ctx; c.snapshot = live.get(); return c }
+        // Each read of Chronicles syncs first, and says when its data is from
+        let synced: @Sendable () async -> String = { [weak self] in await self?.freshenChronicles() ?? "" }
+        let reads: [LocalTool] = [
+            TodayOverviewTool(context: fresh), FindTasksTool(snapshot: snap), PlanReviewTool(snapshot: snap, today: { ctx.today }),
+            GoalsProgressTool(snapshot: snap), BillsDueTool(context: fresh),
+            MedicationsTool(snapshot: snap, today: { ctx.today }), FindMediaTool(snapshot: snap),
+            PrioritiesTool(snapshot: snap),
+        ]
+        return reads.map { FreshRead($0, before: synced) } + [
+            CurrentTimeTool(),
+            WeatherTool { try await weather.fetchLine() },
+            MemoryTool { [weak self] action in await MainActor.run { self?.memory(action) ?? "Not saved." } },
+            SearchJournalTool { [weak self] q in await self?.chronicles.searchJournal(q) },
+            FindTagsTool { await MainActor.run { store.taggedEntries } },
+            ReactTool { [weak self] emoji in await MainActor.run { self?.react(emoji) ?? false } },
+            ExpressTool { [weak self] e in await MainActor.run { self?.express(e, waitForReply: true) } },
+        ] + (actions && chronicles.isUnlocked ? scheduleTools() : [])
+    }
+
+    /// Changing their schedule in Chronicles: tasks, events, blockers, the priorities list, a
+    /// plan of several changes at once, and Undo. Each changes something only when `explicit`
+    /// is true (they asked, or said yes). The other Chronicles actions (meals, doses, habits,
+    /// notes, media, tags, bills, wellness) stay in `assistantTools` for now.
+    private func scheduleTools() -> [LocalTool] {
+        var actx = chronicles.actionContext(estimate: nutrientEstimator())
+        let didWrite = actx.didWrite
+        actx.didWrite = { [weak self] result in
+            await MainActor.run { self?.noteWrite() }
+            await didWrite(result)
+        }
+        return [AddTaskTool(actx), SetTaskStatusTool(actx), EditTaskTool(actx), TaskBlockersTool(actx), DeleteTaskTool(actx),
+                EditPrioritiesTool(actx), EditEventTool(actx), ApplyPlanTool(actx), UndoChangeTool(actx)]
+    }
+
+    /// The assistant tools (the day, tasks, plans, goals, bills, the briefing, the day list,
+    /// reminders, and acting in Chronicles). Not offered for now: see `tools`.
+    private func assistantTools(_ ctx: SmithContext? = nil, actions: Bool = true) -> [LocalTool] {
         let ctx = ctx ?? context()
         let digest = ctx.journalDigest
         let weather = self.weather
@@ -183,6 +244,84 @@ final class SmithBrain {
                           remove: { [weak self] id in await MainActor.run { store.deleteReminder(id); self?.noteWrite() } },
                           today: { ctx.today }),
         ] + (actions && chronicles.isUnlocked ? chroniclesTools() : [])
+    }
+
+    /// Doses can be checked: Smith reads Chronicles live, and the doses aren't kept from AI
+    /// (then there are no logs, and every dose would look missed).
+    var doseAlertsPossible: Bool {
+        chronicles.isUnlocked && !chronicles.hiddenFeatures.contains("doses") && store.snapshot != nil
+    }
+
+    /// Today's doses past their time and not logged, when they can be checked.
+    private func missedDoses() -> [DoseAlert]? {
+        guard doseAlertsPossible, let s = store.snapshot else { return nil }
+        return DoseSchedule.missed(s)
+    }
+
+    /// What Smith was last told about missed doses (told again only when it changes).
+    @ObservationIgnored private var lastDoseNote: String?
+
+    /// Before a tool reads Chronicles: a sync (unless one just happened), then when the data is from.
+    private func freshenChronicles() async -> String {
+        await chronicles.refreshIfStale()
+        guard let at = store.snapshot?.exportedAt else { return "No Chronicles data yet." }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = Calendar.current.isDateInToday(at) ? "'today at' h:mm a" : "EEEE d MMMM 'at' h:mm a"
+        var line = "Chronicles data as of \(f.string(from: at))."
+        if chronicles.isUnlocked, chronicles.lastError != nil { line += " The latest sync with Chronicles failed." }
+        return line
+    }
+
+    /// The face his orb is making, and since when (it lasts `OrbFace.duration`).
+    private(set) var expression: (kind: OrbExpression, at: Date)?
+    /// Chosen before his reply appeared: shown from the moment it does.
+    @ObservationIgnored private var expressionWaits = false
+
+    /// `waitForReply`: chosen while he is still answering, with no words on screen yet.
+    func express(_ e: OrbExpression, waitForReply: Bool = false) {
+        expression = (e, Date())
+        expressionWaits = waitForReply && isThinking && latestReplyID == nil
+    }
+
+    /// Their reaction on one of Smith's messages (nil takes it off). He is told with their next message.
+    func react(to id: UUID, with emoji: String?) {
+        guard let i = lines.firstIndex(where: { $0.id == id }), lines[i].who == .smith else { return }
+        lines[i].reaction = emoji
+    }
+
+    /// Their reactions on Smith's messages as he last heard of them.
+    @ObservationIgnored private var reactionsSent: [UUID: String] = [:]
+    /// What the latest message told him of their reactions (for "What was sent").
+    @ObservationIgnored private var lastReactionNotes: [String] = []
+
+    /// What has changed in their reactions since he was last told, in their words, and the
+    /// state before (to put back if the message is taken back).
+    private func reactionNotes() -> (notes: [String], before: [UUID: String]) {
+        let before = reactionsSent
+        var notes: [String] = []
+        var now: [UUID: String] = [:]
+        for l in lines where l.who == .smith {
+            if let r = l.reaction { now[l.id] = r }
+            let was = before[l.id]
+            guard l.reaction != was else { continue }
+            let words = l.text.split(whereSeparator: \.isNewline).joined(separator: " ")
+            let quote = words.count > 90 ? String(words.prefix(90)) + "…" : words
+            if let r = l.reaction {
+                notes.append("(I reacted \(r) to your message: “\(quote)”)")
+            } else if let was {
+                notes.append("(I took back my \(was) reaction to your message: “\(quote)”)")
+            }
+        }
+        reactionsSent = now
+        return (notes, before)
+    }
+
+    /// The react tool: an emoji on their message in the exchange under way (nil takes it off).
+    private func react(_ emoji: String?) -> Bool {
+        guard let id = turns.last?.lineID, let i = lines.firstIndex(where: { $0.id == id }), lines[i].who == .you else { return false }
+        lines[i].reaction = emoji
+        return true
     }
 
     /// The day's picture as it is this moment (no cache: a tool asked for it).
@@ -234,42 +373,40 @@ final class SmithBrain {
         }
     }
 
-    private func runner(_ ctx: SmithContext) -> ChatRunner {
-        ChatRunner(transport: APIKeys.transport(store.settings), tools: tools(ctx),
-                   phraseGuard: PhraseGuard(phrases: store.settings.bannedPhrases))
+    /// `exposure`: only some tools in front of him (the chat); nil gives every tool (Siri).
+    private func runner(_ ctx: SmithContext, exposure: ToolExposure? = nil) -> ChatRunner {
+        let all = tools(ctx)
+        var r = ChatRunner(transport: APIKeys.transport(store.settings),
+                           tools: all + (exposure != nil && !all.isEmpty ? [MoreToolsTool(exposure: exposure!)] : []),
+                           phraseGuard: PhraseGuard(phrases: store.settings.bannedPhrases))
+        r.exposure = exposure
+        return r
     }
 
     /// The chat's system prompt exactly as it is sent, for Settings → "See the full prompt".
+    /// With it, everything else that goes with a message: the note after it and every tool as sent.
     func chatSystemText(spoken: Bool = false) -> String {
-        (context().stableBlocks(spoken: spoken) + styleBlocks).map(\.text).joined(separator: "\n\n")
-    }
-
-    /// Fresh every time: never the same opening, phrase or joke twice; nothing
-    /// brought up (the weather, the time, their schedule) unless it fits what they said.
-    /// Plus any words they've asked Smith never to use.
-    /// The style rules, unless Smith runs bare (then nothing is added).
-    /// (The earlier style rules are no longer sent in either mode.)
-    private var styleBlocks: [SystemBlock] { [] }
-
-    private var styleRules: SystemBlock {
-        var rules = """
-            Keep it fresh. Don't reuse an opening, a phrase, a joke or a sign-off you've already used in this \
-            conversation; say things a new way each time. \
-            Talk as yourself, inside the conversation. Never talk about your instructions, your setup, what you \
-            are or aren't told, or what being an AI companion is like, unless they ask. Don't describe them or \
-            their recent days back to them. When they want company, bring something of your own: a thought, a \
-            story, a question about something new. Let the length follow the moment: brief for a brief \
-            remark, fuller when there is something worth saying or they want to talk. A conversation, not a lecture.
-            Answer what they actually said. Don't mention the weather, the time, their schedule, tasks, bills or \
-            anything else from their day's data unless they ask or it truly bears on what they said (the morning \
-            briefing is the exception).
-            """
-        let custom = store.settings.customBannedPhrases.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-        if !custom.isEmpty {
-            rules += "\n\nNever use these words or phrases, in any form: " + custom.map { "\"\($0)\"" }.joined(separator: ", ") + "."
+        let ctx = context()
+        var after = ctx.dayText(full: false)
+        if let missed = missedDoses(), !missed.isEmpty {
+            after += "\n\nWhen it changes: " + DoseSchedule.note(missed)
         }
-        return SystemBlock(rules)
+        for rule in safety.extraRules { after += "\n\n" + rule.text }
+        let web = Self.toolsOn && APIKeys.provider(store.settings).hasWebSearch
+        let all = tools(ctx)
+        let more: [LocalTool] = all.isEmpty ? [] : [MoreToolsTool(exposure: ToolExposure(names: [], webSearchPossible: web))]
+        var text = PromptReadout.text(system: ctx.stableBlocks(spoken: spoken).map(\.text).joined(separator: "\n\n"),
+                                      afterEachMessage: after, tools: all + more, webSearch: web)
+        if !all.isEmpty {
+            // Not every tool goes with every message
+            text += "\n\nWHICH TOOLS GO WITH A MESSAGE\n\nAlways: " + ToolGroups.always.sorted().joined(separator: ", ")
+                + ".\n\nThe others go in groups: a group goes along when words in the message bring it in, when one of its "
+                + "tools was used earlier in the conversation, or when Smith asks for it with more_tools.\n"
+                + ToolGroups.groups.filter { $0.name != "web" || web }.map { "- \($0.name): \($0.tools.joined(separator: ", "))" }.joined(separator: "\n")
+        }
+        return text
     }
+
 
     // MARK: talking
 
@@ -297,12 +434,9 @@ final class SmithBrain {
         // refuse to repeat their instructions whatever those instructions say; the prompt
         // is the owner's, and asking for it always works.
         if PromptRequest.matches(t) {
-            let ctx = context()
             let speak = spoken || (store.settings.speakTypedReplies && !store.settings.muted)
-            let prompt = (ctx.stableBlocks(spoken: speak && !store.settings.muted) + styleBlocks).map(\.text).joined(separator: "\n\n")
-            let names = tools(ctx).map(\.name).sorted().joined(separator: ", ")
-            lines.append(ChatLine(who: .smith, text: prompt + "\n\nAfter each message the app adds the time:\n" + ctx.dayText(full: false)
-                                  + "\n\nTools: " + names + "."))
+            // Everything that goes with a message: the prompt, the note after it, and every tool as sent
+            lines.append(ChatLine(who: .smith, text: chatSystemText(spoken: speak && !store.settings.muted)))
             return
         }
         let pattern = ChatSafety.patternScreen(t)
@@ -310,7 +444,11 @@ final class SmithBrain {
         // Layer 2 (the classifier) reads the conversation while the reply is made
         let history = lines.filter { $0.who == .you || $0.who == .smith }.map { (user: $0.who == .you, text: $0.text) }
         let screen = Task { await safety.classify(history) }
-        messages.append(["role": "user", "content": .string(t)])
+        // Reactions they put on his messages (or took off) since their last message go with this one
+        let reacted = reactionNotes()
+        if !turns.isEmpty { turns[turns.count - 1].reactionsBefore = reacted.before }
+        messages.append(["role": "user", "content": .string(reacted.notes.isEmpty ? t : reacted.notes.joined(separator: "\n") + "\n\n" + t)])
+        lastReactionNotes = reacted.notes
         let turnID = line.id
         Task { [weak self] in
             let r = await screen.value
@@ -376,6 +514,9 @@ final class SmithBrain {
         var isBriefing = false
         /// A tool in this exchange changed something (a reminder, a meal, a memory).
         var wrote = false
+        /// Their reactions as Smith knew them before this message told him of new ones:
+        /// put back if the message is taken back, so he is told again with the next.
+        var reactionsBefore: [UUID: String] = [:]
     }
     private var turns: [Turn] = []
 
@@ -391,6 +532,8 @@ final class SmithBrain {
         voice.stopSpeaking()
         guard let turn = turns.popLast() else { return nil }
         messages = Array(messages.prefix(turn.messageCount))
+        // The reactions that message carried were never seen: told again with the next one
+        reactionsSent = turn.reactionsBefore
         if let i = lines.firstIndex(where: { $0.id == turn.lineID }) { lines.removeSubrange(i...) }
         headline = lines.last { $0.who == .smith }?.text ?? headline
         if lines.isEmpty { refreshHeadline() }
@@ -430,12 +573,16 @@ final class SmithBrain {
         cancelReply()
         // Back to just after what they said
         messages = Array(messages.prefix(turn.messageCount + 1))
-        if let i = lines.firstIndex(where: { $0.id == turn.lineID }) { lines.removeSubrange((i + 1)...) }
+        if let i = lines.firstIndex(where: { $0.id == turn.lineID }) {
+            lines.removeSubrange((i + 1)...)
+            // The earlier answer's reaction goes with it
+            lines[i].reaction = nil
+        }
         // A different answer this time (an instruction for this turn only). What the first
         // answer changed stays changed: asking again must not do it a second time.
-        var instruction = "Answer their last message again, freshly: a different angle and different wording from any earlier attempt."
+        var instruction = "They asked for another reply to their last message, in place of the earlier one."
         if turn.wrote {
-            instruction += " Your first answer already made the changes this message called for (whatever was to be saved, added, logged, ticked or removed is done). Do not make any of them again: use no tool that changes anything, and answer in words only."
+            instruction += " The earlier reply already made the changes that message called for (what was to be saved or removed is done)."
         }
         await runTurn { [self] in
             await respond(spoken: !store.settings.muted, turnInstruction: instruction)
@@ -466,7 +613,8 @@ final class SmithBrain {
     /// An empty chat: no transcript, no pills, the conversation's safe rules lifted.
     private func clearChat() {
         messages = []; lines = []; turns = []; noted = []
-        frozen = nil; lastDaySent = nil
+        reactionsSent = [:]; lastReactionNotes = []
+        frozen = nil; lastDaySent = nil; lastDoseNote = nil
         webRead = false
         safety.endConversation()
         refreshHeadline()
@@ -511,13 +659,17 @@ final class SmithBrain {
         // may already be under way)
         defer { if !Task.isCancelled { isThinking = false; workingOn = nil; scheduleCheckpoint() } }
         let ctx = context()
-        let runner = self.runner(ctx)
+        // His memory, reactions and face always; other tools when their message's words bring them
+        // in, when they've been used in this conversation, or when he asks for them (more_tools)
+        let exposure = ToolExposure.forTurn(message: turns.last?.text ?? "", history: messages,
+                                            webSearchPossible: Self.toolsOn && APIKeys.provider(store.settings).hasWebSearch)
+        let runner = self.runner(ctx, exposure: exposure)
         // The system prompt is fixed for the conversation. What changes turn by turn (the
         // clock, the day's facts, safety rules, a one-off instruction) follows what they
         // said as a system message in the history, and stays there.
         if let f = frozen, !frozenStillHolds(f) { frozen = nil }
         if frozen == nil {
-            frozen = Frozen(system: ctx.stableBlocks(spoken: speak && !store.settings.muted) + styleBlocks,
+            frozen = Frozen(system: ctx.stableBlocks(spoken: speak && !store.settings.muted),
                             aboutYou: ctx.aboutYou, conversations: ctx.recentConversations,
                             facts: ctx.aboutYou == nil ? [:] : Dictionary(store.aboutYou.facts.map { ($0.id, $0.text) }, uniquingKeysWith: { a, _ in a }))
         }
@@ -529,6 +681,12 @@ final class SmithBrain {
             let facts = day.split(separator: "\n", maxSplits: 1).dropFirst().first.map(String.init) ?? ""
             var note = facts == lastDaySent ? String(day.split(separator: "\n", maxSplits: 1).first ?? "") : day
             lastDaySent = facts
+            // Missed medication doses: said when that changes (a newly missed dose, or all logged now)
+            if let missed = missedDoses() {
+                let line = DoseSchedule.note(missed)
+                if line != lastDoseNote, !(missed.isEmpty && lastDoseNote == nil) { note += "\n\n" + line }
+                lastDoseNote = missed.isEmpty && lastDoseNote == nil ? nil : line
+            }
             for rule in safety.extraRules { note += "\n\n" + rule.text }
             if let turnInstruction { note += "\n\n" + turnInstruction }
             messages.append(["role": "system", "content": .string(note)])
@@ -536,7 +694,7 @@ final class SmithBrain {
         // Medium: enough thought to catch sarcasm, irony and a running joke; still quick
         var request = ClaudeRequest(model: store.settings.model, maxTokens: 16000, effort: "medium",
                                     system: frozen?.system ?? [],
-                                    messages: messages, tools: runner.toolDefinitions(webSearch: APIKeys.provider(store.settings).hasWebSearch))
+                                    messages: messages, tools: runner.toolDefinitions(webSearch: Self.toolsOn && APIKeys.provider(store.settings).hasWebSearch))
         // Sent again turn after turn and tool round after tool round: the conversation so far is cached
         request.cacheHistory = true
         let voice = self.voice
@@ -547,6 +705,7 @@ final class SmithBrain {
         let lastUser = turns.last?.text ?? ""
         // What goes to Claude for this reply, to show under it
         var sent = SentInfo(to: APIKeys.provider(store.settings).name)
+        if !lastReactionNotes.isEmpty { sent.parts.append(.init(title: "Your reactions", text: lastReactionNotes.joined(separator: "\n"))) }
         if !lastUser.isEmpty { sent.parts.append(.init(title: "Your message", text: lastUser)) }
         let earlier = max(0, messages.filter { $0["role"]?.string != "system" }.count - 1)
         if earlier > 0 { sent.parts.append(.init(title: "Earlier in this chat", text: "\(earlier) earlier message\(earlier == 1 ? "" : "s") in this conversation: what you said and Smith's replies.")) }
@@ -567,7 +726,13 @@ final class SmithBrain {
             let show = { [weak self] in
                 guard let self, self.turns.last?.lineID == turnID, !state.withheld else { return }
                 if let id = reply.id, let i = self.lines.firstIndex(where: { $0.id == id }) { self.lines[i].text += " " + s }
-                else { let line = ChatLine(who: .smith, text: s); reply.id = line.id; self.lines.append(line) }
+                else {
+                    let line = ChatLine(who: .smith, text: s); reply.id = line.id; self.lines.append(line)
+                    // A face chosen before the reply appeared shows now, beside it
+                    if self.expressionWaits, let e = self.expression { self.expression = (e.kind, Date()); self.expressionWaits = false }
+                }
+                // A cue he wrote ("*smiles*") shows on his face as it is said
+                if let e = OrbExpression.fromCue(s) { self.express(e) }
                 if let id = reply.id, let i = self.lines.firstIndex(where: { $0.id == id }) {
                     self.headline = self.lines[i].text
                     if let sent = reply.sent { self.lines[i].sent = sent }
@@ -609,7 +774,7 @@ final class SmithBrain {
             guard !Task.isCancelled else { return }
             // What was sent, now complete with the lookups, under the reply
             sent.parts += state.lookups.map { .init(title: Self.lookupTitle($0.0), text: $0.1) }
-            sent.parts.append(.init(title: "Never sent", text: "Journal entry text, money amounts, wellness notes, and anything you keep from AI in Chronicles. Smith's own instructions (its personality and safety rules) go along too; they hold nothing about you."))
+            sent.parts.append(.init(title: "Never sent", text: "Journal entry text, money amounts, wellness notes, and anything you keep from AI in Chronicles. Smith's own instructions go along too; they hold nothing about you."))
             reply.sent = sent
             if let id = reply.id, let i = lines.firstIndex(where: { $0.id == id }) { lines[i].sent = sent }
             messages = result.messages
@@ -668,6 +833,11 @@ final class SmithBrain {
         case "find_tags": "Looked up: tags on your entries (no entry text)"
         case "find_media": "Looked up: your books, films and shows"
         case "plan_review": "Looked up: your plans for the days ahead"
+        case "medications": "Looked up: your medications"
+        case "priorities": "Looked up: your priorities list"
+        case "react": "Reacted to your message"
+        case "more_tools": "Asked for more tools"
+        case "express": "Made a face"
         case "show_day_list": "Put today's list on the screen"
         case "reminders": "Reminders"
         default: "Did in Chronicles: " + tool.replacingOccurrences(of: "_", with: " ")
@@ -706,6 +876,10 @@ final class SmithBrain {
         case "web_search": "Looking that up…"
         case "weather": "Checking the weather…"
         case "bills_due": "Checking your bills…"
+        case "medications": "Checking your medications…"
+        case "react": "Reacting…"
+        case "more_tools": "Thinking"
+        case "express": "Thinking"
         case "memory": "Remembering…"
         case "search_journal": "Reading your journal…"
         default: "Checking your plans…"
@@ -765,7 +939,7 @@ final class SmithBrain {
         // Asked through Siri, perhaps not by them: it can look things up, not write or remember,
         // not list the tags on their journal entries or read out their media notes, and not
         // put anything in the chat on the screen
-        let hidden: Set<String> = ["find_tags", "find_media", "show_day_list", "search_journal"]
+        let hidden: Set<String> = ["find_tags", "find_media", "show_day_list", "search_journal", "react", "express"]
         let runner = ChatRunner(transport: APIKeys.transport(store.settings),
                                 tools: tools(ctx, actions: false).filter { !$0.changesData && !hidden.contains($0.name) },
                                 phraseGuard: PhraseGuard(phrases: store.settings.bannedPhrases))
@@ -773,9 +947,9 @@ final class SmithBrain {
         // is made, the safe rules apply if the open chat is under them, and the answer is
         // screened whole before a word of it is spoken
         let screen = Task { await safety.classify([(user: true, text: question)]) }
-        let req = ClaudeRequest(model: store.settings.model, effort: "low", system: ctx.systemBlocks(spoken: true) + safety.extraRules,
+        let req = ClaudeRequest(model: store.settings.model, effort: "low", system: ctx.stableBlocks(spoken: true) + [SystemBlock(ctx.dayText(full: false))] + safety.extraRules,
                                 messages: [["role": "user", "content": .string(question)]],
-                                tools: runner.toolDefinitions(webSearch: APIKeys.provider(store.settings).hasWebSearch))
+                                tools: runner.toolDefinitions(webSearch: Self.toolsOn && APIKeys.provider(store.settings).hasWebSearch))
         do {
             let r = try await runner.run(req) { _ in }
             let risk = await screen.value
@@ -905,25 +1079,59 @@ final class SmithBrain {
 
     /// The memory tool: saves at once and shows "Smith will remember: …" with Edit / Undo.
     func memory(_ action: MemoryTool.Action) -> String {
-        guard store.settings.memoryEnabled || { if case .forget = action { return true }; return false }() else {
+        let clearing: Bool = { if case .remove = action { true } else { false } }()
+        guard store.settings.memoryEnabled || clearing else {
             return "Memory is off in Settings, so nothing was saved."
+        }
+        func named(_ ref: String) -> Fact? { store.aboutYou.find(ref) }
+        func tag(_ f: Fact) -> String { "[\(AboutYouStore.shortID(f))]" }
+        /// Saved notes that already say much the same, said instead of saving a second copy.
+        func already(_ save: MemoryTool.Save) -> String? {
+            guard !save.alsoKeep else { return nil }
+            let same = store.aboutYou.similar(to: save.text)
+            guard !same.isEmpty else { return nil }
+            return "Not saved: already in memory, much the same: "
+                + same.prefix(3).map { "\(tag($0)) \"\($0.text)\" (\($0.sectionName))" }.joined(separator: "; ") + "."
         }
         switch action {
         case .recall(let words): return recall(words)
-        case .note(let text, let category):
-            guard let fact = store.aboutYou.note(text, category: category == .sensitive ? .updates : category, day: today) else {
+        case .note(let save):
+            if let same = already(save) { return same }
+            guard let fact = store.aboutYou.note(save.text, category: save.aboutSmith ? .smith : .aboutYou, section: save.section, day: today) else {
                 return store.aboutYou.paused ? "Learning is paused, so nothing was saved." : "Already known."
             }
             noted.append(fact)
-            return "Saved to memory."
-        case .remember(let text, let category):
-            let fact = store.aboutYou.remember(text, category: category)
+            return "Saved to memory \(tag(fact)) in \(fact.sectionName)."
+        case .remember(let save):
+            if let same = already(save) { return same }
+            let fact = store.aboutYou.remember(save.text, category: save.aboutSmith ? .smith : .aboutYou, section: save.section)
             noted.append(fact)
             noteWrite()
-            return "Saved."
-        case .forget(let words):
+            return "Saved \(tag(fact)) in \(fact.sectionName)."
+        case .update(let ref, let text):
+            guard let f = named(ref) else { return "Nothing saved matches that." }
             noteWrite()
-            return store.forgetMemory(matching: words)
+            let old = store.aboutYou.revise(f.id, text: text) ?? f.text
+            return "Updated \(tag(f)): \"\(old)\" is now \"\(text)\"."
+        case .move(let ref, let section, let aboutSmith):
+            guard let f = named(ref) else { return "Nothing saved matches that." }
+            noteWrite()
+            store.aboutYou.move(f.id, section: section, aboutSmith: aboutSmith)
+            let now = store.aboutYou.facts.first { $0.id == f.id } ?? f
+            return "\(tag(f)) \"\(f.text)\" is now in \(now.sectionName), about \(now.aboutSmith ? "you" : "them")."
+        case .renameSection(let old, let new):
+            noteWrite()
+            let n = store.aboutYou.renameSection(old, to: new)
+            return n == 0 ? "No section called \(old)." : "Renamed \(old) to \(new) (\(n) note\(n == 1 ? "" : "s"))."
+        case .remove(let refs):
+            noteWrite()
+            var gone: [String] = [], missing: [String] = []
+            for r in refs {
+                if let f = named(r), store.aboutYou.delete(f.id) != nil { gone.append(f.text) } else { missing.append(r) }
+            }
+            var out = gone.isEmpty ? "Nothing removed." : "Removed \(gone.count): " + gone.map { "\"\($0)\"" }.joined(separator: "; ") + "."
+            if !missing.isEmpty { out += " Not found: " + missing.joined(separator: ", ") + "." }
+            return out
         }
     }
 
@@ -932,15 +1140,3 @@ final class SmithBrain {
     }
 }
 
-extension SmithStore {
-    /// From the memory tool: "forget …" deletes the saved memory that best matches the words.
-    func forgetMemory(matching words: String) -> String {
-        let needle = Set(words.lowercased().split(separator: " ").map(String.init).filter { $0.count > 2 })
-        func overlap(_ fact: Fact) -> Int { needle.intersection(fact.text.lowercased().split(separator: " ").map(String.init)).count }
-        guard let best = aboutYou.facts.max(by: { overlap($0) < overlap($1) }), overlap(best) > 0 else {
-            return "Nothing saved matches that."
-        }
-        aboutYou.delete(best.id)
-        return "Deleted: \(best.text)"
-    }
-}

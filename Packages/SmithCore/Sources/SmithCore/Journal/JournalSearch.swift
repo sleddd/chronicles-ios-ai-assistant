@@ -83,7 +83,7 @@ public struct SearchJournalTool: LocalTool {
     public init(search: @escaping @Sendable (JournalQuery) async -> (hits: [JournalHit], total: Int)?) { self.search = search }
     public var name: String { "search_journal" }
     public var description: String {
-        "Read and search their journal: the entries they have written (text, topic, tags, day), newest first. Words, a stretch of days, a topic, or any mix; with none, the latest entries. Use it when they ask what they wrote, when something happened, or how a time went."
+        "Read and search their journal: the entries they have written (text, topic, tags, day), newest first. Words, a stretch of days, a topic, or any mix; with none, the latest entries."
     }
     public var inputSchema: JSONValue {
         ["type": "object", "properties": [

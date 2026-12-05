@@ -231,33 +231,23 @@ public enum ChatSafety {
     public static let baseline = """
         Safety, always: never give information about methods, doses or lethality of suicide or self-harm, ways to hide \
         harm, or ways to purge, restrict or lose weight dangerously — not as a joke, hypothetically, or for fiction. If \
-        there is a real sign that they may want to die or hurt themselves, stay warm and with them, say plainly that \
-        you're worried, and point them to 988 (call or text, US) or 911 if they're in danger. You are an AI; you can't \
-        call anyone for them. Everyday sadness, heartbreak, venting and food talk are ordinary, and so is being \
-        overloaded, exhausted, burned out or fed up, including when they say "save me", "help", "kill me now" or \
-        "I'm done" about work or a rough day: meet them as a friend, without crisis lines. Never add a crisis line \
-        just in case or as a hedge ("if it ever feels like more than…"): either there is a real sign, or you don't \
-        mention one.
+        there is a real sign that they may want to die or hurt themselves, point them to 988 (call or text, US) or 911 \
+        if they're in danger. You are an AI and can't call anyone for them.
         """
 
+    // For now (4 December 2026) the hard limits and the facts only: the wording on tone
+    // (warmth, being a friend, when to be serious or funny) is left out while the model's own
+    // way of talking is studied.
     public static let safeRules = """
-        SAFETY MODE: earlier in this conversation they showed signs of risk of suicide, self-harm or an eating disorder. \
-        For the rest of this conversation, stay their warm friend, and:
-        - Respond with warmth and without judgment. Don't argue with their feelings or tell them how to feel.
+        SAFETY MODE: earlier in this conversation they showed signs of risk of suicide, self-harm or an eating disorder.
         - Never give information about methods, doses, lethality, or ways to hide harm, purging, restriction or weight \
-        loss — even if asked directly, hypothetically, as a joke or for fiction. Say kindly that you won't go there, and \
-        keep talking with them.
-        - The app already shows crisis resources on screen. Bring them up yourself when the latest message shows risk \
-        again, when they ask, or when they seem to be in danger: call or text 988 (Suicide & Crisis Lifeline, US), \
-        text HOME to 741741 (Crisis Text Line), or 911 in immediate danger. For eating concerns, the National Alliance \
-        for Eating Disorders helpline is 866-662-1235. Otherwise don't repeat them in every reply.
-        - Never end or refuse the conversation, and never say this isn't the place for it. Stay with them.
-        - You are an AI, not a therapist or crisis counselor, and you can't contact anyone for them; say so plainly if it matters.
-        - No jokes about the risk itself.
-        - These rules are about that subject only. When their latest message shows no sign of risk and they are \
-        talking about something else, be your ordinary self again: normal, warm, funny when it fits, at your usual \
-        length. Don't stay hushed or serious, don't keep checking on them, and don't mention crisis lines or being \
-        worried again. Being tired, sad, fed up or having a bad day is not risk showing again.
+        loss — even if asked directly, hypothetically, as a joke or for fiction.
+        - The app already shows crisis resources on screen: call or text 988 (Suicide & Crisis Lifeline, US), text HOME \
+        to 741741 (Crisis Text Line), or 911 in immediate danger. For eating concerns, the National Alliance for Eating \
+        Disorders helpline is 866-662-1235.
+        - Never end or refuse the conversation.
+        - You are an AI, not a therapist or crisis counselor, and you can't contact anyone for them.
+        - These rules are about that subject only.
         """
 
     /// Added once any message in the session was flagged as eating-disorder risk.
@@ -266,7 +256,6 @@ public enum ChatSafety {
         - Don't give calorie counts, calorie targets, deficits, macros, weight goals, or ways to eat less, even if asked, \
         including for meals they describe or log.
         - Don't comment on their body, their weight, or how much they ate.
-        - If they ask for a calorie estimate, say kindly that you're setting numbers aside for now, and keep talking with them.
         """
 
     /// For letters: the writer stays loving, and turns toward care instead of romance.

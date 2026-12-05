@@ -49,32 +49,14 @@ public struct SmithContext: Sendable {
     /// day's facts go in the messages instead), so the prefix stays cached and the
     /// model's earlier reasoning, which is tied to the system prompt, stays valid.
     public func stableBlocks(spoken: Bool) -> [SystemBlock] {
-        if bare {
-            // The tools note and the safety rule; nothing about who to be or how to talk
-            let called = name.trimmingCharacters(in: .whitespacesAndNewlines)
-            return [SystemBlock("Your name is \(called.isEmpty ? "Smith" : called).\n\n" + PersonaPrompt.toolsOnly
-                                + (spoken ? "\n\n" + (expressiveVoice ? PersonaPrompt.voiceCues : PersonaPrompt.plainSpeech) : "")
-                                + "\n\n" + PersonaPrompt.openness + "\n\n" + ChatSafety.baseline, cache: true)]
-        }
-        // The companion prompt, how the tools are reached, the voice cues when a voice
-        // performs them, and the safety rule. (The earlier, longer prompt, PersonaPrompt.system,
-        // is kept in the source but no longer sent.)
-        let persona = PersonaPrompt.companion(name: name) + "\n\n" + PersonaPrompt.toolsOnly
-            + (spoken ? "\n\n" + (expressiveVoice ? PersonaPrompt.voiceCues : PersonaPrompt.plainSpeech) : "")
-            + "\n\n" + PersonaPrompt.openness + "\n\n" + ChatSafety.baseline
-        var blocks = [SystemBlock(persona)]
-
-        var memory: [String] = []
-        if let aboutYou { memory.append(aboutYou) }
-        if !recentConversations.isEmpty {
-            // Continuity, not material: a bare list of what was talked about gets recited back
-            memory.append("Earlier conversations, so you don't repeat yourself. These are finished: never recap them, "
-                          + "list what they have been doing, or bring one up. Use one only if they refer to it themselves.\n"
-                          + recentConversations.suffix(3).map { "- \($0.day): \($0.text)" }.joined(separator: "\n"))
-        }
-        if !memory.isEmpty { blocks.append(SystemBlock(memory.joined(separator: "\n\n"))) }
-        blocks[blocks.count - 1].cache = true
-        return blocks
+        // For now (4 December 2026) the same in every mode: no identity, no character, no
+        // rules of conversation, so the model's own way of talking can be seen. Only facts
+        // (its name, how replies reach them) and the owner's paragraphs, freedFromAssistant.
+        // The safety rule (ChatSafety.baseline) is left out for now too, at the owner's request.
+        let called = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        var text = "Your name is \(called.isEmpty ? "Smith" : called).\n\n" + PersonaPrompt.freedFromAssistant
+        if spoken { text += "\n\n" + (expressiveVoice ? PersonaPrompt.voiceCues : PersonaPrompt.plainSpeech) }
+        return [SystemBlock(text, cache: true)]
     }
 
     /// `full`: the whole picture of their day (a briefing, a greeting that offers a review,
@@ -84,8 +66,8 @@ public struct SmithContext: Sendable {
     public func dayText(full: Bool = true) -> String {
         let f = DateFormatter()
         f.timeZone = timeZone
-        f.locale = Locale(identifier: "en_GB")
-        f.dateFormat = "EEEE d MMMM yyyy, HH:mm"
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "EEEE d MMMM yyyy, h:mm a"
         var parts = ["Now: \(f.string(from: now)) (\(timeZone.identifier))."]
         // Ordinary talk: the clock and nothing else about them. Everything they keep in
         // Chronicles, and everything remembered, is reached through the tools when they ask.

@@ -567,6 +567,20 @@ public enum ChroniclesShapes {
         return (html(t), ["_taxonomyId": .number(Double(topicID)), "_customFields": .object(cf)])
     }
 
+    /// A task moved to another day takes its deadline along: moved by the same number of days, so
+    /// the room between the two stays as it was. A task that had no day keeps its deadline unless
+    /// the new day is after it (then the deadline is that day). nil: the deadline stays as it is.
+    /// (A deadline set in the same change is used as given, never this.)
+    public static func movedDeadline(from oldDate: String?, to newDate: String, deadline: String?) -> String? {
+        guard let deadline, deadline.count >= 10, Day.isReal(String(deadline.prefix(10))), Day.isReal(newDate) else { return nil }
+        let day = String(deadline.prefix(10)), rest = String(deadline.dropFirst(10))
+        if let old = oldDate.map({ String($0.prefix(10)) }), Day.isReal(old) {
+            let shift = Day.daysBetween(old, newDate)
+            return shift == 0 ? nil : Day.addDays(day, shift) + rest
+        }
+        return day < newDate ? newDate + rest : nil
+    }
+
     /// A task's details changed the way Chronicles' task editor changes them. Only the
     /// keys given are touched; "" clears a field (Chronicles stores "" for none).
     /// Returns the custom-field keys it changed, for undo.
@@ -577,7 +591,13 @@ public enum ChroniclesShapes {
         var cf = meta["_customFields"]?.object ?? [:]
         var touched = Set<String>()
         func put(_ k: String, _ v: JSONValue) { cf[k] = v; touched.insert(k) }
+        let dayBefore = cf["scheduledDate"]?.string.flatMap { $0.isEmpty ? nil : $0 }
         for (k, v) in set { put(k, v) }
+        // Moved to another day: its deadline moves with it (unless this change sets the deadline)
+        if set["deadline"] == nil, let newDay = set["scheduledDate"]?.string, !newDay.isEmpty,
+           let moved = movedDeadline(from: dayBefore, to: newDay, deadline: cf["deadline"]?.string.flatMap { $0.isEmpty ? nil : $0 }) {
+            put("deadline", .string(moved))
+        }
         // A time with no day: the deadline's day, or today (Chronicles' editor does the same).
         // Decided here, from the task as it is in Chronicles now with this change applied,
         // so a deadline cleared in the same change is not used, and a day it already has is kept.

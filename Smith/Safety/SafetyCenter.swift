@@ -183,8 +183,12 @@ final class SafetyCenter {
     }
 
     /// The extra instructions for this conversation.
+    /// Not sent for now (4 December 2026), at the owner's request, while the model's own way of
+    /// talking is studied. Set back to `true` to send them again.
+    static let rulesSent = false
+
     var extraRules: [SystemBlock] {
-        guard safeMode else { return [] }
+        guard Self.rulesSent, safeMode else { return [] }
         return [SystemBlock(ChatSafety.safeRules + (eatingSafe ? "\n\n" + ChatSafety.eatingRules : ""))]
     }
 

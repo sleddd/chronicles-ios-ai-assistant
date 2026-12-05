@@ -20,7 +20,8 @@ import Testing
         let system = HenryPrompt.system(HenryPersona(), defaultName: "Smith")
         #expect(system.contains("Smith is a human being"))
         #expect(!system.contains("Coke"))
-        #expect(!PersonaPrompt.system(spoken: false).contains("Smith is a human being"))
+        #expect(!SmithContext(snapshot: nil, journalDigest: nil, aboutYou: nil, recentConversations: [], concerns: [],
+                              freshnessNote: nil, privateBillIDs: []).stableBlocks(spoken: false).map(\.text).joined().contains("Smith is a human being"))
     }
 
     /// "All my love," and "With love," close a letter; they are never read as a pet name,
