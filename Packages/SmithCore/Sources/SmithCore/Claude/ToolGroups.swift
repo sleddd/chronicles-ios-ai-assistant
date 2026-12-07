@@ -15,8 +15,14 @@ public enum ToolGroups {
         public let words: [String]
     }
 
-    /// Always given.
-    public static let always: Set<String> = ["memory", "react", "express", "more_tools"]
+    /// Always given: his identity and expression, and saving what comes up in conversation
+    /// (a meal, a book or show, how they slept, something for their journal), which no word
+    /// list could catch in time.
+    public static let always: Set<String> = ["memory", "react", "express", "more_tools",
+                                             "log_meal", "update_wellness", "add_media", "update_media", "save_note",
+                                             // Saving what they sent, or the conversation, word for word: asked for in
+                                             // any words ("keep this", "put that in my journal"), so always at hand
+                                             "save_message", "save_conversation"]
 
     public static let groups: [Group] = [
         Group(name: "time_and_weather", holds: "the current time and date, and the weather where they are",
@@ -42,6 +48,16 @@ public enum ToolGroups {
               tools: ["find_media"],
               words: ["book", "books", "reading", "read", "movie", "movies", "film", "films", "show", "shows", "series",
                       "watching", "watched", "music", "album", "song", "songs", "listening"]),
+        Group(name: "kitchen", holds: "their recipes and shopping list in Chronicles",
+              tools: ["add_recipe", "update_recipe", "add_to_shopping_list"],
+              words: ["recipe", "recipes", "cook", "cooking", "cooked", "bake", "baking", "baked", "ingredient", "ingredients",
+                      "shopping", "groceries", "grocery", "store", "buy", "pick up", "supermarket", "list"]),
+        Group(name: "news", holds: "today's news headlines, including sport results",
+              tools: ["news"],
+              words: ["news", "headline", "headlines", "happening", "happened", "world", "election", "politics", "president",
+                      "economy", "stocks", "market", "sport", "sports", "f1", "formula", "grand prix", "race", "won", "win",
+                      "winner", "wins", "result", "results", "score", "scores", "match", "game", "championship", "league",
+                      "football", "soccer", "tennis", "golf", "cricket", "nba", "nfl"]),
         Group(name: "web", holds: "searching the web",
               tools: ["web_search"],
               words: ["search", "google", "look up", "lookup", "online", "internet", "news", "latest", "web", "website"]),

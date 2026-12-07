@@ -171,6 +171,18 @@ import Testing
         #expect(!a.similar(to: "Sister Anna lives in Portland").isEmpty)
         #expect(!a.similar(to: "has a sister named anna who lives in portland.").isEmpty)
         #expect(a.similar(to: "Started a new job at the library").isEmpty)
+        // The same news in other words, plurals and tenses, or with more detail, is already known
+        _ = a.remember("Got new glasses", category: .aboutYou, section: nil)
+        #expect(!a.similar(to: "They have new glasses with blue frames").isEmpty)
+        #expect(!a.similar(to: "Getting used to the new glasses").isEmpty)
+        #expect(!a.repeats(of: "got new glasses!").isEmpty)
+        #expect(a.repeats(of: "Lost the new glasses on the bus").isEmpty)
+        #expect(a.similar(to: "Bought a new laptop").isEmpty)
+        // The end-of-conversation summary doesn't add what he already knows, in other words
+        _ = a.note("Likes vivid orange and pink clouds at sunset", category: .likes)
+        let before = a.facts.count
+        let added = a.suggest([("Likes vivid orange-and-pink sunsets", .likes), ("Likes vivid orange and pink sunset clouds", .likes)])
+        #expect(added.isEmpty && a.facts.count == before)
     }
 
     @Test func everyNoteIsKept() {

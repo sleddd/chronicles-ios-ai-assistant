@@ -179,6 +179,7 @@ final class SmithBrain {
         return reads.map { FreshRead($0, before: synced) } + [
             CurrentTimeTool(),
             WeatherTool { try await weather.fetchLine() },
+            NewsTool(),
             MemoryTool { [weak self] action in await MainActor.run { self?.memory(action) ?? "Not saved." } },
             SearchJournalTool { [weak self] q in await self?.chronicles.searchJournal(q) },
             FindTagsTool { await MainActor.run { store.taggedEntries } },
@@ -187,10 +188,12 @@ final class SmithBrain {
         ] + (actions && chronicles.isUnlocked ? scheduleTools() : [])
     }
 
-    /// Changing their schedule in Chronicles: tasks, events, blockers, the priorities list, a
-    /// plan of several changes at once, and Undo. Each changes something only when `explicit`
-    /// is true (they asked, or said yes). The other Chronicles actions (meals, doses, habits,
-    /// notes, media, tags, bills, wellness) stay in `assistantTools` for now.
+    /// Acting in Chronicles. Their schedule (tasks, events, blockers, the priorities list, a plan
+    /// of several changes at once, and Undo) and their recipes and shopping list change something
+    /// only when `explicit` is true (they asked, or said yes). Meals, the Media journal, the wellness
+    /// card and journal notes are saved as they come up in conversation, each with Undo; this
+    /// conversation, or something they sent in it, is saved word for word, copied by the app.
+    /// (Doses, habits, tags and bills stay in `assistantTools` for now.)
     private func scheduleTools() -> [LocalTool] {
         var actx = chronicles.actionContext(estimate: nutrientEstimator())
         let didWrite = actx.didWrite
@@ -199,7 +202,32 @@ final class SmithBrain {
             await didWrite(result)
         }
         return [AddTaskTool(actx), SetTaskStatusTool(actx), EditTaskTool(actx), TaskBlockersTool(actx), DeleteTaskTool(actx),
-                EditPrioritiesTool(actx), EditEventTool(actx), ApplyPlanTool(actx), UndoChangeTool(actx)]
+                EditPrioritiesTool(actx), EditEventTool(actx), ApplyPlanTool(actx), UndoChangeTool(actx),
+                LogMealTool(actx), UpdateWellnessTool(actx), AddMediaTool(actx), UpdateMediaTool(actx), SaveNoteTool(actx),
+                AddRecipeTool(actx), UpdateRecipeTool(actx), AddToShoppingListTool(actx),
+                // Word for word, copied by the app (never retyped by the model): this conversation, or
+                // something they sent in it, such as a pasted chat
+                SaveConversationTool(actx) { [weak self] in await self?.transcriptLines() ?? [] },
+                SaveMessageTool(actx) { [weak self] in await self?.theirMessages() ?? [] }]
+    }
+
+    /// This conversation as (who said it, exactly what was said), in order.
+    private func transcriptLines() async -> [(speaker: String, text: String)] {
+        await MainActor.run {
+            let name = store.settings.name
+            return lines.compactMap { l -> (speaker: String, text: String)? in
+                switch l.who {
+                case .you: ("Me", l.text)
+                case .smith: (name, l.text)
+                case .note, .resources, .dayList: nil
+                }
+            }
+        }
+    }
+
+    /// What they sent in this conversation, in order.
+    private func theirMessages() async -> [String] {
+        await MainActor.run { lines.filter { $0.who == .you }.map(\.text) }
     }
 
     /// The assistant tools (the day, tasks, plans, goals, bills, the briefing, the day list,
@@ -342,18 +370,7 @@ final class SmithBrain {
             await MainActor.run { self?.noteWrite() }
             await didWrite(result)
         }
-        let name = store.settings.name
-        let saveChat = SaveConversationTool(actx) { [weak self] in
-            await MainActor.run {
-                (self?.lines ?? []).compactMap { l -> (speaker: String, text: String)? in
-                    switch l.who {
-                    case .you: ("Me", l.text)
-                    case .smith: (name, l.text)
-                    case .note, .resources, .dayList: nil
-                    }
-                }
-            }
-        }
+        let saveChat = SaveConversationTool(actx) { [weak self] in await self?.transcriptLines() ?? [] }
         return ChroniclesActionTools.all(actx) + [saveChat]
     }
 
@@ -923,6 +940,34 @@ final class SmithBrain {
         store.updateLocalSettings { $0.lastGreetingDay = today }
     }
 
+    /// A rub on his tummy (the orb): he giggles there, and here brings up something new to talk
+    /// about, a subject of his own. Only when nothing else is under way; never queued behind a reply.
+    func booped() async {
+        guard chronicles.isUnlocked, current == nil, !isThinking, safety.unavailableReason == nil else { return }
+        chronicles.noteActivity()
+        idleTimer?.invalidate()
+        // An exchange of its own with no words of theirs, like the briefing: Stop and Delete act on it
+        let note = ChatLine(who: .note, text: "Tummy rub")
+        turns.append(Turn(lineID: note.id, messageCount: messages.count, text: "", isBriefing: true))
+        messages.append(["role": "user", "content": "*rubs your tummy*"])
+        lines.append(note)
+        // A broad area to start from, so the subjects don't settle into the same few
+        let spark = Self.topicSparks.randomElement() ?? "something you've been curious about"
+        let instruction = "They rubbed your tummy (the orb on their screen) and you giggled. Bring up something new to talk "
+            + "about, a subject of your own choosing rather than their day or their plans. If nothing better comes to you, "
+            + "something to do with \(spark)."
+        await runTurn { [self] in await respond(spoken: false, turnInstruction: instruction) }
+    }
+
+    /// Broad areas a subject after a tummy rub can start from.
+    private static let topicSparks = [
+        "space and the night sky", "the ocean", "where a word or a saying comes from", "food and cooking", "music",
+        "an odd corner of history", "animals", "a hypothetical question", "a scientific puzzle", "art and artists",
+        "an invention", "a faraway place", "the weather and the sky", "books and stories", "games and play",
+        "the human body", "a mathematical curiosity", "buildings and cities", "plants and gardens",
+        "a small mystery of everyday life", "films and television", "memory and dreams", "the future", "a skill worth learning",
+    ]
+
     /// For Siri: a one-shot answer without touching the live conversation.
     func oneShot(_ question: String) async -> String {
         // Siri can ask while Smith sits in the background, where the lock timer doesn't run
@@ -1030,21 +1075,22 @@ final class SmithBrain {
     func refreshHeadline() {
         let hour = Calendar.current.component(.hour, from: Date())
         let name = store.snapshot?.displayName.map { ", \($0)" } ?? ""
-        // A few ways to say it, chosen afresh each part of the day (steady while it lasts)
+        // A few ways to say it, chosen afresh each part of the day (steady while it lasts).
+        // Every one asks them something, so the conversation has somewhere to start
         let part: String, options: [String]
         switch hour {
         case 5..<12:
             part = "morning"; pill = "MORNING BRIEFING"
-            options = ["Good morning\(name).", "Morning\(name). What's first today?", "Morning\(name). Ready when you are."]
+            options = ["Good morning\(name). How did you sleep?", "Morning\(name). What's first today?", "Good morning\(name). How are you feeling today?"]
         case 12..<17:
             part = "afternoon"; pill = "YOUR DAY"
-            options = ["Good afternoon\(name).", "Afternoon\(name). How's it going?", "How's the day treating you\(name)?"]
+            options = ["Good afternoon\(name). How's the day going?", "Afternoon\(name). How's it going so far?", "How's the day treating you\(name)?"]
         case 17..<22:
             part = "evening"; pill = "DAILY REFLECTION"
             options = ["Good evening\(name). How was today?", "Evening\(name). How did the day go?", "Evening\(name). Anything worth telling me about today?"]
         default:
             part = "late"; pill = "LATE NIGHT"
-            options = ["It's late\(name). Anything on your mind?", "Still up\(name)? What's on your mind?", "Late one tonight\(name). Want to talk?"]
+            options = ["It's late\(name). How's your night going?", "Still up\(name)? How are you doing?", "Late one tonight\(name). Want to talk?"]
         }
         if headlineChoice?.part != part { headlineChoice = (part, Int.random(in: 0..<options.count)) }
         headline = options[min(headlineChoice!.index, options.count - 1)]
@@ -1087,8 +1133,8 @@ final class SmithBrain {
         func tag(_ f: Fact) -> String { "[\(AboutYouStore.shortID(f))]" }
         /// Saved notes that already say much the same, said instead of saving a second copy.
         func already(_ save: MemoryTool.Save) -> String? {
-            guard !save.alsoKeep else { return nil }
-            let same = store.aboutYou.similar(to: save.text)
+            // "Keep it as well" is for something different that shares words, never a note saved twice
+            let same = save.alsoKeep ? store.aboutYou.repeats(of: save.text) : store.aboutYou.similar(to: save.text)
             guard !same.isEmpty else { return nil }
             return "Not saved: already in memory, much the same: "
                 + same.prefix(3).map { "\(tag($0)) \"\($0.text)\" (\($0.sectionName))" }.joined(separator: "; ") + "."

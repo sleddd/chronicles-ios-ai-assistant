@@ -162,6 +162,9 @@ public enum ExportParser {
                                      progress: max(0, min(100, progress)), notes: nonEmpty(cf["notes"], max: maxText) ?? "",
                                      tags: EntryTags.of(cf))
                 snap.media = (snap.media ?? []) + [item]
+            case "recipe":
+                let n = name(cf["recipeName"], content).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !n.isEmpty { snap.recipes = (snap.recipes ?? []) + [RecipeRef(id: id, name: n)] }
             case "allergy":
                 let a = name(cf["allergen"], content).trimmingCharacters(in: .whitespacesAndNewlines)
                 if !a.isEmpty { snap.allergyList = (snap.allergyList ?? []) + [a] }

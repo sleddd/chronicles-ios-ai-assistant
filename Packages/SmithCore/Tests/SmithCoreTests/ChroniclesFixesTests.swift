@@ -189,12 +189,11 @@ import Testing
     }
 
     /// A book, film, show or music goes into the Media journal shaped as Chronicles' own form
-    /// saves it; only when asked, with a real kind, and never the same one twice.
-    @Test func mediaIsAddedOnceAndOnlyWhenAsked() async throws {
+    /// saves it, as soon as it comes up; with a real kind, and never the same one twice.
+    @Test func mediaIsAddedOnce() async throws {
         let server = try seededServer()
         let tools = try await actions(server)
-        #expect(try await run(tools, "add_media", ["title": "Piranesi", "type": "book", "explicit": false]).contains("explicit was false"))
-        #expect(try await run(tools, "add_media", ["title": "Piranesi", "type": "podcast", "explicit": true]).contains("type must be"))
+        #expect(try await run(tools, "add_media", ["title": "Piranesi", "type": "podcast"]).contains("type must be"))
         #expect(server.created.isEmpty)
         let said = try await run(tools, "add_media", ["title": "Piranesi", "type": "book", "creator": "Susanna Clarke", "year": "2020",
                                                       "shelf": "done", "rating": 4.6, "explicit": true])
@@ -205,6 +204,69 @@ import Testing
         #expect(cf["shelf"]?.string == "done" && cf["rating"]?.double == 4.5 && cf["progress"]?.int == 100 && cf["year"]?.string == "2020")
         #expect(server.decrypt(id)?.1["_taxonomyId"]?.int == 15)
         #expect(server.decrypt(id)?.0 == "<p>Piranesi</p>")
+    }
+
+    /// Meals, the wellness card and the Media journal save as they come up, with no yes asked for.
+    @Test func whatComesUpInConversationIsSavedAtOnce() async throws {
+        let server = try seededServer()
+        let tools = try await actions(server)
+        #expect(try await run(tools, "log_meal", ["description": "pizza", "meal_type": "dinner", "day": "2026-11-24"]).contains("Logged pizza for dinner on"))
+        let meal = fields(server, try #require(server.created.last))
+        #expect(meal["consumedDate"]?.string == "2026-11-24")
+        #expect(try await run(tools, "log_meal", ["description": "cake", "day": "2026-11-26"]).contains("hasn't come yet"))
+        #expect(try await run(tools, "update_wellness", ["sleep_hours": 6.5]).contains("slept 6.5h"))
+    }
+
+    /// Moving something to another shelf changes only what was said, and Undo puts back just that.
+    @Test func mediaMovesShelfAndUndoesJustThat() async throws {
+        let server = try seededServer()
+        try server.put(entry: 60, content: "<p>Piranesi</p>", metadata: ["_taxonomyId": 15, "_customFields": [
+            "mediaTitle": "Piranesi", "mediaType": "book", "creator": "Susanna Clarke", "shelf": "current", "progress": 40,
+            "rating": 0, "notes": "Odd and lovely"]])
+        let writes = Collector()
+        let tools = try await actions(server, writes: writes)
+        #expect(try await run(tools, "update_media", ["title": "piranesi", "shelf": "done", "rating": 5, "add_notes": "The statues"]).contains("Read"))
+        var cf = fields(server, 60)
+        #expect(cf["shelf"]?.string == "done" && cf["progress"]?.int == 100 && cf["rating"]?.double == 5)
+        #expect(cf["notes"]?.string == "Odd and lovely\nThe statues" && cf["creator"]?.string == "Susanna Clarke")
+        #expect(try await run(tools, "update_media", ["title": "Dune"]).contains("add_media"))
+        let (client, session) = try await unlocked(server)
+        try await ChroniclesWriter(client: client, session: session).undo(.restoreFields(id: 60, fields: [
+            "shelf": "current", "progress": 40, "rating": 0, "notes": "Odd and lovely"]))
+        cf = fields(server, 60)
+        #expect(cf["shelf"]?.string == "current" && cf["progress"]?.int == 40)
+    }
+
+    /// A recipe is saved in Chronicles' shape, only when asked, and not twice.
+    @Test func recipesAreSavedInChroniclesShape() async throws {
+        let server = try seededServer()
+        let input: JSONValue = ["name": "Lentil soup", "servings": 4, "prep_minutes": 10, "cook_minutes": 30, "category": "dinner",
+                                "ingredients": [["amount": "1 cup", "name": "red lentils"], ["name": "salt"]],
+                                "steps": ["Rinse the lentils.", "Simmer for 30 minutes."], "explicit": false]
+        var tools = try await actions(server)
+        #expect(try await run(tools, "add_recipe", input).contains("explicit was false"))
+        var yes = input.object!; yes["explicit"] = true
+        #expect(try await run(tools, "add_recipe", .object(yes)).contains("2 ingredients"))
+        let id = try #require(server.created.last)
+        let cf = fields(server, id)
+        #expect(server.decrypt(id)?.0 == "<p>Lentil soup</p>" && server.decrypt(id)?.1["_taxonomyId"]?.int == 19)
+        #expect(cf["recipeName"]?.string == "Lentil soup" && cf["servings"]?.string == "4" && cf["cookTime"]?.string == "30")
+        #expect(cf["ingredients"]?.array?.first?["amount"]?.string == "1 cup" && cf["steps"]?.array?.count == 2)
+        tools = try await actions(server)
+        #expect(try await run(tools, "add_recipe", .object(yes)).contains("already in their Recipes"))
+        #expect(try await run(tools, "update_recipe", ["recipe": "lentil", "add_ingredients": [["name": "cumin"]], "explicit": true]).contains("Updated"))
+        #expect(fields(server, id)["ingredients"]?.array?.count == 3)
+    }
+
+    /// Items go on the open shopping list; something still to get isn't added twice.
+    @Test func shoppingItemsGoOnTheOpenList() async throws {
+        let server = try seededServer()
+        try server.put(entry: 70, content: "<p>Weekend shop</p>", metadata: ["_taxonomyId": 12, "_customFields": [
+            "items": [["id": "a", "name": "Eggs", "category": "dairy", "checked": false]], "notes": "", "linkedRecipeIds": []]])
+        let tools = try await actions(server)
+        let out = try await run(tools, "add_to_shopping_list", ["items": [["name": "eggs"], ["name": "Lemons", "category": "produce"]], "explicit": true])
+        #expect(out.contains("Added Lemons to Weekend shop") && out.contains("already there: eggs"))
+        #expect(fields(server, 70)["items"]?.array?.count == 2)
     }
 
     @Test func aTimeWithNoDayNeverTakesADeadlineBeingCleared() async throws {

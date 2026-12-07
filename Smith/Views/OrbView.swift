@@ -13,6 +13,8 @@ struct OrbView: View {
     /// A face he is making, and since when (it eases in, holds, and eases out over `OrbFace.duration`).
     var expression: OrbExpression? = nil
     var expressionAt: Date = .distantPast
+    /// When his tummy was last rubbed: he giggles and wiggles for `OrbGiggle.duration`.
+    var giggleAt: Date = .distantPast
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -33,7 +35,11 @@ struct OrbView: View {
         TimelineView(.animation(minimumInterval: active ? nil : Self.calmInterval, paused: resting)) { tl in
             let t = reduceMotion ? Self.stillMoment : tl.date.timeIntervalSinceReferenceDate
             // How far into the face he's making (0: none), and which
-            let face = OrbFace(expression: expression, since: tl.date.timeIntervalSince(expressionAt), reduceMotion: reduceMotion)
+            let giggle = OrbGiggle(since: tl.date.timeIntervalSince(giggleAt), reduceMotion: reduceMotion)
+            // A giggle laughs over whatever face he was making
+            let face = giggle.active
+                ? OrbFace(expression: .laugh, since: tl.date.timeIntervalSince(giggleAt), reduceMotion: reduceMotion, length: OrbGiggle.duration)
+                : OrbFace(expression: expression, since: tl.date.timeIntervalSince(expressionAt), reduceMotion: reduceMotion)
 
             // Bounce. Waiting: a small hop every ten seconds or so, squashing as it lands.
             // A face: a springy pop as it begins. Speaking: a bounce with the voice.
@@ -45,12 +51,13 @@ struct OrbView: View {
                 ? CGFloat(sin(since / 0.6 * .pi * 2.5) * exp(-since * 5)) : 0
             let lift = hop * max(size * 0.09, 3) + (mode == .speaking ? loud * max(size * 0.05, 2) : 0)
                 + (mode == .thinking ? CGFloat(sin(t * 3.0)) * max(size * 0.015, 0.8) : 0)
+                + giggle.hop * max(size * 0.05, 2)
 
             // Breathing: a slow squash and stretch, and a gentle float
             let breath = sin(t * 1.5)
-            let stretchX = 1 + 0.018 * breath + (mode == .speaking ? loud * 0.04 : 0) + landing * 0.08 - hop * 0.03 + pop * 0.08
+            let stretchX = 1 + 0.018 * breath + (mode == .speaking ? loud * 0.04 : 0) + landing * 0.08 - hop * 0.03 + pop * 0.08 + giggle.squish * 0.06
             let stretchY = 1 - 0.018 * breath + (mode == .listening ? 0.03 : 0) + (mode == .speaking ? loud * 0.03 : 0)
-                - landing * 0.08 + hop * 0.04 + pop * 0.08
+                - landing * 0.08 + hop * 0.04 + pop * 0.08 - giggle.squish * 0.05
             // (At least a point and a half, so it still shows on a small orb beside a bubble)
             let float: CGFloat = mode == .idle ? CGFloat(sin(t * 0.9)) * max(size * 0.025, 1.5)
                 // Listening: a gentle bob, and a small nod with their voice
@@ -95,6 +102,7 @@ struct OrbView: View {
             let tilt: Double = mode == .idle || mode == .thinking ? Double(glance.width / size) * 40
                 // Listening: a slow, curious tilt of the head, one way then the other
                 : mode == .listening ? 5 * sin(t * 0.4) : 0
+            let wiggleTilt = Double(giggle.wiggle) * 10
             // Thinking: the glow brightens and fades slowly
             let glowPulse = mode == .thinking ? 0.12 * (1 + sin(t * 2.0)) : 0
             let eyeScale: CGFloat = (mode == .listening ? 1.22 : 1) * face.eyeScale
@@ -210,8 +218,8 @@ struct OrbView: View {
                 }
                 .rotation3DEffect(.degrees(head.yaw * 0.25), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
                 .scaleEffect(x: stretchX, y: stretchY, anchor: .bottom)
-                .rotationEffect(.degrees(tilt), anchor: .bottom)
-                .offset(y: float - lift)
+                .rotationEffect(.degrees(tilt + wiggleTilt), anchor: .bottom)
+                .offset(x: giggle.shimmy * max(size * 0.035, 1.5), y: float - lift)
             }
         }
         .frame(width: size * 1.95, height: size * 1.95)
@@ -226,11 +234,24 @@ struct OrbView: View {
 struct TalkOrb: View {
     var size: CGFloat
     @Environment(AppModel.self) private var app
+    @State private var giggleAt: Date = .distantPast
+    /// How far the finger (or pointer) has rubbed since the last giggle, and where it was.
+    @State private var rubTravel: CGFloat = 0
+    @State private var rubPoint: CGPoint?
+    @State private var rubbedAt: Date = .distantPast
+    /// This rub has already had him bring up a subject (one per rub, however many giggles).
+    @State private var rubSpoke = false
 
     var body: some View {
-        OrbView(mode: mode, size: size, expression: app.brain.expression?.kind, expressionAt: app.brain.expression?.at ?? .distantPast)
+        OrbView(mode: mode, size: size, expression: app.brain.expression?.kind, expressionAt: app.brain.expression?.at ?? .distantPast,
+                giggleAt: giggleAt)
             .contentShape(Circle())
-            .onTapGesture { app.orbTapped() }
+            // A rub, as on his tummy, makes him giggle and wiggle (no sound). Alongside the
+            // tap, not in its place, so a list scrolled from the orb still scrolls
+            .simultaneousGesture(rub)
+            // A rub that lifts off is not a tap
+            .onTapGesture { if Date.now.timeIntervalSince(rubbedAt) > 0.35 { app.orbTapped() } }
+            .accessibilityAction(named: "Tickle") { giggle(); app.orbRubbed() }
             // A button to VoiceOver and the keyboard too: Space or Return talks
             .accessibilityAddTraits(.isButton)
             .accessibilityLabel("Talk to \(app.store.settings.name)")
@@ -242,6 +263,26 @@ struct TalkOrb: View {
                 return .handled
             }
             .help("Talk to \(app.store.settings.name)")
+    }
+
+    private var rub: some Gesture {
+        DragGesture(minimumDistance: 4)
+            .onChanged { v in
+                if let p = rubPoint { rubTravel += hypot(v.location.x - p.x, v.location.y - p.y) }
+                rubPoint = v.location
+                if rubTravel > 10 { rubbedAt = .now }
+                // Rubbing on: another giggle as each one winds down
+                if rubTravel > max(size * 0.35, 24), Date.now.timeIntervalSince(giggleAt) > OrbGiggle.duration * 0.7 {
+                    giggle()
+                    if !rubSpoke { rubSpoke = true; app.orbRubbed() }
+                }
+            }
+            .onEnded { _ in rubPoint = nil; rubTravel = 0; rubSpoke = false }
+    }
+
+    private func giggle() {
+        giggleAt = .now
+        rubTravel = 0
     }
 
     private var mode: OrbView.Mode {
@@ -269,11 +310,12 @@ struct OrbFace {
     var amount: CGFloat = 0
     var blinkNow = false
 
-    init(expression: OrbExpression?, since t: TimeInterval, reduceMotion: Bool) {
-        guard let expression, t >= 0, t < Self.duration else { return }
+    /// `length`: how long this face lasts, if not the usual `duration`.
+    init(expression: OrbExpression?, since t: TimeInterval, reduceMotion: Bool, length: TimeInterval = duration) {
+        guard let expression, t >= 0, t < length else { return }
         kind = expression
         let fade: TimeInterval = 0.25
-        amount = CGFloat(min(1, t / fade, (Self.duration - t) / fade))
+        amount = CGFloat(min(1, t / fade, (length - t) / fade))
         // A blink as a face: two, close together
         if expression == .blink { blinkNow = (t > 0.1 && t < 0.25) || (t > 0.45 && t < 0.6) }
     }
@@ -309,6 +351,35 @@ struct OrbFace {
         case .afraid: return .small
         default: return nil
         }
+    }
+}
+
+/// A giggle at a moment: a quick side-to-side wiggle and little hops of laughter that
+/// start at once and settle away. All zero when the device asks for less motion.
+struct OrbGiggle {
+    static let duration: TimeInterval = 1.5
+    private static let shake = 2 * Double.pi * 5.5
+
+    var active = false
+    /// -1...1: the lean one way and the other.
+    var wiggle: CGFloat = 0
+    /// -1...1: the sideways shimmy, a quarter beat behind the lean.
+    var shimmy: CGFloat = 0
+    /// 0...1: the little hops.
+    var hop: CGFloat = 0
+    /// 0...1: the squash on each hop.
+    var squish: CGFloat = 0
+
+    init(since s: TimeInterval, reduceMotion: Bool) {
+        guard s >= 0, s < Self.duration else { return }
+        active = true
+        guard !reduceMotion else { return }
+        // In at once, then settling
+        let env = min(1, s / 0.06) * pow(1 - s / Self.duration, 1.4)
+        wiggle = CGFloat(sin(s * Self.shake) * env)
+        shimmy = CGFloat(sin(s * Self.shake - .pi / 2) * env)
+        hop = CGFloat(abs(sin(s * Self.shake / 2)) * env)
+        squish = CGFloat(abs(cos(s * Self.shake / 2)) * env * 0.8)
     }
 }
 

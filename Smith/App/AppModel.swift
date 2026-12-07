@@ -168,6 +168,14 @@ final class AppModel {
         }
     }
 
+    /// A rub on the orb's tummy: he brings up something to talk about, when he isn't already
+    /// listening, talking or thinking (then it's just a giggle).
+    func orbRubbed() {
+        guard chronicles.isUnlocked, voice.state == .idle, !brain.isThinking else { return }
+        showChat = true
+        Task { await brain.booped() }
+    }
+
     private func talk() {
         guard chronicles.isUnlocked else { return }
         brain.conversationMode = true

@@ -212,6 +212,13 @@ public struct Routine: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
+/// One of their recipes: its entry id and name, nothing else.
+public struct RecipeRef: Codable, Equatable, Sendable, Identifiable {
+    public var id: String
+    public var name: String
+    public init(id: String, name: String) { self.id = id; self.name = name }
+}
+
 /// A book, movie, TV show or album from their Media journal (no cover image, no link).
 public struct MediaItem: Codable, Equatable, Sendable, Identifiable {
     public var id: String
@@ -431,6 +438,8 @@ public struct ChroniclesSnapshot: Codable, Equatable, Sendable {
     public var routines: [Routine]?
     /// Their Media journal: books, movies, TV and music, with their notes.
     public var media: [MediaItem]?
+    /// Their recipes, by name only (optional, so older saved snapshots still open).
+    public var recipes: [RecipeRef]?
     public var routineSessions: [String: String]?
     /// The task types they've added in Chronicles (the built-in two aren't listed). Optional for older snapshots.
     public var customTaskTypes: [String]?

@@ -87,15 +87,20 @@ public struct LogMealTool: LocalTool {
     public init(_ ctx: ChroniclesActionContext) { self.ctx = ctx }
     public var changesData: Bool { true }
     public var name: String { "log_meal" }
-    public var description: String { "Log something they ate or drank in Chronicles (Meals). Nutrients are estimated the way Chronicles does." }
+    public var description: String {
+        "Logs something they ate or drank in Chronicles (Meals), saved at once, with an Undo chip on screen for 2 minutes. "
+            + "It works the same whether they ask for it or mention a meal in passing. Only what they actually had: plans, wishes "
+            + "and other people's meals aren't logged. Each call adds a new row, so a meal already logged in this conversation would "
+            + "be counted twice. Nutrients are estimated the way Chronicles does."
+    }
     public var inputSchema: JSONValue {
         ["type": "object", "properties": [
             "description": ["type": "string", "description": "What they had, e.g. \"oatmeal with blueberries\""],
             "meal_type": ["type": "string", "enum": ["breakfast", "lunch", "dinner", "snack", "supplement"]],
+            "day": ["type": "string", "description": "YYYY-MM-DD when it wasn't today (\"last night\"). Default today."],
             "time": ["type": "string", "description": "HH:MM, if they said when. Default now."],
             "ingredients": ["type": "string"],
-            "explicit": explicitProperty,
-        ], "required": ["description", "explicit"], "additionalProperties": false]
+        ], "required": ["description"], "additionalProperties": false]
     }
     static let mealTypes = ["breakfast", "lunch", "dinner", "snack", "supplement"]
     static let maxIngredients = 2000
@@ -103,7 +108,12 @@ public struct LogMealTool: LocalTool {
     public func run(_ input: JSONValue) async throws -> String {
         let item = input["description"]?.string?.trimmingCharacters(in: .whitespaces) ?? ""
         guard !item.isEmpty else { return "No meal given." }
-        guard input["explicit"]?.bool == true else { return askFirst("log \(item) in Chronicles") }
+        var day = ctx.today
+        if let asked = input["day"]?.string {
+            guard let d = validDay(asked) else { return "day must be a real date, YYYY-MM-DD." }
+            guard d <= ctx.today else { return "That day hasn't come yet; only meals they've had are logged." }
+            day = d
+        }
         guard let writer = await ctx.writer() else { return "Smith is locked; they need to unlock with their Chronicles password first." }
         guard let topic = await ctx.topicID(["Meals"]) else { return "There's no Meals topic in their Chronicles yet." }
         if await ctx.isKeptFromAI(topic: topic) { return "They keep Meals from AI, so you can't log it. They can add it in Chronicles." }
@@ -113,11 +123,12 @@ public struct LogMealTool: LocalTool {
         let time = normalTime(input["time"]?.string) ?? ChroniclesShapes.hhmm(now, calendar: ctx.calendar)
         let ingredients = input["ingredients"]?.string.map { String($0.prefix(Self.maxIngredients)) }
         let nutrients = await ctx.estimateNutrients(item, mealType, ingredients)
-        let shape = ChroniclesShapes.meal(name: item, mealType: mealType, date: ctx.today, time: time, ingredients: ingredients,
+        let shape = ChroniclesShapes.meal(name: item, mealType: mealType, date: day, time: time, ingredients: ingredients,
                                           topicID: topic, nutrients: nutrients)
         let id = try await writer.createEntry(content: shape.content, metadata: shape.metadata, now: now)
         let kcal = nutrients?["calories"].map { ", about \(Int($0)) calories" } ?? ""
-        let result = WriteResult(summary: "Logged \(item) for \(mealType)\(kcal).", undo: .deleteEntry(id: id))
+        let when = day == ctx.today ? "" : " on \(Day.short(day))"
+        let result = WriteResult(summary: "Logged \(item) for \(mealType)\(when)\(kcal).", undo: .deleteEntry(id: id))
         await ctx.didWrite(result)
         return result.summary + " (Undo is available for 2 minutes.)"
     }
@@ -256,22 +267,29 @@ public struct SaveNoteTool: LocalTool {
     public init(_ ctx: ChroniclesActionContext) { self.ctx = ctx }
     public var changesData: Bool { true }
     public var name: String { "save_note" }
-    public var description: String { "Save something they said as a Chronicles entry: in Journal, or in a topic they name (e.g. Idea). To save this conversation itself, use save_conversation instead." }
+    public var description: String {
+        "Saves something as a Chronicles entry, in Journal or in a topic they name (e.g. Idea, Quote, Mantra), at once, with "
+            + "an Undo chip on screen for 2 minutes. It works the same whether they ask for it or say something worth keeping "
+            + "in passing: an idea, a plan, a decision, a thought they'll want later, something that happened. Be proactive: "
+            + "pick these up as they come and save them; a note you write yourself to capture what they said is fine. "
+            + "Something they sent that is to be kept as it is (a pasted chat, an article, a long message) goes through "
+            + "save_message, which copies it word for word; this conversation itself through save_conversation."
+    }
     public var inputSchema: JSONValue {
         ["type": "object", "properties": [
-            "text": ["type": "string", "description": "Exactly what to save, in their words"],
+            "text": ["type": "string", "description": "What to save: their words, or a note capturing what they said"],
             "topic": ["type": "string", "description": "Topic name; default Journal"],
-            "explicit": explicitProperty,
-        ], "required": ["text", "explicit"], "additionalProperties": false]
+        ], "required": ["text"], "additionalProperties": false]
     }
     static let maxText = 20_000
 
     public func run(_ input: JSONValue) async throws -> String {
         let text = input["text"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !text.isEmpty else { return "Nothing to save." }
-        guard text.count <= Self.maxText else { return "That's too long for one note (at most \(Self.maxText) characters). Save it in parts, or they can add it in Chronicles." }
+        guard text.count <= Self.maxText else {
+            return "That's too long to write out as a note. If it's something they sent, save it word for word with save_message."
+        }
         let topicName = String((input["topic"]?.string ?? "Journal").prefix(ExportParser.maxName))
-        guard input["explicit"]?.bool == true else { return askFirst("save that to \(topicName)") }
         guard let writer = await ctx.writer() else { return "Smith is locked; unlock first." }
         guard let topic = await ctx.topicID([topicName]) else { return "There's no \(topicName) topic in Chronicles yet." }
         if ExportParser.kind(of: topicName) != nil { return "\(topicName) has its own fields; use the matching tool instead." }
@@ -281,7 +299,7 @@ public struct SaveNoteTool: LocalTool {
         let id = try await writer.createEntry(content: ChroniclesShapes.html(text), metadata: ["_taxonomyId": .number(Double(topic))], now: ctx.now())
         let r = WriteResult(summary: "Saved to \(topicName).", undo: .deleteEntry(id: id))
         await ctx.didWrite(r)
-        return r.summary
+        return r.summary + " (Undo is available for 2 minutes.)"
     }
 }
 
@@ -328,6 +346,105 @@ public struct SaveConversationTool: LocalTool {
     /// "Speaker: what they said", one turn after another, with nothing changed.
     public static func format(_ lines: [(speaker: String, text: String)]) -> String {
         lines.map { "\($0.speaker): \($0.text.trimmingCharacters(in: .whitespacesAndNewlines))" }.joined(separator: "\n")
+    }
+}
+
+/// Saves, word for word, something they sent in this conversation — above all a long paste (another
+/// chat, an article, notes). The app copies their message itself, so it is never retyped, cut short
+/// or summarized by the model, however long it is; past what one entry can carry it is saved in parts.
+public struct SaveMessageTool: LocalTool {
+    let ctx: ChroniclesActionContext
+    /// What they sent, in order (their messages only).
+    let messages: @Sendable () async -> [String]
+    public init(_ ctx: ChroniclesActionContext, messages: @escaping @Sendable () async -> [String]) {
+        self.ctx = ctx; self.messages = messages
+    }
+    public var changesData: Bool { true }
+    public var name: String { "save_message" }
+    public var description: String {
+        "Saves, word for word, something they sent in this conversation as a Chronicles entry (Journal unless they name a "
+            + "topic): a pasted chat from another app, an article, notes, a long message. The app copies their message "
+            + "itself, however long, so you never retype it: whenever what is to be saved is something they sent, use this, "
+            + "not save_note. With nothing to pick it by, their most recent long message is saved; \"all\" saves everything "
+            + "they sent here, in order. Saved at once, with an Undo chip on screen for 2 minutes."
+    }
+    public var inputSchema: JSONValue {
+        ["type": "object", "properties": [
+            "starts_with": ["type": "string", "description": "A few words from the start of the message, to pick which one. Default: their most recent long message."],
+            "all": ["type": "boolean", "description": "Everything they sent in this conversation, in order, as one entry"],
+            "title": ["type": "string", "description": "A short title to put above it, e.g. \"ChatGPT: planning the move\". Optional."],
+            "topic": ["type": "string", "description": "Topic name; default Journal"],
+        ], "additionalProperties": false]
+    }
+    /// One entry carries at most this much (the server takes 5 MB a request, and the text is
+    /// encrypted and sent as base64); anything longer is saved in parts.
+    static let partSize = 200_000
+    /// A message this long is "long" (a paste) when none is named.
+    static let longMessage = 400
+
+    public func run(_ input: JSONValue) async throws -> String {
+        let sent = await messages()
+        let text: String
+        if input["all"]?.bool == true {
+            text = sent.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: "\n\n")
+        } else {
+            guard let picked = Self.pick(sent, startsWith: input["starts_with"]?.string) else {
+                return input["starts_with"] == nil ? "There's nothing they sent in this conversation to save yet."
+                    : "None of their messages here starts with that. Give a few words from its start, or leave it out for their most recent long message."
+            }
+            text = picked
+        }
+        guard !text.isEmpty else { return "There's nothing they sent in this conversation to save yet." }
+        let topicName = String((input["topic"]?.string ?? "Journal").prefix(ExportParser.maxName))
+        guard let writer = await ctx.writer() else { return "Smith is locked; unlock first." }
+        guard let topic = await ctx.topicID([topicName]) else { return "There's no \(topicName) topic in Chronicles yet." }
+        if ExportParser.kind(of: topicName) != nil { return "\(topicName) has its own fields; choose another topic." }
+        if await ctx.isKeptFromAI(topic: topic) {
+            return "They keep \(topicName) from AI, so you can't save there. They can add it in Chronicles."
+        }
+        let title = input["title"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200).description ?? ""
+        let parts = Self.parts(text, size: Self.partSize)
+        for (i, part) in parts.enumerated() {
+            let head = parts.count > 1 ? "\(title.isEmpty ? "Saved message" : title) (part \(i + 1) of \(parts.count))" : title
+            let body = head.isEmpty ? part : "\(head)\n\(part)"
+            let id = try await writer.createEntry(content: ChroniclesShapes.html(body), metadata: ["_taxonomyId": .number(Double(topic))], now: ctx.now())
+            await ctx.didWrite(WriteResult(summary: "Saved part \(i + 1) to \(topicName).", undo: .deleteEntry(id: id)))
+        }
+        let size = text.count >= 1000 ? "\(text.count / 1000)k characters" : "\(text.count) characters"
+        return parts.count > 1
+            ? "Saved it word for word to \(topicName) (\(size)), in \(parts.count) entries. (Undo is available for 2 minutes.)"
+            : "Saved it word for word to \(topicName) (\(size)). (Undo is available for 2 minutes.)"
+    }
+
+    /// The message to save: the one starting with these words (else containing them), most recent
+    /// first; with none named, their most recent long message, else the one before this request.
+    public static func pick(_ sent: [String], startsWith: String?) -> String? {
+        let list = sent.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        guard !list.isEmpty else { return nil }
+        let norm: (String) -> String = { $0.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+        if let words = startsWith.map(norm), !words.isEmpty {
+            return list.last { norm($0).hasPrefix(words) } ?? list.last { norm($0).contains(words) }
+        }
+        if let long = list.last(where: { $0.count >= longMessage }) { return long }
+        return list.count > 1 ? list[list.count - 2] : list[0]
+    }
+
+    /// The text in pieces of at most `size` characters, broken at a line where one falls near the end.
+    public static func parts(_ text: String, size: Int) -> [String] {
+        guard text.count > size, size > 0 else { return [text] }
+        var out: [String] = []
+        var rest = Substring(text)
+        while rest.count > size {
+            let limit = rest.index(rest.startIndex, offsetBy: size)
+            let window = rest[rest.startIndex..<limit]
+            // A line break in the last fifth of the piece, so a paragraph isn't split; else cut at the size
+            let floor = rest.index(rest.startIndex, offsetBy: size * 4 / 5)
+            let cut = window.lastIndex(of: "\n").flatMap { $0 >= floor ? $0 : nil } ?? limit
+            out.append(String(rest[rest.startIndex..<cut]))
+            rest = rest[cut...].drop(while: { $0 == "\n" })
+        }
+        if !rest.isEmpty { out.append(String(rest)) }
+        return out
     }
 }
 
@@ -383,7 +500,12 @@ public struct AddMediaTool: LocalTool {
     public var changesData: Bool { true }
     public var name: String { "add_media" }
     public var description: String {
-        "Add a book, movie, TV show or music to their Media journal in Chronicles, on a shelf if they said one (reading / watching / listening now, want to, finished, paused, didn't finish). Fill in the creator, year and genre when you know them for certain; leave out what you don't. A rating or notes only from what they told you."
+        "Adds a book, movie, TV show or music to their Media journal in Chronicles, saved at once, with an Undo chip on screen "
+            + "for 2 minutes. It works the same whether they ask for it or mention in passing something they're reading, watching "
+            + "or listening to, have finished, or want to get to. On a shelf when that's clear (reading / watching / listening "
+            + "now, want to, finished, paused, didn't finish). Fill in the creator, year and genre when you know them for certain; "
+            + "leave out what you don't. A rating or notes only from what they told you. Something already there is changed "
+            + "with update_media."
     }
     public var inputSchema: JSONValue {
         ["type": "object", "properties": [
@@ -398,8 +520,7 @@ public struct AddMediaTool: LocalTool {
             "rating": ["type": "number", "description": "Their own rating, 0.5 to 5 in halves. Only if they gave one."],
             "progress": ["type": "integer", "description": "How far through, 0 to 100 percent"],
             "notes": ["type": "string", "description": "Their own words about it. Only if they gave some."],
-            "explicit": explicitProperty,
-        ], "required": ["title", "type", "explicit"], "additionalProperties": false]
+        ], "required": ["title", "type"], "additionalProperties": false]
     }
     public func run(_ input: JSONValue) async throws -> String {
         let title = input["title"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -413,7 +534,6 @@ public struct AddMediaTool: LocalTool {
         let year = input["year"]?.string ?? input["year"]?.int.map(String.init) ?? ""
         func text(_ k: String) -> String { input[k]?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
         let label = ["book": "book", "movie": "movie", "tv": "TV show", "music": "music"][type] ?? type
-        guard input["explicit"]?.bool == true else { return askFirst("add \"\(title)\" to their Media journal") }
         guard let writer = await ctx.writer() else { return "Smith is locked; unlock first." }
         guard let topic = await ctx.topicID(["Media", "Media journal", "Media library"]) else {
             return "There's no Media topic in Chronicles yet. They can open Media in Chronicles once to make it."
@@ -421,7 +541,7 @@ public struct AddMediaTool: LocalTool {
         if await ctx.isKeptFromAI(topic: topic) { return "They keep their Media journal from AI, so you can't add to it. They can add it in Chronicles." }
         // Already there (the same title and kind): not added twice
         if let have = await ctx.snapshot()?.media?.first(where: { $0.type == type && EntryTags.same($0.title, title) }) {
-            return "\"\(have.title)\" is already in their Media journal\(have.shelf.isEmpty ? "" : " (\(have.shelfLabel))"). Nothing was added."
+            return "\"\(have.title)\" is already in their Media journal\(have.shelf.isEmpty ? "" : " (\(have.shelfLabel))"). Nothing was added; update_media changes it."
         }
         let shape = ChroniclesShapes.media(title: title, type: type, creator: text("creator"), album: text("album"), season: text("season"),
                                            year: year.trimmingCharacters(in: .whitespaces), genre: text("genre"), rating: rating,
@@ -485,7 +605,11 @@ public struct UpdateWellnessTool: LocalTool {
     public var changesData: Bool { true }
     public var name: String { "update_wellness" }
     public var description: String {
-        "Update their wellness check-in in Chronicles (the wellness card): mood, sleep, how rested they felt, water, stress, and the \"Your day\" answers. Set only what they told you; everything else stays as it is."
+        "Updates their wellness check-in in Chronicles (the wellness card): mood, sleep, how rested they felt, water, stress, "
+            + "and the \"Your day\" answers. Saved at once, with an Undo chip on screen for 2 minutes. It works the same whether "
+            + "they ask for it or it comes up in conversation (how they slept, how the day went, a glass of water). Sets only "
+            + "what they told you; everything else stays as it is. add_water adds to the day's count, so water already counted "
+            + "in this conversation would be counted twice."
     }
     public var inputSchema: JSONValue {
         let scale: JSONValue = ["type": "integer", "minimum": 1, "maximum": 5]
@@ -501,8 +625,7 @@ public struct UpdateWellnessTool: LocalTool {
             "eating": ["type": "string", "enum": ["too_little", "just_right", "too_much"]],
             "woke_at_night": ["type": "boolean"], "dreamed": ["type": "boolean"],
             "day": ["type": "string", "description": "YYYY-MM-DD; default today"],
-            "explicit": explicitProperty,
-        ], "required": ["explicit"], "additionalProperties": false]
+        ], "additionalProperties": false]
     }
     public func run(_ input: JSONValue) async throws -> String {
         func scale(_ k: String) -> Int? { input[k]?.int.map { max(1, min(5, $0)) } }
@@ -528,7 +651,6 @@ public struct UpdateWellnessTool: LocalTool {
             guard let d = validDay(asked) else { return "day must be a real date, YYYY-MM-DD." }
             day = d
         }
-        guard input["explicit"]?.bool == true else { return askFirst("update your wellness card (\(what))") }
         let topic = await ctx.topicID(["Wellness"])
         if let topic, await ctx.isKeptFromAI(topic: topic) { return "They've kept Wellness from AI in Chronicles, so it can't be changed from here." }
         guard let writer = await ctx.writer() else { return "Smith is locked; unlock first." }
@@ -582,7 +704,8 @@ public enum ChroniclesActionTools {
     public static func all(_ ctx: ChroniclesActionContext) -> [LocalTool] {
         [LogMealTool(ctx), LogDoseTool(ctx), CheckHabitTool(ctx), SaveNoteTool(ctx), AddTaskTool(ctx), AddMediaTool(ctx), SetTaskStatusTool(ctx),
          EditTaskTool(ctx), TaskBlockersTool(ctx), DeleteTaskTool(ctx), EditPrioritiesTool(ctx), EditEventTool(ctx), TagEntryTool(ctx),
-         MarkBillPaidTool(ctx), UpdateWellnessTool(ctx), ApplyPlanTool(ctx), UndoChangeTool(ctx)]
+         MarkBillPaidTool(ctx), UpdateWellnessTool(ctx), ApplyPlanTool(ctx), UndoChangeTool(ctx),
+         UpdateMediaTool(ctx), AddRecipeTool(ctx), UpdateRecipeTool(ctx), AddToShoppingListTool(ctx)]
     }
 
 }

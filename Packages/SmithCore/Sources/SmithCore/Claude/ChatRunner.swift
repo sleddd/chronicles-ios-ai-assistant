@@ -10,10 +10,14 @@ public protocol LocalTool: Sendable {
     /// After a web search in the same turn these wait for the person's own go-ahead:
     /// a page Smith read must never be what decides that something gets written.
     var changesData: Bool { get }
+    /// True for a tool that brings in text written outside the conversation (the news): it
+    /// counts as reading the web, so nothing is changed afterwards without their go-ahead.
+    var readsWeb: Bool { get }
 }
 
 extension LocalTool {
     public var changesData: Bool { false }
+    public var readsWeb: Bool { false }
 }
 
 extension LocalTool {
@@ -117,6 +121,8 @@ public struct ChatRunner: Sendable {
         request.cacheHistory = true
         var shown: [String] = []
         var splitter = SentenceSplitter()
+        // A tool has run in this reply (so what follows may repeat what was already said)
+        var toolsRan = false
 
         func emit(_ raw: String) {
             // The reply streams out sentence by sentence, so there is no second draft to ask
@@ -126,6 +132,9 @@ public struct ChatRunner: Sendable {
             let raw = ModelMarkup.strip(raw)
             let clean = phraseGuard.findBanned(in: raw).isEmpty ? raw : phraseGuard.scrub(raw)
             guard !clean.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            // After a tool ran, a model sometimes writes its whole answer again from the top:
+            // a sentence already said in this reply isn't shown or spoken a second time
+            if toolsRan, shown.contains(where: { Self.sameSentence($0, clean) }) { return }
             shown.append(clean)
             onEvent(.sentence(clean))
         }
@@ -135,7 +144,6 @@ public struct ChatRunner: Sendable {
         // From an earlier turn, and still waiting for the person's own go-ahead
         var webStillOpen = carriedWeb
         var changedData = false
-        var toolsRan = false
 
         var webOpen: Bool { readTheWebNow || webStillOpen }
         func result() -> ChatTurnResult {
@@ -205,6 +213,7 @@ public struct ChatRunner: Sendable {
                     do { try Task.checkCancellation() } catch { throw failure(error) }
                     do {
                         let out = try await tool.run(block["input"] ?? [:])
+                        if tool.readsWeb { readTheWebNow = true }
                         onEvent(.lookedUp(tool: name, result: out))
                         results.append(toolResult(id, out, error: false))
                     } catch {
@@ -262,6 +271,16 @@ public struct ChatRunner: Sendable {
             request.messages.append(closing)
         }
         return result()
+    }
+
+    /// The same sentence, give or take spacing, capitals and the punctuation at its end.
+    static func sameSentence(_ a: String, _ b: String) -> Bool {
+        func norm(_ s: String) -> String {
+            s.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                .trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.whitespaces))
+        }
+        let x = norm(a)
+        return !x.isEmpty && x == norm(b)
     }
 
     /// The assistant turn as it goes back into the history. The API refuses an assistant

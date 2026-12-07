@@ -102,7 +102,7 @@ final class FakeChronicles: ChroniclesTransport, @unchecked Sendable {
             entries[id] = .object(row); created.append(id)
             return HTTPResponse(status: 201, body: .object(row))
         case ("GET", "/api/topics"):
-            let names = [1: "Task", 2: "Journal", 3: "Meals", 4: "Medication", 5: "Habits", 6: "Therapy notes", 7: "Idea", 8: "Events", 9: "Priorities", 11: "Wins", 12: "Shopping list", 13: "Exercise Routine", 14: "Exercise", 15: "Media", 16: "Goal", 17: "Milestone", 18: "Smith changes"]
+            let names = [1: "Task", 2: "Journal", 3: "Meals", 4: "Medication", 5: "Habits", 6: "Therapy notes", 7: "Idea", 8: "Events", 9: "Priorities", 11: "Wins", 12: "Shopping list", 13: "Exercise Routine", 14: "Exercise", 15: "Media", 16: "Goal", 17: "Milestone", 18: "Smith changes", 19: "Recipe"]
             return HTTPResponse(status: 200, body: .array(try names.sorted { $0.key < $1.key }.map { id, name in
                 let s = try ChroniclesCrypto.sealRecord(kind: "topic", id: String(id), record: ["name": .string(name), "icon": .null], key: mk)
                 return ["id": .number(Double(id)), "payload": .string(s.payload), "iv": .string(s.iv), "color": .null]
@@ -419,7 +419,7 @@ func seededServer() throws -> FakeChronicles {
         let server = try seededServer()
         let tools = try await actions(server, writes: Collector())
         let before = server.entries.count
-        let out = try await tool(tools, "log_meal").run(["description": "coffee", "explicit": false])
+        let out = try await tool(tools, "add_task").run(["title": "Call the dentist", "explicit": false])
         #expect(out.hasPrefix("Not done."))
         #expect(server.entries.count == before)
         #expect(!server.calls.contains { $0.hasPrefix("POST /api/entries") })
@@ -494,7 +494,7 @@ func seededServer() throws -> FakeChronicles {
         #expect(refused.contains("keep Therapy notes from AI"))
         #expect(server.created.isEmpty)
         let saved = try await tool(tools, "save_note").run(["text": "Paint the shed blue", "topic": "Idea", "explicit": true])
-        #expect(saved == "Saved to Idea.")
+        #expect(saved.hasPrefix("Saved to Idea."))
     }
 
     @Test func medicationNutrientsLikeChronicles() {

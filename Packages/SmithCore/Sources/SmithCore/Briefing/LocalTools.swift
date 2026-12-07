@@ -213,7 +213,8 @@ public struct MemoryTool: LocalTool {
         of earlier conversations. "recall" lists notes with their ids, sections and dates (words narrow it; "me" or \
         "them" lists only the notes about you or about them). "note" saves a note in a section, with "about": "me" \
         for a note about yourself. If a saved note already says much the same, nothing is saved and that note is \
-        shown instead ("also_keep": true saves it anyway). "remember" does the same for something they asked to be \
+        shown instead; "update" adds to that note what is new. ("also_keep": true saves something \
+        different that only shares words with it; a note that says the same thing is never saved twice.) "remember" does the same for something they asked to be \
         remembered. "update" rewrites a note. "move" puts a note in another section, or changes whom it is about. \
         "rename_section" renames a section on every note in it. "remove" deletes notes, one or several. Every note \
         is kept until it is changed or removed. A note is named by its id from recall, or by words from it. Journal \
@@ -226,7 +227,7 @@ public struct MemoryTool: LocalTool {
             "fact": ["type": "string", "description": "note / remember: one short line, e.g. \"Doctor's appointment went well; follow-up in March\". update / move / remove: the note's id from recall, or words from it. rename_section: the section's name now. recall: words to look for, \"me\", \"them\", or empty for everything."],
             "section": ["type": "string", "description": "note / remember / move: the section's name, one you choose (new or existing)."],
             "about": ["type": "string", "enum": ["me", "them"], "description": "note / remember / move: whom the note is about. Default them."],
-            "also_keep": ["type": "boolean", "description": "note / remember: save it even if a saved note says much the same."],
+            "also_keep": ["type": "boolean", "description": "note / remember: save it even though a saved note shares words with it, because it says something different. A note saying the same thing is still not saved."],
             "new_text": ["type": "string", "description": "update: the note as it should read now. rename_section: the new name."],
             "ids": ["type": "array", "items": ["type": "string"], "description": "remove: several notes at once, by id."],
         ], "required": ["action"], "additionalProperties": false]

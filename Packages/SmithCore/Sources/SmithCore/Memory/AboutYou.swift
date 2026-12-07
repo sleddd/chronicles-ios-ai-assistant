@@ -138,15 +138,17 @@ public struct AboutYouStore: Codable, Equatable, Sendable {
 
     /// Adds facts suggested at the end of a conversation (kept, like the rest), unless
     /// learning is paused, the fact is sensitive (only an explicit "remember"
-    /// saves those), or it's already known.
+    /// saves those), or it's already known: in any words, as `similar(to:)` finds
+    /// (the summary runs again after each pause, and Smith may have noted it himself).
     public mutating func suggest(_ suggestions: [(text: String, category: Fact.Category)], at: Date = Date()) -> [Fact] {
         guard !paused else { return [] }
         var added: [Fact] = []
         for s in suggestions.prefix(3) {
             guard s.category != .sensitive else { continue }
             let candidate = Fact(text: s.text, category: s.category, source: .noticed, confirmed: true, at: at)
-            if let i = facts.firstIndex(where: { $0.text.caseInsensitiveCompare(s.text) == .orderedSame }) {
-                facts[i].lastSeen = at
+            let known = similar(to: s.text)
+            if !known.isEmpty {
+                for f in known { if let i = facts.firstIndex(where: { $0.id == f.id }) { facts[i].lastSeen = at } }
                 continue
             }
             facts.append(candidate)
@@ -180,29 +182,55 @@ public struct AboutYouStore: Codable, Equatable, Sendable {
     }
 
     /// Saved notes that already say much the same as `text`: most of their meaningful words
-    /// in common, or one holding the other.
+    /// in common (as word roots: "glasses" and "glass" are one word), or one holding the other.
     public func similar(to text: String) -> [Fact] {
-        let mine = Self.words(text)
-        guard !mine.isEmpty else { return [] }
-        let plain = Self.plain(text)
-        return facts.filter { f in
-            let theirs = Self.words(f.text)
-            guard !theirs.isEmpty else { return false }
-            let p = Self.plain(f.text)
-            if p.contains(plain) || plain.contains(p) { return true }
-            let shared = Double(mine.intersection(theirs).count)
-            return shared / Double(min(mine.count, theirs.count)) >= 0.7 && shared >= 2
-        }
+        facts.filter { Self.likeness(text, $0.text) >= 0.6 }
+    }
+
+    /// Saved notes that say the same thing as `text`, near enough word for word: never saved
+    /// again, even when he asks for it to be kept as well.
+    public func repeats(of text: String) -> [Fact] {
+        facts.filter { Self.likeness(text, $0.text, whole: true) >= 0.85 }
+    }
+
+    /// How much two notes say the same, 0 to 1: the share of the shorter one's meaningful word
+    /// roots the other has too (1 when one holds the other). `whole`: the share of the longer
+    /// one's instead, so a note with something more to say isn't counted as the same. Below
+    /// two shared roots is 0, so one word in common is never "the same".
+    static func likeness(_ a: String, _ b: String, whole: Bool = false) -> Double {
+        let pa = plain(a), pb = plain(b)
+        guard !pa.isEmpty, !pb.isEmpty else { return 0 }
+        let wa = words(a), wb = words(b)
+        guard !wa.isEmpty, !wb.isEmpty else { return 0 }
+        if pa.contains(pb) || pb.contains(pa) { return 1 }
+        let shared = wa.intersection(wb).count
+        guard shared >= 2 else { return 0 }
+        return Double(shared) / Double(whole ? max(wa.count, wb.count) : min(wa.count, wb.count))
     }
 
     static func plain(_ s: String) -> String {
         s.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).joined(separator: " ")
     }
-    static let little: Set<String> = ["the", "and", "that", "with", "they", "them", "their", "have", "has", "for", "this",
-                                      "from", "about", "when", "what", "likes", "like", "really", "very", "just", "been", "into"]
+    /// Words that say little about what a note is about.
+    static let little: Set<String> = ["the", "and", "that", "with", "they", "them", "their", "have", "has", "had", "for", "this",
+                                      "from", "about", "when", "what", "likes", "like", "really", "very", "just", "been", "into",
+                                      "got", "get", "gets", "getting", "now", "recently", "today", "yesterday", "was", "were",
+                                      "are", "is", "she", "her", "his", "him", "user", "person", "some", "also", "who", "which"]
+    /// The meaningful words of a note, each cut to a rough root so plurals and tenses match.
     static func words(_ s: String) -> Set<String> {
         Set(s.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
-            .filter { $0.count > 2 && !little.contains($0) })
+            .filter { $0.count > 2 && !little.contains($0) }.map(root))
+    }
+    /// "glasses" → "glass", "stories" → "story", "started" → "start", "running" → "runn": rough,
+    /// but the same for both notes being compared, which is all it needs.
+    static func root(_ w: String) -> String {
+        guard w.count > 4 else { return w.hasSuffix("s") && !w.hasSuffix("ss") && w.count > 3 ? String(w.dropLast()) : w }
+        if w.hasSuffix("ies") { return String(w.dropLast(3)) + "y" }
+        for suffix in ["sses", "ing", "es", "ed"] where w.hasSuffix(suffix) {
+            return suffix == "sses" ? String(w.dropLast(2)) : String(w.dropLast(suffix.count))
+        }
+        if w.hasSuffix("s"), !w.hasSuffix("ss") { return String(w.dropLast()) }
+        return w
     }
 
     /// A short id for a note, as recall shows it: the first 8 characters of its UUID.

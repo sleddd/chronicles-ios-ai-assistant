@@ -153,3 +153,29 @@ import Testing
         #expect(t == "Them: hi\nSmith: Hello.")
     }
 }
+
+@Suite struct RepeatTests {
+    /// Text and a tool call in one step, then the same answer again after the tool: said once.
+    @Test func anAnswerWrittenAgainAfterAToolIsSaidOnce() async throws {
+        struct Face: LocalTool {
+            var name: String { "express" }
+            var description: String { "face" }
+            var inputSchema: JSONValue { ["type": "object"] }
+            func run(_ input: JSONValue) async throws -> String { "Done." }
+        }
+        let first = Array(SSE.textReply("Hey! I'm doing well. How's your Sunday going?").dropLast(2))
+            + [SSE.ev(["type": "content_block_start", "index": 2, "content_block": ["type": "tool_use", "id": "t1", "name": "express", "input": [:]]]),
+               SSE.ev(["type": "content_block_delta", "index": 2, "delta": ["type": "input_json_delta", "partial_json": "{}"]]),
+               SSE.ev(["type": "content_block_stop", "index": 2]),
+               SSE.ev(["type": "message_delta", "delta": ["stop_reason": "tool_use"]]),
+               SSE.ev(["type": "message_stop"])]
+        let transport = RecordingTransport(replies: [first, SSE.textReply("Hey! I'm doing well. How's your Sunday going? Anything fun planned?")])
+        let said = Collector()
+        let r = try await ChatRunner(transport: transport, tools: [Face()]).run(
+            ClaudeRequest(model: .opus, system: [], messages: [["role": "user", "content": "hey, how are you?"]])) { e in
+            if case .sentence(let s) = e { said.add(s) }
+        }
+        #expect(said.items == ["Hey!", "I'm doing well.", "How's your Sunday going?", "Anything fun planned?"])
+        #expect(r.text == "Hey! I'm doing well. How's your Sunday going? Anything fun planned?")
+    }
+}
