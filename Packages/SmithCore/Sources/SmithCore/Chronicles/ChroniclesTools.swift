@@ -88,7 +88,18 @@ enum ChroniclesWriteRequest {
         return result
     }
 
+    /// Changing something already in their Media journal: a request that names it, or a plain
+    /// yes to what Smith just offered to do (the yes answers his question, so it names nothing).
+    static func allowsMediaUpdate(title: String, in message: String) -> Bool {
+        if GoAhead.isYes(message) { return true }
+        let title = words(title)
+        return requests(in: message).contains { contains(title, in: $0) }
+    }
+
+    /// Adding a title: a request that names it and says it goes to their media, or a plain yes
+    /// to Smith's offer to add it.
     static func allowsMedia(title: String, in message: String) -> Bool {
+        if GoAhead.isYes(message) { return true }
         let title = words(title)
         return requests(in: message).contains { text in
             guard contains(title, in: text) else { return false }

@@ -18,7 +18,7 @@ public struct UpdateMediaTool: LocalTool {
     public var description: String {
         "Changes a book, movie, TV show or music already in their Media journal: its shelf, how far through it they are, "
             + "their rating, the season they're on, or a few words of theirs about it. Saved at once, with an Undo chip on screen "
-            + "for 2 minutes. Use only when they directly ask to change the named title in their Media journal. "
+            + "for 2 minutes. Use when they ask to change the named title in their Media journal, or say yes to your offer to. "
             + "Set the fields they asked to change. Something not in "
             + "the journal yet is added with add_media."
     }
@@ -54,7 +54,7 @@ public struct UpdateMediaTool: LocalTool {
             item = match
         }
 
-        guard ChroniclesWriteRequest.allowsMedia(title: item.title, in: userMessage) else {
+        guard ChroniclesWriteRequest.allowsMediaUpdate(title: item.title, in: userMessage) else {
             return "Not changed. This needs their direct request to update the named title in Media. Continue the conversation."
         }
         var set: [String: JSONValue] = [:]

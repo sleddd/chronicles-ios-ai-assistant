@@ -254,25 +254,44 @@ public struct OpenAICompatibleTransport: ClaudeTransport {
             req.setValue("application/json", forHTTPHeaderField: "content-type")
             req.setValue("Bearer \(key)", forHTTPHeaderField: "authorization")
             req.httpBody = try OpenAIFormat.body(request, model: model, provider: provider).encoded()
-            // The same request with reasoning off, for a model that refuses tools otherwise
-            var plain = req
-            plain.httpBody = try OpenAIFormat.body(request, model: model, provider: provider, noReasoning: true).encoded()
-            let usePlain = OSAllocatedUnfairLock(initialState: false)
-            let first = req, second = plain
+            // The fallback for a model that refuses tools with reasoning on Chat Completions: on OpenAI,
+            // its Responses API (which takes both); elsewhere, the same request with reasoning off
+            var fallback = req
+            let responsesAPI = provider == .openai
+            if responsesAPI {
+                fallback.url = OpenAIResponsesFormat.url
+                fallback.httpBody = try OpenAIResponsesFormat.body(request, model: model).encoded()
+            } else {
+                fallback.httpBody = try OpenAIFormat.body(request, model: model, provider: provider, noReasoning: true).encoded()
+            }
+            let useFallback = OSAllocatedUnfairLock(initialState: responsesAPI && ResponsesModels.needs(model))
+            let first = req, second = fallback
 
-            let bytes = try await HTTPRetry.bytes(session: session, makeRequest: { usePlain.withLock { $0 } ? second : first }) { status, http, body, retries in
+            let bytes = try await HTTPRetry.bytes(session: session, makeRequest: { useFallback.withLock { $0 } ? second : first }) { status, http, body, retries in
                 if let wait = HTTPRetry.politeWait(status: status, response: http, retries: retries) { return .retry(after: wait) }
                 let parsed = try? JSONValue.parse(body)
                 let message = parsed?["error"]?["message"]?.string ?? parsed?.array?.first?["error"]?["message"]?.string
                     ?? String(decoding: body, as: UTF8.self)
-                // "Function tools with reasoning_effort are not supported…": asked again, once, with reasoning off
-                if status == 400, message.contains("reasoning_effort"), !usePlain.withLock({ $0 }) {
-                    usePlain.withLock { $0 = true }
+                // "Function tools with reasoning_effort are not supported…": asked again, once, the other way
+                if status == 400, message.contains("reasoning_effort"), !useFallback.withLock({ $0 }) {
+                    useFallback.withLock { $0 = true }
+                    if responsesAPI { ResponsesModels.remember(model) }
                     return .retry(after: 0)
                 }
                 return .fail(ClaudeError.http(status: status, message: message))
             }
 
+            if responsesAPI && useFallback.withLock({ $0 }) {
+                var translator = OpenAIResponsesTranslator()
+                for try await line in bytes.lines {
+                    guard line.hasPrefix("data:") else { continue }
+                    let data = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+                    guard let event = try? JSONValue.parse(Data(data.utf8)) else { continue }
+                    emitter.send(translator.translate(event))
+                }
+                emitter.send(translator.finish())
+                return
+            }
             var translator = OpenAIStreamTranslator()
             for try await line in bytes.lines {
                 guard line.hasPrefix("data:") else { continue }

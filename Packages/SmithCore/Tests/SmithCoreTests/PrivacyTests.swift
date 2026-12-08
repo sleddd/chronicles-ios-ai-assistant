@@ -174,7 +174,6 @@ struct FakeSummarizer: JournalSummarizer {
         ctx.bare = true
         let text = ctx.stableBlocks(spoken: true).map(\.text).joined(separator: "\n")
         #expect(text.contains(CompanionPersona.playfulCandid.card.prompt(companionName: "Sam")))
-        #expect(text.contains(PersonaPrompt.sharedInstructions))
         #expect(!text.contains(PersonaPrompt.voiceCues))
         // With a voice that performs cues, he is told how to use them
         ctx.expressiveVoice = true

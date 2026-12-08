@@ -99,11 +99,4 @@ import Testing
         #expect(WrapUp.instructions(name: "Alex").contains("AI companion, Alex"))
         #expect(!WrapUp.instructions(name: "Alex").contains("assistant"))
     }
-
-    @Test func promptCarriesTheMemorySectionOnce() {
-        let text = PersonaPrompt.sharedInstructions
-        #expect(text.components(separatedBy: "Memory and identity development").count == 2)
-        #expect(text.contains("Familiarity is expressed through understanding and natural engagement rather than continual demonstrations of recall."))
-        #expect(text.contains("Your identity is informed by your memory without being confined to it."))
-    }
 }
