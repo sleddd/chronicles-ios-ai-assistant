@@ -509,6 +509,8 @@ final class ChroniclesConnection {
         ctx.privateBillIDs = { await MainActor.run { store.settings.privateBills } }
         ctx.hiddenFeatures = { [weak self] in await MainActor.run { self?.hiddenFeatures ?? [] } }
         ctx.doseLinkEntryID = { key in await sync?.doseLinkEntryID(key) }
+        ctx.visibleEntries = { await sync?.visibleEntries() ?? [] }
+        ctx.topicNames = { await sync?.topicNameList() ?? [:] }
         ctx.medication = { id in await sync?.medication(id) }
         ctx.hasDoseLink = { key in await sync?.hasDoseLink(key) ?? false }
         ctx.wellnessEntryID = { [weak self] day in

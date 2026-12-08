@@ -3,7 +3,7 @@ import Testing
 @testable import SmithCore
 
 @Suite struct PersonaTests {
-    @Test func everyProfileOffersConversationalInitiativeInItsOwnVoice() throws {
+    @Test(.enabled(if: SmithContext.personaSent, "Persona is off while the prompt is rebuilt")) func everyProfileOffersConversationalInitiativeInItsOwnVoice() throws {
         var context = SmithContext(snapshot: nil, journalDigest: nil, aboutYou: nil,
                                    recentConversations: [], concerns: [], freshnessNote: nil, privateBillIDs: [])
         var examples = Set<String>()
@@ -23,7 +23,7 @@ import Testing
         #expect(examples.count == CompanionPersona.allCases.count)
     }
 
-    @Test func everyProfileReceivesSharedConversationGuidance() {
+    @Test(.enabled(if: SmithContext.personaSent, "Persona is off while the prompt is rebuilt")) func everyProfileReceivesSharedConversationGuidance() {
         var context = SmithContext(snapshot: nil, journalDigest: nil, aboutYou: nil,
                                    recentConversations: [], concerns: [], freshnessNote: nil, privateBillIDs: [])
         for profile in CompanionPersona.allCases {
@@ -37,7 +37,7 @@ import Testing
         }
     }
 
-    @Test func everyProfileSendsItsCardPromptForTheNamedCompanion() {
+    @Test(.enabled(if: SmithContext.personaSent, "Persona is off while the prompt is rebuilt")) func everyProfileSendsItsCardPromptForTheNamedCompanion() {
         var context = SmithContext(name: " Alex ", snapshot: nil, journalDigest: nil, aboutYou: nil,
                                    recentConversations: [], concerns: [], freshnessNote: nil, privateBillIDs: [])
         #expect(CompanionPersona.allCases.count == 8)
@@ -68,7 +68,7 @@ import Testing
         }
     }
 
-    @Test func nextTurnSendsNewProfileWithPriorHistory() async throws {
+    @Test(.enabled(if: SmithContext.personaSent, "Persona is off while the prompt is rebuilt")) func nextTurnSendsNewProfileWithPriorHistory() async throws {
         var context = SmithContext(name: "Alex", snapshot: nil, journalDigest: nil, aboutYou: nil,
                                    recentConversations: [], concerns: [], freshnessNote: nil, privateBillIDs: [])
         context.persona = .playfulCandid
@@ -103,7 +103,7 @@ import Testing
         #expect(ConverseFormat.body(second, model: "fixture")["system"]?.array?.first?["text"]?.string == next.blocks.first?.text)
     }
 
-    @Test func playfulCandidSpokenDeliveryFollowsVoiceCapabilities() throws {
+    @Test(.enabled(if: SmithContext.personaSent, "Persona is off while the prompt is rebuilt")) func playfulCandidSpokenDeliveryFollowsVoiceCapabilities() throws {
         var context = SmithContext(snapshot: nil, journalDigest: nil, aboutYou: nil,
                                    recentConversations: [], concerns: [], freshnessNote: nil, privateBillIDs: [])
         context.persona = .playfulCandid

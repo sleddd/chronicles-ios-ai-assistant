@@ -25,7 +25,9 @@ public enum OpenAIResponsesFormat {
             return ["type": "function", "name": .string(name), "description": tool["description"] ?? "",
                     "parameters": schema, "strict": false]
         }
-        if !tools.isEmpty { o["tools"] = .array(tools) }
+        // Claude's web search, offered: OpenAI's own in its place (it runs on OpenAI's side)
+        let web: [JSONValue] = r.tools.contains { ($0["type"]?.string ?? "").hasPrefix("web_search") } ? [["type": "web_search"]] : []
+        if !(tools + web).isEmpty { o["tools"] = .array(tools + web) }
         // How hard to think, as Smith asks Claude (left to the model for anything else)
         if ["low", "medium", "high"].contains(r.effort) { o["reasoning"] = ["effort": .string(r.effort)] }
         if let schema = r.jsonSchema {
@@ -65,6 +67,8 @@ public struct OpenAIResponsesTranslator {
     private var nextIndex = 0
     /// The response's output index → the tool_use block it became.
     private var toolBlocks: [Int: Int] = [:]
+    /// The response's output index → the server_tool_use block a web search became (still open).
+    private var searchBlocks: [Int: Int] = [:]
     private var refused = false
     private var stopReason: String?
     public private(set) var finished = false
@@ -96,6 +100,26 @@ public struct OpenAIResponsesTranslator {
                                                      "delta": ["type": "text_delta", "text": .string(text)]]))
         case "response.refusal.delta":
             refused = true
+        case "response.output_item.added" where event["item"]?["type"]?.string == "web_search_call":
+            // A web search, shown as Claude's would be: Smith then knows the web was read this reply
+            guard let key = event["output_index"]?.int, searchBlocks[key] == nil else { break }
+            let i = nextIndex; nextIndex += 1
+            searchBlocks[key] = i
+            // Text before the search is its own block (as Claude's is): closed here
+            if let t = textIndex {
+                out.append(OpenAIStreamTranslator.event(["type": "content_block_stop", "index": .number(Double(t))]))
+                textIndex = nil
+            }
+            out.append(OpenAIStreamTranslator.event(["type": "content_block_start", "index": .number(Double(i)),
+                                                     "content_block": ["type": "server_tool_use", "id": event["item"]?["id"] ?? .string("ws_\(i)"),
+                                                                       "name": "web_search", "input": [:]]]))
+        case "response.output_item.done" where event["item"]?["type"]?.string == "web_search_call":
+            guard let key = event["output_index"]?.int, let i = searchBlocks.removeValue(forKey: key) else { break }
+            if let q = event["item"]?["action"]?["query"]?.string {
+                out.append(OpenAIStreamTranslator.event(["type": "content_block_delta", "index": .number(Double(i)),
+                                                         "delta": ["type": "input_json_delta", "partial_json": .string(JSONValue.object(["query": .string(q)]).jsonText)]]))
+            }
+            out.append(OpenAIStreamTranslator.event(["type": "content_block_stop", "index": .number(Double(i))]))
         case "response.output_item.added":
             let item = event["item"] ?? [:]
             guard item["type"]?.string == "function_call", let key = event["output_index"]?.int, toolBlocks[key] == nil else { break }
@@ -127,7 +151,7 @@ public struct OpenAIResponsesTranslator {
         finished = true
         var out: [SSEEvent] = []
         if !started { out.append(OpenAIStreamTranslator.event(["type": "message_start", "message": ["model": ""]])) }
-        let open = ([textIndex].compactMap { $0 } + toolBlocks.values).sorted()
+        let open = ([textIndex].compactMap { $0 } + toolBlocks.values + searchBlocks.values).sorted()
         for i in open { out.append(OpenAIStreamTranslator.event(["type": "content_block_stop", "index": .number(Double(i))])) }
         let stop: String
         if refused || stopReason == "refusal" { stop = "refusal" }

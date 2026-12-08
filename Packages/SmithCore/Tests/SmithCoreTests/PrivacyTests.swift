@@ -168,7 +168,7 @@ struct FakeSummarizer: JournalSummarizer {
         #expect(ctx.dayText().contains("Chronicles data as of"))
     }
 
-    @Test func legacyBareFlagPreservesIdentityAndPrivacy() {
+    @Test(.enabled(if: SmithContext.personaSent, "Persona is off while the prompt is rebuilt")) func legacyBareFlagPreservesIdentityAndPrivacy() {
         var ctx = SmithContext(snapshot: nil, journalDigest: nil, aboutYou: nil,
                                recentConversations: [], concerns: [], freshnessNote: nil, privateBillIDs: [])
         ctx.bare = true
@@ -204,7 +204,7 @@ struct FakeSummarizer: JournalSummarizer {
 
     /// Spoken replies: the prompt says what the voice can do (cues, with one that performs
     /// them). Typed replies get nothing about a voice.
-    @Test func spokenPromptMatchesWhatTheVoiceCanDo() {
+    @Test(.enabled(if: SmithContext.personaSent, "Persona is off while the prompt is rebuilt")) func spokenPromptMatchesWhatTheVoiceCanDo() {
         var ctx = SmithContext(snapshot: nil, journalDigest: nil, aboutYou: nil,
                                recentConversations: [], concerns: [], freshnessNote: nil, privateBillIDs: [])
         ctx.expressiveVoice = true

@@ -24,8 +24,8 @@ public enum AIProvider: String, CaseIterable, Codable, Sendable {
     public var company: String {
         switch self { case .anthropic: "Anthropic"; case .openai: "OpenAI"; case .gemini: "Google"; case .bedrock: "Amazon Web Services" }
     }
-    /// Only Claude has the built-in web search Smith uses.
-    public var hasWebSearch: Bool { self == .anthropic }
+    /// Claude's own web search, or OpenAI's (through its Responses API).
+    public var hasWebSearch: Bool { self == .anthropic || self == .openai }
 
     var chatURL: URL? {
         switch self {
@@ -264,7 +264,9 @@ public struct OpenAICompatibleTransport: ClaudeTransport {
             } else {
                 fallback.httpBody = try OpenAIFormat.body(request, model: model, provider: provider, noReasoning: true).encoded()
             }
-            let useFallback = OSAllocatedUnfairLock(initialState: responsesAPI && ResponsesModels.needs(model))
+            // Web search on OpenAI is the Responses API's own tool: a request offering it goes there directly
+            let offersWebSearch = request.tools.contains { ($0["type"]?.string ?? "").hasPrefix("web_search") }
+            let useFallback = OSAllocatedUnfairLock(initialState: responsesAPI && (ResponsesModels.needs(model) || offersWebSearch))
             let first = req, second = fallback
 
             let bytes = try await HTTPRetry.bytes(session: session, makeRequest: { useFallback.withLock { $0 } ? second : first }) { status, http, body, retries in

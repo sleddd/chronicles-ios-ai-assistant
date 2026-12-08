@@ -398,7 +398,7 @@ final class SmithBrain {
     private func runner(_ ctx: SmithContext, exposure: ToolExposure? = nil) -> ChatRunner {
         let all = tools(ctx)
         var r = ChatRunner(transport: APIKeys.transport(store.settings),
-                           tools: all + (exposure != nil && !all.isEmpty ? [MoreToolsTool(exposure: exposure!)] : []),
+                           tools: all + (exposure.map { e in [DiscoverToolsTool(exposure: e, catalog: Dictionary(all.map { ($0.name, $0.description) }, uniquingKeysWith: { a, _ in a }))] } ?? []),
                            phraseGuard: PhraseGuard(phrases: store.settings.bannedPhrases))
         r.exposure = exposure
         return r
@@ -409,21 +409,29 @@ final class SmithBrain {
     func chatSystemText(spoken: Bool = false) -> String {
         let ctx = context()
         var after = ctx.dayText(full: false)
-        if let missed = missedDoses(), !missed.isEmpty {
+        if SmithContext.personaSent, let missed = missedDoses(), !missed.isEmpty {
             after += "\n\nWhen it changes: " + DoseSchedule.note(missed)
         }
         for rule in safety.extraRules { after += "\n\n" + rule.text }
-        if store.settings.memoryEnabled {
+        if SmithContext.personaSent, store.settings.memoryEnabled {
             after += "\n\nFrom Smith's memory, when there is any: with the first message of a conversation, a short block "
                 + "of his own interests and views, how you like him to be, open threads, meaningful moments and the last few "
                 + "conversation summaries; with every message, notes that share its words and haven't come up yet. "
                 + "Private notes are never included. Each reply's \"What was sent\" shows exactly what went."
         }
         let web = Self.toolsOn && APIKeys.provider(store.settings).hasWebSearch
-        let all = tools(ctx)
+        // Exactly what a new conversation sends: the permanent tools, defined in full. The others
+        // are named only, as they are to the model (in discover_tools), until it loads them.
+        let exposure = ToolExposure.forTurn(history: [], webSearchPossible: web)
+        let r = runner(ctx, exposure: exposure)
+        let sent = r.tools.filter { exposure.contains($0.name) }
         var text = PromptReadout.text(system: ctx.stableBlocks(spoken: spoken).map(\.text).joined(separator: "\n\n"),
-                                      afterEachMessage: after, tools: all, webSearch: web)
-        if !all.isEmpty { text += "\n\nEvery tool above goes with every message." }
+                                      afterEachMessage: after, tools: sent, webSearch: false)
+        let later = r.tools.map(\.name).filter { !exposure.contains($0) }.sorted() + (web ? ["web_search"] : [])
+        if !later.isEmpty {
+            text += "\n\nNOT SENT UNTIL DISCOVERED (\(later.count))\n\nEach is sent in full only for the rest of a reply in which discover_tools "
+                + "loads it, and, once actually used, for the next reply too: " + later.joined(separator: ", ") + "."
+        }
         return text
     }
 
@@ -666,8 +674,10 @@ final class SmithBrain {
         // may already be under way)
         defer { if !Task.isCancelled { isThinking = false; workingOn = nil; scheduleCheckpoint() } }
         let ctx = context()
-        // Every tool with every message
-        let runner = self.runner(ctx)
+        // Four tools with every message (discovery, memory, expression); the rest are loaded by the
+        // model with discover_tools when it wants them, and stay once used in this conversation
+        let runner = self.runner(ctx, exposure: .forTurn(history: messages,
+                                                         webSearchPossible: Self.toolsOn && APIKeys.provider(store.settings).hasWebSearch))
         // The system prompt is fixed for the conversation. What changes turn by turn (the
         // clock, the day's facts, safety rules, a one-off instruction) follows what they
         // said as a system message in the history, and stays there.
@@ -677,7 +687,16 @@ final class SmithBrain {
         // Their day in full only for a briefing or a greeting that offers one; talk is just talk
         let dayText = ctx.dayText(full: false)
         var memorySent: String?
-        if messages.last?["role"]?.string == "user" {
+        if !SmithContext.personaSent {
+            // For now only the clock goes with the message (runtime context, not a tool call); doses
+            // and memory are reached through the tools. A one-off instruction (a greeting, a
+            // briefing) is what the button asked for.
+            if messages.last?["role"]?.string == "user" {
+                var note = dayText
+                if let turnInstruction { note += "\n\n" + turnInstruction }
+                messages.append(["role": "system", "content": .string(note)])
+            }
+        } else if messages.last?["role"]?.string == "user" {
             let day = dayText
             // The day's facts only when they changed; otherwise just the time (the first line)
             let facts = day.split(separator: "\n", maxSplits: 1).dropFirst().first.map(String.init) ?? ""
@@ -713,7 +732,7 @@ final class SmithBrain {
         if !lastUser.isEmpty { sent.parts.append(.init(title: "Your message", text: lastUser)) }
         let earlier = max(0, messages.filter { $0["role"]?.string != "system" }.count - 1)
         if earlier > 0 { sent.parts.append(.init(title: "Earlier in this chat", text: "\(earlier) earlier message\(earlier == 1 ? "" : "s") in this conversation: what you said and Smith's replies.")) }
-        sent.parts.append(.init(title: "Your day, from Chronicles", text: dayText))
+        sent.parts.append(.init(title: SmithContext.personaSent ? "Your day, from Chronicles" : "The time", text: dayText))
         if let memorySent { sent.parts.append(.init(title: "From Smith's memory", text: memorySent)) }
         // In safe mode a reply is held until it's been screened whole; otherwise each
         // sentence is checked on this device as it arrives, and the whole reply afterwards.
@@ -836,7 +855,7 @@ final class SmithBrain {
         case "medications": "Looked up: your medications"
         case "priorities": "Looked up: your priorities list"
         case "react": "Reacted to your message"
-        case "more_tools": "Asked for more tools"
+        case "discover_tools": "Finding the right tools"
         case "express": "Made a face"
         case "show_day_list": "Put today's list on the screen"
         case "reminders": "Reminders"
@@ -878,7 +897,7 @@ final class SmithBrain {
         case "bills_due": "Checking your bills…"
         case "medications": "Checking your medications…"
         case "react": "Reacting…"
-        case "more_tools": "Thinking"
+        case "discover_tools": "Thinking"
         case "express": "Thinking"
         case "memory": "Remembering…"
         case "search_journal": "Reading your journal…"
@@ -975,7 +994,7 @@ final class SmithBrain {
         // is made, the safe rules apply if the open chat is under them, and the answer is
         // screened whole before a word of it is spoken
         let screen = Task { await safety.classify([(user: true, text: question)]) }
-        let req = ClaudeRequest(model: store.settings.model, effort: "low", system: ctx.stableBlocks(spoken: true) + [SystemBlock(ctx.dayText(full: false))] + safety.extraRules,
+        let req = ClaudeRequest(model: store.settings.model, effort: "low", system: ctx.stableBlocks(spoken: true) + (SmithContext.personaSent ? [SystemBlock(ctx.dayText(full: false))] : []) + safety.extraRules,
                                 messages: [["role": "user", "content": .string(question)]],
                                 tools: runner.toolDefinitions(webSearch: Self.toolsOn && APIKeys.provider(store.settings).hasWebSearch))
         do {

@@ -39,7 +39,7 @@ struct SettingsAICard: View {
             }
             // What leaves the device, and to whom: plain to read
             Caption("What you say to \(s.name), and what \(s.name) sends with it, goes to \(provider.company) under its own terms."
-                 + (provider.hasWebSearch ? "" : " Web search is only available with Claude."),
+                 + (provider.hasWebSearch ? "" : " Web search is only available with Claude and OpenAI."),
                  size: 10, color: Theme.dim)
             if provider == .anthropic { claudeSettings }
             else if APIKeys.followed == nil { otherProviderSettings }

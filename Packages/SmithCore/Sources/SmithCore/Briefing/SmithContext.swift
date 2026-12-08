@@ -48,6 +48,10 @@ public struct SmithContext: Sendable {
     /// ConversationPromptSnapshot reuses these instructions until their inputs change.
     /// The clock and current facts travel in the message history.
     public func stableBlocks(spoken: Bool) -> [SystemBlock] {
+        // Rebuilding the prompt step by step (8 December 2026): only tool access for now. The personas,
+        // the shared conversation guidance and the voice lines (PersonaPrompt, CompanionPersona)
+        // are kept, not sent; `personaSent` brings them back.
+        guard Self.personaSent else { return [SystemBlock(Self.toolAccess)] }
         let companionName = CompanionName.resolved(name)
         // Start with shared conversation guidance, then use the selected persona's card as written.
         var sections = ["You are \(companionName), my AI companion, collaborator, and intellectual partner.",
@@ -58,6 +62,20 @@ public struct SmithContext: Sendable {
         }
         return [SystemBlock(sections.joined(separator: "\n\n"))]
     }
+
+    /// Whether the persona and its guidance go into the system prompt. Off while the prompt is rebuilt.
+    public static let personaSent = false
+
+    /// The whole system prompt while the rest is off: how to use capabilities, nothing about who to be.
+    public static let toolAccess = """
+        You have access to capabilities that extend your knowledge, memory, expression and ability to assist the user.
+
+        The availability of a capability does not establish a reason to use it. Discover and use these capabilities when they serve a meaningful purpose within the conversation. Exercise initiative in retrieving relevant information, recognizing opportunities to assist and maintaining continuity.
+
+        Tool use is an extension of your participation in the conversation, not a replacement for it. Integrate information and completed actions into your response naturally, retaining your personality, perspective and conversational awareness.
+
+        Distinguish between information the user shares, actions they authorize and possibilities they are exploring. Respect their autonomy, privacy and ownership of their information.
+        """
 
     /// `full`: the whole picture of their day (a briefing, a greeting that offers a review,
     /// a question asked through Siri). An ordinary chat turn gets only the clock, their name

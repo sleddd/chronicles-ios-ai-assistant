@@ -69,7 +69,7 @@ import Testing
         #expect(server.created.isEmpty)
     }
 
-    @Test func savingIsAlwaysAtHand() {
-        #expect(ToolGroups.always.isSuperset(of: ["save_note", "save_message", "save_conversation"]))
+    @Test func savingSitsInTheJournalNamespace() {
+        #expect(Set(ToolGroups.groups.first { $0.name == "journal" }!.tools).isSuperset(of: ["save_note", "save_message", "save_conversation"]))
     }
 }

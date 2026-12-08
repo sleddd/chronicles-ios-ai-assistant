@@ -305,7 +305,6 @@ import Testing
         #expect(undone.items.isEmpty)
         #expect(try await tool.run(["explicit": true]) == "Undid it.")
         #expect(try await tool.run(["change": "flights", "explicit": true]) == "Undid it.")
-        #expect(ToolExposure.forTurn(message: "Remove that meal", history: [], webSearchPossible: false).contains("undo_change"))
         #expect(undone.items == [dentist.uuidString, flights.uuidString])
 
         ctx.recentChanges = { [] }

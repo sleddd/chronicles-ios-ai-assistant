@@ -1,79 +1,43 @@
 import Foundation
 
-/// Which of Smith's tools are in front of him on a turn. His identity and expression (memory,
-/// reactions, faces) always are. The rest come in groups: brought in by plain words in what they
-/// said (a question about the time, the agenda, a medication), or by Smith asking for a group
-/// himself (`more_tools`). The words decide which capabilities are relevant, never what kind
-/// of conversation it is; that is Smith's to judge.
+/// Which tools are in front of the model on a turn. Four always are: discovery, memory and
+/// expression (the orb, reactions). Everything else sits in namespaces, and the model loads
+/// what it needs with `discover_tools`, a whole namespace or single tools. Nothing decides
+/// for it from the words of a message: when a capability is relevant is its call.
 public enum ToolGroups {
     public struct Group: Sendable {
         public let name: String
-        /// What it holds, in a few words, for `more_tools`.
+        /// What it holds, in a few words, for `discover_tools`.
         public let holds: String
         public let tools: [String]
-        /// Words (whole, lower-case) that bring it in when they appear in their message.
-        public let words: [String]
     }
 
-    /// Always given: his identity and expression, and saving what comes up in conversation
-    /// (a meal, how they slept, something for their journal), which no word
-    /// list could catch in time.
-    public static let always: Set<String> = ["memory", "react", "express", "more_tools",
-                                             "log_meal", "update_wellness", "save_note", "undo_change",
-                                             // Saving what they sent, or the conversation, word for word: asked for in
-                                             // any words ("keep this", "put that in my journal"), so always at hand
-                                             "save_message", "save_conversation"]
+    public static let always: Set<String> = ["discover_tools", "memory", "express", "react"]
 
+    /// The namespaces. A tool may sit in more than one (undo goes with every kind of change).
     public static let groups: [Group] = [
-        Group(name: "time_and_weather", holds: "the current time and date, and the weather where they are",
-              tools: ["current_time", "weather"],
-              words: ["time", "date", "day", "today", "tonight", "tomorrow", "weather", "rain", "raining", "snow", "sunny",
-                      "cold", "hot", "temperature", "forecast", "outside", "clock", "o'clock", "morning", "evening", "late", "early"]),
-        Group(name: "schedule", holds: "their agenda, calendar, tasks, priorities list, goals and bills in Chronicles, and changing tasks, events and priorities",
-              tools: ["today_overview", "find_tasks", "plan_review", "goals_progress", "priorities", "bills_due",
-                      "add_task", "set_task_status", "edit_task", "task_blockers", "delete_task", "edit_priorities",
-                      "edit_event", "apply_plan"],
-              words: ["agenda", "schedule", "calendar", "plan", "plans", "planned", "planning", "task", "tasks", "todo", "to-do",
-                      "priority", "priorities", "goal", "goals", "deadline", "deadlines", "due", "bill", "bills", "appointment",
-                      "appointments", "meeting", "meetings", "event", "events", "reschedule", "move", "busy", "week", "tomorrow",
-                      "today", "undo", "remind", "milestone", "milestones", "overdue", "blocked"]),
-        Group(name: "medications", holds: "their medications in Chronicles and the doses logged",
-              tools: ["medications"],
-              words: ["medication", "medications", "meds", "med", "pill", "pills", "dose", "doses", "dosage", "prescription",
-                      "pharmacy", "refill", "tablet", "vitamin", "vitamins"]),
-        Group(name: "journal", holds: "their journal entries and the tags on them",
-              tools: ["search_journal", "find_tags"],
-              words: ["journal", "wrote", "write", "written", "entry", "entries", "diary", "tag", "tags"]),
-        Group(name: "media", holds: "their books, films, shows and music, and saving them on request",
-              tools: ["find_media", "add_media", "update_media"],
-              words: ["media", "book", "books", "reading", "read", "movie", "movies", "film", "films", "show", "shows",
-                      "series", "watching", "watched", "watchlist", "watch list", "music", "album", "song", "songs", "listening"]),
-        Group(name: "kitchen", holds: "their recipes and shopping list in Chronicles",
-              tools: ["add_recipe", "update_recipe", "add_to_shopping_list"],
-              words: ["recipe", "recipes", "cook", "cooking", "cooked", "bake", "baking", "baked", "ingredient", "ingredients",
-                      "shopping", "groceries", "grocery", "store", "buy", "pick up", "supermarket", "list"]),
-        Group(name: "news", holds: "today's news headlines, including sport results",
-              tools: ["news"],
-              words: ["news", "headline", "headlines", "happening", "happened", "world", "election", "politics", "president",
-                      "economy", "stocks", "market", "sport", "sports", "f1", "formula", "grand prix", "race", "won", "win",
-                      "winner", "wins", "result", "results", "score", "scores", "match", "game", "championship", "league",
-                      "football", "soccer", "tennis", "golf", "cricket", "nba", "nfl"]),
-        Group(name: "web", holds: "searching the web",
-              tools: ["web_search"],
-              words: ["search", "google", "look up", "lookup", "online", "internet", "news", "latest", "web", "website"]),
+        Group(name: "planning", holds: "tasks, deadlines, priorities, goals, calendars and plan revisions",
+              tools: ["find_tasks", "add_task", "set_task_status", "edit_task", "task_blockers", "delete_task",
+                      "priorities", "edit_priorities", "goals_progress", "plan_review", "apply_plan", "edit_event", "undo_change"]),
+        Group(name: "journal", holds: "entries, topics, tags, notes and conversations",
+              tools: ["list_topics", "find_entries", "read_entry", "create_entry", "update_entry", "delete_entry",
+                      "search_journal", "journal_summary", "find_tags", "tag_entry", "save_note", "save_message", "save_conversation", "undo_change"]),
+        Group(name: "wellness", holds: "sleep, mood, hydration, meals, medications and habits",
+              tools: ["wellness_history", "update_wellness", "log_meal", "medications", "log_dose", "check_habit", "undo_change"]),
+        Group(name: "media", holds: "books, films, television and music",
+              tools: ["find_media", "add_media", "update_media", "web_search", "undo_change"]),
+        Group(name: "household", holds: "shopping, recipes and bills",
+              tools: ["add_to_shopping_list", "add_recipe", "update_recipe", "bills_due", "mark_bill_paid", "undo_change"]),
+        Group(name: "daily", holds: "daily overview, briefings and reminders",
+              tools: ["today_overview", "morning_briefing", "show_day_list", "reminders", "current_time"]),
+        Group(name: "information", holds: "news and weather",
+              tools: ["news", "weather", "web_search"]),
     ]
 
-    /// The group a tool belongs to, if any.
+    /// The first namespace a tool belongs to, if any.
     public static func group(of tool: String) -> Group? { groups.first { $0.tools.contains(tool) } }
 
-    /// The groups their message brings in by its words.
-    public static func groups(for text: String) -> [Group] {
-        let t = text.lowercased()
-        let words = Set(t.split(whereSeparator: { !$0.isLetter && $0 != "'" && $0 != "-" }).map(String.init))
-        return groups.filter { g in g.words.contains { w in w.contains(" ") ? t.contains(w) : words.contains(w) } }
-    }
-
-    /// Tools named in tool calls already in the conversation (their groups stay in front of him,
+    /// Tools named in tool calls already in the conversation (they stay in front of the model,
     /// so every tool call in the history has its definition).
     public static func usedTools(in messages: [JSONValue]) -> Set<String> {
         var used = Set<String>()
@@ -86,8 +50,8 @@ public enum ToolGroups {
     }
 }
 
-/// The tools in front of Smith for one reply. Shared with `more_tools`, which adds a group
-/// partway through; the next step of the reply sees it.
+/// The tools in front of the model for one reply. Shared with `discover_tools`, which adds
+/// some partway through; the next step of the reply sees them.
 public final class ToolExposure: @unchecked Sendable {
     private let lock = NSLock()
     private var names: Set<String>
@@ -100,46 +64,119 @@ public final class ToolExposure: @unchecked Sendable {
     public func contains(_ tool: String) -> Bool { lock.withLock { names.contains(tool) } }
     public var webSearch: Bool { webSearchPossible && contains("web_search") }
 
-    /// Adds a group. Returns the tools that are new.
+    /// Adds tools. Returns those that are new.
     @discardableResult
-    public func add(_ group: ToolGroups.Group) -> [String] {
+    public func add(_ tools: [String]) -> [String] {
         lock.withLock {
-            let new = group.tools.filter { !names.contains($0) && ($0 != "web_search" || webSearchPossible) }
-            names.formUnion(new)
+            var new: [String] = []
+            for t in tools where !names.contains(t) && (t != "web_search" || webSearchPossible) {
+                names.insert(t); new.append(t)
+            }
             return new
         }
     }
 
-    /// What one turn starts with: the tools always given, those their message's words bring in,
-    /// and those already used in the conversation.
-    public static func forTurn(message: String, history: [JSONValue], webSearchPossible: Bool) -> ToolExposure {
+    /// How many of the person's messages a tool stays loaded for after it was last used: the
+    /// message it was used for and the next one ("yes, do that"). Older use doesn't count.
+    public static let retainedTurns = 2
+
+    /// What one turn starts with: the four always given, and the tools called while answering the
+    /// last `retainedTurns` messages. Within a reply, whatever `discover_tools` loads stays until the
+    /// reply ends. Nothing else carries over: not the rest of a namespace, not what was discovered
+    /// but not used, not a tool used further back (it is discovered again if it's needed again).
+    public static func forTurn(history: [JSONValue], webSearchPossible: Bool) -> ToolExposure {
         var names = ToolGroups.always
-        for g in ToolGroups.groups(for: message) { names.formUnion(g.tools) }
-        for t in ToolGroups.usedTools(in: history) { if let g = ToolGroups.group(of: t) { names.formUnion(g.tools) } else { names.insert(t) } }
+        names.formUnion(ToolGroups.usedTools(in: recent(history, turns: retainedTurns)))
         if !webSearchPossible { names.remove("web_search") }
         return ToolExposure(names: names, webSearchPossible: webSearchPossible)
     }
+
+    /// The history from the start of the last `turns` messages the person wrote (tool results,
+    /// which also travel as user messages, don't count as theirs).
+    static func recent(_ history: [JSONValue], turns: Int) -> [JSONValue] {
+        var seen = 0
+        for i in history.indices.reversed() {
+            let m = history[i]
+            guard m["role"]?.string == "user" else { continue }
+            let isToolResult = m["content"]?.array?.contains { $0["type"]?.string == "tool_result" } ?? false
+            if isToolResult { continue }
+            seen += 1
+            if seen == turns { return Array(history[i...]) }
+        }
+        return history
+    }
 }
 
-/// Smith asking for a group of tools he doesn't have in front of him.
-public struct MoreToolsTool: LocalTool {
+/// The model loading capabilities it doesn't have in front of it: a namespace, or single tools.
+public struct DiscoverToolsTool: LocalTool {
     let exposure: ToolExposure
-    public init(exposure: ToolExposure) { self.exposure = exposure }
-    public var name: String { "more_tools" }
-    public var description: String {
-        "Adds a group of tools to the ones you have, for the rest of this reply: "
-            + ToolGroups.groups.filter { $0.name != "web" || exposure.webSearchPossible }
-                .map { "\($0.name) (\($0.holds))" }.joined(separator: "; ") + "."
+    /// Every tool that can be loaded, by name, with its description.
+    let catalog: [String: String]
+    public init(exposure: ToolExposure, catalog: [String: String]) { self.exposure = exposure; self.catalog = catalog }
+
+    /// The namespaces, holding only tools that exist right now (no Chronicles actions while locked).
+    var namespaces: [ToolGroups.Group] {
+        ToolGroups.groups.map { g in
+            ToolGroups.Group(name: g.name, holds: g.holds,
+                             tools: g.tools.filter { catalog[$0] != nil || ($0 == "web_search" && exposure.webSearchPossible) })
+        }.filter { !$0.tools.isEmpty }
     }
+
+    public var name: String { "discover_tools" }
+    public var description: String {
+        "Discover and load capabilities by namespace or tool name. Loaded tools last for the rest of this reply; "
+            + "a tool you use stays loaded for your next reply too.\n\nAvailable namespaces:\n"
+            + namespaces.map { "- \($0.name): \(holds($0))" }.joined(separator: "\n")
+            + "\n\nTo see a namespace's tool names without loading them, use directory."
+    }
+
+    /// Web search is named only when it can be used.
+    func holds(_ g: ToolGroups.Group) -> String {
+        guard g.tools.contains("web_search") else { return g.holds }
+        switch g.name {
+        case "information": return "news, weather and web search"
+        case "media": return g.holds + ", and looking them up on the web"
+        default: return g.holds
+        }
+    }
+
     public var inputSchema: JSONValue {
-        ["type": "object", "properties": [
-            "group": ["type": "string", "enum": .array(ToolGroups.groups.filter { $0.name != "web" || exposure.webSearchPossible }.map { .string($0.name) })],
-        ], "required": ["group"], "additionalProperties": false]
+        let names: JSONValue = .array(namespaces.map { .string($0.name) })
+        return ["type": "object", "properties": [
+            "namespace": ["type": "string", "enum": names, "description": "A namespace to load whole. Optional."],
+            "tools": ["type": "array", "items": ["type": "string"], "description": "Tool names to load. Optional."],
+            "directory": ["type": "string", "enum": names, "description": "A namespace whose tool names to list, loading nothing. Optional."],
+        ], "additionalProperties": false]
     }
     public func run(_ input: JSONValue) async throws -> String {
-        guard let g = ToolGroups.groups.first(where: { $0.name == input["group"]?.string }) else { return "No such group." }
-        if g.name == "web", !exposure.webSearchPossible { return "Web search isn't available with this AI service." }
-        let new = exposure.add(g)
-        return new.isEmpty ? "Already available: \(g.tools.joined(separator: ", "))." : "Now available: \(new.joined(separator: ", "))."
+        if let d = input["directory"]?.string {
+            guard let g = namespaces.first(where: { $0.name == d }) else { return "No namespace called \(d)." }
+            return "\(g.name): " + g.tools.map { t in
+                t == "web_search" ? "web_search (search the web)" : "\(t) (\(Self.gist(catalog[t] ?? "")))"
+            }.joined(separator: "; ") + "."
+        }
+        var wanted: [String] = []
+        if let n = input["namespace"]?.string {
+            guard let g = namespaces.first(where: { $0.name == n }) else { return "No namespace called \(n)." }
+            wanted += g.tools
+        }
+        let named = (input["tools"]?.array ?? []).compactMap(\.string)
+        let unknown = named.filter { catalog[$0] == nil && !($0 == "web_search" && exposure.webSearchPossible) }
+        wanted += named.filter { !unknown.contains($0) }
+        guard !wanted.isEmpty else {
+            return unknown.isEmpty ? "Name a namespace or tools to load, or a namespace's directory." : "No tools called \(unknown.joined(separator: ", "))."
+        }
+        exposure.add(wanted)
+        // Names only: the definitions come with the tools, and this answer stays in the history
+        var out = "Loaded for this reply: " + Set(wanted).sorted().joined(separator: ", ") + "."
+        if !unknown.isEmpty { out += " Not found: \(unknown.joined(separator: ", "))." }
+        return out
+    }
+
+    /// A few words on what a tool does: its first sentence, cut short.
+    static func gist(_ description: String) -> String {
+        var s = description.range(of: ". ").map { String(description[..<$0.lowerBound]) } ?? description
+        if s.hasSuffix(".") { s.removeLast() }
+        return s.count > 80 ? String(s.prefix(79)) + "…" : s
     }
 }

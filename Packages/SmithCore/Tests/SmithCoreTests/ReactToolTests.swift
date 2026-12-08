@@ -232,23 +232,60 @@ import Testing
 }
 
 @Suite struct ToolGroupTests {
-    @Test func wordsBringInGroupsAndOrdinaryTalkDoesNot() {
-        #expect(ToolGroups.groups(for: "What's on my agenda tomorrow?").map(\.name).contains("schedule"))
-        #expect(ToolGroups.groups(for: "Did I take my meds?").map(\.name) == ["medications"])
-        #expect(ToolGroups.groups(for: "I had the strangest dream about a lighthouse").isEmpty)
-        let ex = ToolExposure.forTurn(message: "Tell me something interesting", history: [], webSearchPossible: true)
-        #expect(ex.current == ToolGroups.always)
+    @Test func aTurnStartsWithFourToolsWhateverIsSaid() {
+        let ex = ToolExposure.forTurn(history: [], webSearchPossible: true)
+        #expect(ex.current == ["discover_tools", "memory", "express", "react"])
         #expect(!ex.webSearch)
     }
 
-    @Test func toolsUsedEarlierStayAndMoreToolsAddsAGroup() async throws {
+    @Test func onlyToolsUsedEarlierStayAndDiscoveryLoadsMore() async throws {
         let history: [JSONValue] = [["role": "assistant", "content": [["type": "tool_use", "id": "1", "name": "find_tasks", "input": [:]]]]]
-        let ex = ToolExposure.forTurn(message: "hello", history: history, webSearchPossible: false)
-        #expect(ex.contains("plan_review") && !ex.contains("medications"))
-        let out = try await MoreToolsTool(exposure: ex).run(["group": "medications"])
-        #expect(out == "Now available: medications." && ex.contains("medications"))
-        #expect(try await MoreToolsTool(exposure: ex).run(["group": "web"]) == "Web search isn't available with this AI service.")
-        #expect(!ex.webSearch)
+        let ex = ToolExposure.forTurn(history: history, webSearchPossible: false)
+        #expect(ex.contains("find_tasks") && !ex.contains("plan_review") && !ex.contains("medications"))
+        let catalog = ["medications": "Their medications. More words.", "log_dose": "Logs a dose.", "weather": "The weather."]
+        let discover = DiscoverToolsTool(exposure: ex, catalog: catalog)
+        // The description names namespaces, never tools; the directory names a namespace's tools without loading them
+        #expect(discover.description.contains("- wellness: sleep, mood, hydration, meals, medications and habits"))
+        #expect(!discover.description.contains("log_dose") && !discover.description.contains("web search"))
+        let directory = try await discover.run(["directory": "wellness"])
+        #expect(directory == "wellness: medications (Their medications); log_dose (Logs a dose).")
+        #expect(!ex.contains("log_dose"))
+        let out = try await discover.run(["namespace": "wellness"])
+        #expect(out == "Loaded for this reply: log_dose, medications.")
+        #expect(ex.contains("medications") && ex.contains("log_dose"))
+        // Single tools, without the rest of their namespace
+        _ = try await discover.run(["tools": ["weather", "web_search", "nonsense"]])
+        #expect(ex.contains("weather") && !ex.contains("news") && !ex.webSearch)
+        #expect(try await discover.run(["tools": ["nonsense"]]) == "No tools called nonsense.")
+        // Media can be looked up on the web, when web search can be used at all
+        let withWeb = DiscoverToolsTool(exposure: ToolExposure(names: [], webSearchPossible: true), catalog: ["find_media": "Finds media."])
+        #expect(withWeb.description.contains("- media: books, films, television and music, and looking them up on the web"))
+        #expect(try await withWeb.run(["directory": "media"]).contains("web_search"))
+        let noWeb = DiscoverToolsTool(exposure: ToolExposure(names: [], webSearchPossible: false), catalog: ["find_media": "Finds media."])
+        #expect(noWeb.description.contains("- media: books, films, television and music\n"))
+    }
+
+    @Test func aToolStaysForTheNextReplyThenGoes() {
+        func user(_ t: String) -> JSONValue { ["role": "user", "content": .string(t)] }
+        func used(_ name: String, _ id: String) -> [JSONValue] {
+            [["role": "assistant", "content": [["type": "tool_use", "id": .string(id), "name": .string(name), "input": [:]]]],
+             ["role": "user", "content": [["type": "tool_result", "tool_use_id": .string(id), "content": "ok"]]],
+             ["role": "assistant", "content": "Done."]]
+        }
+        // find_tasks answered the previous message: still loaded for this one
+        var h = [user("What's on today?")] + used("find_tasks", "1") + [user("Mark the first one done")]
+        #expect(ToolExposure.forTurn(history: h, webSearchPossible: false).contains("find_tasks"))
+        // One message further on, it has gone
+        h += [["role": "assistant", "content": "Done."], user("Thanks")]
+        #expect(ToolExposure.forTurn(history: h, webSearchPossible: false).current == ToolGroups.always)
+    }
+
+    @Test func everyToolSitsInANamespace() {
+        let ctx = ChroniclesActionContext(writer: { nil }, snapshot: { nil }, topicID: { _ in nil }, hiddenTopicIDs: { [] },
+                                          estimateNutrients: { _, _, _ in nil }, didWrite: { _ in })
+        let names = ChroniclesActionTools.all(ctx, userMessage: "").map(\.name)
+        let placed = Set(ToolGroups.groups.flatMap(\.tools)).union(ToolGroups.always)
+        #expect(Set(names).subtracting(placed).isEmpty, "\(Set(names).subtracting(placed))")
     }
 
     @Test func theRunnerOffersOnlyWhatIsExposed() {

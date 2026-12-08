@@ -696,6 +696,11 @@ public actor ChroniclesLiveSync {
         return find(await heldAndChangedSince())
     }
 
+    /// Every entry held (all of them shared with AI), journal and topic entries alike.
+    public func visibleEntries() -> [LiveEntry] { Array(entries.values) + Array(journalEntries.values) }
+    /// Topic names by id, as of the last refresh.
+    public func topicNameList() -> [Int: String] { topicNames }
+
     /// The entry as it is held (from the last refresh; writes read their own fresh copy).
     func entry(_ id: Int) -> LiveEntry? { entries[id] }
 

@@ -32,6 +32,10 @@ public struct ChroniclesActionContext: Sendable {
     public var hiddenFeatures: @Sendable () async -> Set<String> = { [] }
     /// The Meals row linked to a dose (see `MedNutrients.linkKey`), if there is one.
     public var doseLinkEntryID: @Sendable (String) async -> Int? = { _ in nil }
+    /// Every entry the AI app may see, as last synced (journal and topic entries alike).
+    public var visibleEntries: @Sendable () async -> [LiveEntry] = { [] }
+    /// Topic names by id (all of them; `sharedTopics` leaves out those kept from AI).
+    public var topicNames: @Sendable () async -> [Int: String] = { [:] }
     public var mealLogs = MealLogReceipts()
     public var now: @Sendable () -> Date
     public var timeZone: TimeZone
@@ -886,6 +890,7 @@ public enum ChroniclesActionTools {
          EditTaskTool(ctx), TaskBlockersTool(ctx), DeleteTaskTool(ctx), EditPrioritiesTool(ctx), EditEventTool(ctx), TagEntryTool(ctx),
          MarkBillPaidTool(ctx), UpdateWellnessTool(ctx, userMessage: userMessage), ApplyPlanTool(ctx), UndoChangeTool(ctx),
          UpdateMediaTool(ctx, userMessage: userMessage), AddRecipeTool(ctx), UpdateRecipeTool(ctx), AddToShoppingListTool(ctx)]
+            + EntryTools.all(ctx) + [WellnessHistoryTool(ctx)]
     }
 
 }

@@ -25,8 +25,10 @@ import Testing
         #expect(body["reasoning"]?["effort"]?.string == r.effort)
         #expect(body["safety_identifier"]?.string == "anon-1")
         let tools = try #require(body["tools"]?.array)
-        #expect(tools.count == 1)   // Claude's web search has no equivalent
+        #expect(tools.count == 2)
         #expect(tools[0]["type"]?.string == "function" && tools[0]["name"]?.string == "find_tasks")
+        // Claude's web search, offered: OpenAI's own in its place
+        #expect(tools[1] == ["type": "web_search"])
         // Not strict: strict would make every optional field required
         #expect(tools[0]["strict"]?.bool == false)
         let items = try #require(body["input"]?.array)
@@ -67,6 +69,28 @@ import Testing
         let block = try #require(call.content.first)
         #expect(block["id"]?.string == "c1" && block["name"]?.string == "find_tasks")
         #expect(block["input"]?["day"]?.string == "today")
+    }
+
+    @Test func aWebSearchCountsAsReadingTheWebAndKeepsTheTextAroundIt() throws {
+        let acc = try run([
+            ["type": "response.created", "response": ["model": "gpt-x"]],
+            ["type": "response.output_text.delta", "output_index": 0, "delta": "Let me check. "],
+            ["type": "response.output_item.added", "output_index": 1, "item": ["type": "web_search_call", "id": "ws1"]],
+            ["type": "response.output_item.done", "output_index": 1, "item": ["type": "web_search_call", "id": "ws1",
+                                                                             "action": ["type": "search", "query": "F1 champion 2026"]]],
+            ["type": "response.output_text.delta", "output_index": 2, "delta": "It was decided in Abu Dhabi."],
+            ["type": "response.completed", "response": ["status": "completed"]],
+        ])
+        #expect(acc.stopReason == "end_turn")   // nothing for Smith to run: the search ran on OpenAI's side
+        let types = acc.content.compactMap { $0["type"]?.string }
+        #expect(types == ["text", "server_tool_use", "text"])
+        let search = try #require(acc.content.first { $0["type"]?.string == "server_tool_use" })
+        #expect(search["name"]?.string == "web_search" && search["input"]?["query"]?.string == "F1 champion 2026")
+        #expect(acc.text == "Let me check. It was decided in Abu Dhabi.")
+        // In the next request to OpenAI the search block is dropped; the text stays
+        let next = OpenAIResponsesFormat.body(ClaudeRequest(model: .sonnet, system: [], messages: [
+            ["role": "assistant", "content": .array(acc.content)]]), model: "gpt-x")
+        #expect(next["input"]?.array?.count == 1 && !next.jsonText.contains("server_tool_use"))
     }
 
     @Test func cutOffAndRefusalAreReported() throws {

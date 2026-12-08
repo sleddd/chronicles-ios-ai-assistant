@@ -223,7 +223,6 @@ import Testing
         let plans = "I’m thinking of having pizza for dinner."
         let tools = try await actions(server, userMessage: plans)
         #expect(try await run(tools, "add_media", ["title": "pizza", "type": "book"]).hasPrefix("Not saved."))
-        #expect(!ToolExposure.forTurn(message: plans, history: [], webSearchPossible: false).contains("add_media"))
 
         for message in ["Yes, I ate.", "I ate just right today.", "Please log that I did not eat too much."] {
             let tools = try await actions(server, userMessage: message)
