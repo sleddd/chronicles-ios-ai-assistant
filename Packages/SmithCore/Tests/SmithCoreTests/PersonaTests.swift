@@ -3,6 +3,23 @@ import Testing
 @testable import SmithCore
 
 @Suite struct PersonaTests {
+    @Test func sharedGuidanceEncouragesContributionWithoutQuietOrSerialQuestions() {
+        var context = SmithContext(snapshot: nil, journalDigest: nil, aboutYou: nil,
+                                   recentConversations: [], concerns: [], freshnessNote: nil, privateBillIDs: [])
+        let shared = PersonaPrompt.sharedInstructions
+        #expect(shared.contains("Contribute before asking. Questions are optional"))
+        #expect(shared.contains("Stay with my answer and develop it"))
+        #expect(shared.contains("If the thought is worth sharing, share it."))
+        #expect(!shared.contains("request for quiet"))
+        #expect(!shared.contains("quiet companionship"))
+        for profile in CompanionPersona.allCases {
+            context.persona = profile
+            let text = context.stableBlocks(spoken: false).map(\.text).joined()
+            #expect(text.hasPrefix(profile.card.prompt(companionName: CompanionName.fallback)))
+            #expect(text.components(separatedBy: shared).count == 2)
+        }
+    }
+
     @Test func everyProfileSendsItsCardPromptForTheNamedCompanion() {
         var context = SmithContext(name: " Alex ", snapshot: nil, journalDigest: nil, aboutYou: nil,
                                    recentConversations: [], concerns: [], freshnessNote: nil, privateBillIDs: [])
