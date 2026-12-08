@@ -1,6 +1,6 @@
 import Foundation
 
-/// Expression choices for the same persistent companion. Raw values are saved settings.
+/// Expression choices for the same companion. Raw values are saved settings.
 public enum CompanionPersona: String, CaseIterable, Sendable, Codable {
     case puterJ = "puter"
     case smith
@@ -13,7 +13,7 @@ public enum CompanionPersona: String, CaseIterable, Sendable, Codable {
 
     public init(from decoder: Decoder) throws {
         let value = try decoder.singleValueContainer().decode(String.self)
-        if value == "puterJ" { self = .puterJ }
+        if value == "puterJ" || value == "puterK" { self = .puterJ }
         else if value == "none" { self = .smith }
         else if let profile = Self(rawValue: value) { self = profile }
         else {
@@ -24,10 +24,7 @@ public enum CompanionPersona: String, CaseIterable, Sendable, Codable {
 
     public var definition: ExpressionProfile { ExpressionRegistry.bundled.profile(id: rawValue) }
     public var label: String { definition.displayName }
-    public var summary: String { definition.description }
-    public var prompt: String { definition.textDirection }
-    public var voiceGuidance: String? { definition.voiceDirection }
-    public var spokenDirection: String? { definition.spokenDirection }
+    public var card: PersonaCard { definition.card }
 }
 
 public struct ExpressionProfile: Codable, Sendable {
@@ -35,18 +32,26 @@ public struct ExpressionProfile: Codable, Sendable {
     public let version: Int
     public let displayName: String
     public let description: String
-    public let expressiveProfile: String
-    public let toneAndStyle: [String]
-    public let voiceDirection: String
-    public let expressionPrompt: String
+    let markdownResource: String
+    public let card: PersonaCard
 
-    /// Acoustic direction is reserved for requests whose responses will be spoken.
-    public var textDirection: String {
-        expressionPrompt.components(separatedBy: "\n\nFor spoken delivery,")[0]
+    enum CodingKeys: String, CodingKey {
+        case id, version, displayName, description, markdownResource
     }
-    public var spokenDirection: String? {
-        guard let start = expressionPrompt.range(of: "For spoken delivery,") else { return nil }
-        return String(expressionPrompt[start.lowerBound...])
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        version = try values.decode(Int.self, forKey: .version)
+        displayName = try values.decode(String.self, forKey: .displayName)
+        description = try values.decode(String.self, forKey: .description)
+        markdownResource = try values.decode(String.self, forKey: .markdownResource)
+        guard let url = Bundle.module.url(forResource: markdownResource, withExtension: "md"),
+              let text = try? String(contentsOf: url, encoding: .utf8),
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw ExpressionRegistry.ValidationError.invalidRegistry
+        }
+        card = PersonaCard(markdown: text)
     }
 }
 
@@ -67,13 +72,10 @@ public struct ExpressionRegistry: Decodable, Sendable {
         let ids = registry.profiles.map(\.id)
         guard registry.schemaVersion == 1,
               Set(ids) == Set(CompanionPersona.allCases.map(\.rawValue)),
-              Set(ids).count == ids.count,
-              registry.profiles.allSatisfy({ profile in
-                  profile.version == 1 && !profile.expressionPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                      && !profile.displayName.isEmpty && !profile.expressiveProfile.isEmpty && !profile.description.isEmpty
-                      && !profile.textDirection.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                      && !profile.toneAndStyle.isEmpty && !profile.voiceDirection.isEmpty
-              }) else { throw ValidationError.invalidRegistry }
+              Set(ids).count == ids.count else { throw ValidationError.invalidRegistry }
+        guard registry.profiles.allSatisfy({
+            $0.version == 1 && !$0.displayName.isEmpty && !$0.description.isEmpty && $0.card.prompt.hasPrefix("Role: Act as {name}")
+        }) else { throw ValidationError.invalidRegistry }
         return registry
     }
 

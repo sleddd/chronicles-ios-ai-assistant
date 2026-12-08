@@ -550,7 +550,8 @@ final class VoiceIO: NSObject {
         pending = []
         preparing = false
         onSpeechDone = nil
-        if synth.isSpeaking || inFlight > 0 { synth.stopSpeaking(at: .immediate) }
+        // Querying the synthesizer here can block the main thread, even when idle.
+        if !liveUtterances.isEmpty { synth.stopSpeaking(at: .immediate) }
         player?.stop(); player = nil
         meterTimer?.invalidate(); meterTimer = nil
         // The request in flight is cancelled, so a new one never runs beside it (ElevenLabs' 429)

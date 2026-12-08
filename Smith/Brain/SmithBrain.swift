@@ -167,11 +167,12 @@ final class SmithBrain {
 
     /// Acting in Chronicles. Their schedule (tasks, events, blockers, the priorities list, a plan
     /// of several changes at once, and Undo) and their recipes and shopping list change something
-    /// only when `explicit` is true (they asked, or said yes). Meals, the Media journal, the wellness
-    /// card and journal notes are saved as they come up in conversation, each with Undo; this
-    /// conversation, or something they sent in it, is saved word for word, copied by the app.
+    /// only when `explicit` is true (they asked, or said yes). Meal, Media, wellness and journal writes
+    /// have Undo. Media writes and the wellness eating rating require a direct request. Saved conversations
+    /// and messages are copied word for word by the app.
     /// (Doses, habits, tags and bills stay in `assistantTools` for now.)
     private func scheduleTools() -> [LocalTool] {
+        let userMessage = turns.last?.text ?? ""
         var actx = chronicles.actionContext(estimate: nutrientEstimator())
         let didWrite = actx.didWrite
         actx.didWrite = { [weak self] result in
@@ -180,7 +181,8 @@ final class SmithBrain {
         }
         return [AddTaskTool(actx), SetTaskStatusTool(actx), EditTaskTool(actx), TaskBlockersTool(actx), DeleteTaskTool(actx),
                 EditPrioritiesTool(actx), EditEventTool(actx), ApplyPlanTool(actx), UndoChangeTool(actx),
-                LogMealTool(actx), UpdateWellnessTool(actx), AddMediaTool(actx), UpdateMediaTool(actx), SaveNoteTool(actx),
+                LogMealTool(actx, userMessage: userMessage), UpdateWellnessTool(actx, userMessage: userMessage),
+                AddMediaTool(actx, userMessage: userMessage), UpdateMediaTool(actx, userMessage: userMessage), SaveNoteTool(actx),
                 AddRecipeTool(actx), UpdateRecipeTool(actx), AddToShoppingListTool(actx),
                 // Word for word, copied by the app (never retyped by the model): this conversation, or
                 // something they sent in it, such as a pasted chat
@@ -348,7 +350,7 @@ final class SmithBrain {
             await didWrite(result)
         }
         let saveChat = SaveConversationTool(actx) { [weak self] in await self?.transcriptLines() ?? [] }
-        return ChroniclesActionTools.all(actx) + [saveChat]
+        return ChroniclesActionTools.all(actx, userMessage: turns.last?.text ?? "") + [saveChat]
     }
 
     /// Nutrients for a meal, the way Chronicles' own estimator asks (same prompt and limits).
@@ -628,10 +630,8 @@ final class SmithBrain {
         let speak = spoken || (store.settings.speakTypedReplies && !store.settings.muted)
         isThinking = true
         lastError = nil
-        // A new answer: the last answer's "will remember" and Undo pills go, so the
-        // screen shows only what this one does (notes stay saved; Me lists them)
+        // A new answer clears the last answer's memory pills (Me still lists the notes).
         noted = []
-        chronicles.clearUndoChips()
         // A reply that was stopped leaves the state to whoever stopped it (a newer reply
         // may already be under way)
         defer { if !Task.isCancelled { isThinking = false; workingOn = nil; scheduleCheckpoint() } }
@@ -666,11 +666,9 @@ final class SmithBrain {
             messages.append(["role": "system", "content": .string(note)])
         }
         // Medium: enough thought to catch sarcasm, irony and a running joke; still quick
-        var request = ClaudeRequest(model: store.settings.model, maxTokens: 16000, effort: "medium",
+        let request = ClaudeRequest(model: store.settings.model, maxTokens: 16000, effort: "medium",
                                     system: instructions.blocks,
                                     messages: messages, tools: runner.toolDefinitions(webSearch: Self.toolsOn && APIKeys.provider(store.settings).hasWebSearch))
-        // Sent again turn after turn and tool round after tool round: the conversation so far is cached
-        request.cacheHistory = true
         let voice = self.voice
         let muted = store.settings.muted
         // Events arrive off the main thread; an ordered stream keeps sentences in order.

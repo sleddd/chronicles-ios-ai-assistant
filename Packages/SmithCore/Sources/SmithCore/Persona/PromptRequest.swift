@@ -18,7 +18,7 @@ public enum PromptRequest {
 /// every tool as the model sees it (its name, description and inputs).
 public enum PromptReadout {
     public static func text(system: String, afterEachMessage: String, tools: [LocalTool], webSearch: Bool) -> String {
-        var out = ["SYSTEM PROMPT", system, "ADDED AFTER EACH MESSAGE", afterEachMessage]
+        var out = [system, "ADDED AFTER EACH MESSAGE", afterEachMessage]
         let sorted = tools.sorted { $0.name < $1.name }
         out.append("TOOLS (\(sorted.count + (webSearch ? 1 : 0)))")
         out += sorted.map(describe)

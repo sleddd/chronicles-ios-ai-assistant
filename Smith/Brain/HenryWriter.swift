@@ -28,7 +28,7 @@ enum HenryWriter {
         let usedIDs = Set(review.usedFacts.map { facts[$0].id }).subtracting(
             facts.filter { $0.text.lowercased().contains("allerg") || $0.text.lowercased().contains("intoleran") }.map(\.id))
         let about = sharing ? store.aboutYou.contextText(excluding: usedIDs) : nil
-        var system = [SystemBlock(HenryPrompt.system(p, defaultName: store.settings.name), cache: true)]
+        var system = [SystemBlock(HenryPrompt.system(p, defaultName: store.settings.name))]
         if risk.isRisk { system.append(SystemBlock(ChatSafety.letterSafeRules)) }
         // Earlier letters are never shown whole: one that went wrong would be copied by every
         // letter after it. Only how the recent ones opened and closed, so those vary.

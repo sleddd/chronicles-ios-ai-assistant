@@ -39,10 +39,9 @@ public struct SmithContext: Sendable {
         snapshot.map { DayOverview.make($0, today: today, privateBillIDs: privateBillIDs) }
     }
 
-    /// System blocks, most stable first so the cache prefix holds: persona,
-    /// then what Smith knows about them, then today's facts.
+    /// The companion instructions followed by the current facts.
     public func systemBlocks(spoken: Bool) -> [SystemBlock] {
-        stableBlocks(spoken: spoken) + [SystemBlock(dayText(), cache: true)]
+        stableBlocks(spoken: spoken) + [SystemBlock(dayText())]
     }
 
     /// Identity, shared conduct and the selected expression for one request.
@@ -50,14 +49,18 @@ public struct SmithContext: Sendable {
     /// The clock and current facts travel in the message history.
     public func stableBlocks(spoken: Bool) -> [SystemBlock] {
         let called = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        var text = "Your name is \(called.isEmpty ? "Smith" : called).\n\n"
-            + PersonaPrompt.freedFromAssistant + "\n\n" + PersonaPrompt.baseExpression
-            + "\n\n" + persona.prompt
+        let companionName = called.isEmpty ? "Smith" : called
+        // The selected persona's prompt, as written in its card, comes first and is the only
+        // description of a personality. The shared instructions follow.
+        var sections = [
+            persona.card.prompt(companionName: companionName),
+            PersonaPrompt.oneCompanion,
+            PersonaPrompt.sharedInstructions,
+        ]
         if spoken {
-            text += "\n\n" + (expressiveVoice ? PersonaPrompt.voiceCues : PersonaPrompt.plainSpeech)
-            if let direction = persona.spokenDirection { text += "\n\n" + direction }
+            sections.append(expressiveVoice ? PersonaPrompt.voiceCues : PersonaPrompt.plainSpeech)
         }
-        return [SystemBlock(text, cache: true)]
+        return [SystemBlock(sections.joined(separator: "\n\n"))]
     }
 
     /// `full`: the whole picture of their day (a briefing, a greeting that offers a review,

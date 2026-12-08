@@ -129,6 +129,18 @@ struct FakeSummarizer: JournalSummarizer {
         #expect(g.scrub("Well done. The deck is at ten.") == "The deck is at ten.")
     }
 
+    @Test func repeatedGreetingIsRemovedBeforeStreamingToTheUI() async throws {
+        let transport = RecordingTransport(replies: [
+            SSE.textReply("Hey! I’m doing well—glad you dropped by. How’s your Monday evening going?", chunks: 7)
+        ])
+        let shown = Collector()
+        let result = try await ChatRunner(transport: transport, tools: []).run(
+            ClaudeRequest(model: .opus, system: [SystemBlock("x")], messages: [["role": "user", "content": "hi"]])
+        ) { if case .sentence(let sentence) = $0 { shown.add(sentence) } }
+        #expect(shown.items.joined(separator: " ") == "Hey! I’m doing well. How’s your Monday evening going?")
+        #expect(result.text == shown.items.joined(separator: " "))
+    }
+
     @Test func streamedRepliesAreCheckedBeforeShown() async throws {
         let transport = RecordingTransport(replies: [SSE.textReply("Haha, gotcha. The deck is at ten. I'm proud of you!", chunks: 7)])
         let shown = Collector()
@@ -161,13 +173,13 @@ struct FakeSummarizer: JournalSummarizer {
                                recentConversations: [], concerns: [], freshnessNote: nil, privateBillIDs: [])
         ctx.bare = true
         let text = ctx.stableBlocks(spoken: true).map(\.text).joined(separator: "\n")
-        #expect(text.contains(PersonaPrompt.freedFromAssistant))
-        #expect(text.contains(PersonaPrompt.baseExpression))
+        #expect(text.contains(CompanionPersona.smith.card.prompt(companionName: "Smith")))
+        #expect(text.contains(PersonaPrompt.sharedInstructions))
         #expect(!text.contains(PersonaPrompt.voiceCues))
         // With a voice that performs cues, he is told how to use them
         ctx.expressiveVoice = true
-        #expect(ctx.stableBlocks(spoken: true).map(\.text).joined().contains("*laughs*"))
-        #expect(!ctx.stableBlocks(spoken: false).map(\.text).joined().contains("*laughs*"))
+        #expect(ctx.stableBlocks(spoken: true).map(\.text).joined().contains("one asterisk on each side"))
+        #expect(!ctx.stableBlocks(spoken: false).map(\.text).joined().contains("one asterisk on each side"))
     }
 
     /// Asking for the prompt is recognised, so the app can show it itself; talk about prompts is not.
@@ -198,10 +210,10 @@ struct FakeSummarizer: JournalSummarizer {
                                recentConversations: [], concerns: [], freshnessNote: nil, privateBillIDs: [])
         ctx.expressiveVoice = true
         let expressive = ctx.stableBlocks(spoken: true).map(\.text).joined()
-        #expect(expressive.contains("*laughs*") && expressive.contains("*warmly*") && expressive.contains("read aloud"))
+        #expect(expressive.contains("one asterisk on each side") && expressive.contains("warmly") && expressive.contains("read aloud"))
         ctx.expressiveVoice = false
         let plain = ctx.stableBlocks(spoken: true).map(\.text).joined()
-        #expect(plain.contains("read aloud") && !plain.contains("*warmly*"))
+        #expect(plain.contains(PersonaPrompt.plainSpeech) && !plain.contains(PersonaPrompt.voiceCues))
         #expect(!ctx.stableBlocks(spoken: false).map(\.text).joined().contains("read aloud"))
     }
 

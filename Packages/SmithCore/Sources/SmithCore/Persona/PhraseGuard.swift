@@ -23,7 +23,7 @@ public enum BannedPhrases {
         "look at you", "I'm impressed you",
         // Announcing presence
         "I'm right here", "here I am", "there you are", "look who's here", "welcome back",
-        "I'm here whenever", "I am here for you",
+        "I'm here whenever", "I am here for you", "glad you dropped by",
         // Therapy-speak
         "that sounds hard", "that sounds tough", "that sounds rough", "sounded rough", "sounds rough",
         "it sounds like you're feeling", "it sounds like you are feeling", "it's okay to feel",
@@ -86,7 +86,7 @@ public struct PhraseGuard: Sendable {
             (#"(?m)^[ \t]*[,;:—–-]+[ \t]*"#, ""),
             (#"([.!?])[ \t]*[,;:—–-]+[ \t]*"#, "$1 "),
             (#"[ \t]+([,.!?;:])"#, "$1"),
-            (#"([,;:])\s*([.!?])"#, "$2"),
+            (#"([,;:—])\s*([.!?])"#, "$2"),
             (#"(?m)^[ \t]*[.!?]+[ \t]*"#, ""),
             (#"[ \t]{2,}"#, " "),
         ]

@@ -37,7 +37,7 @@ private struct Note: LocalTool {
 }
 
 private func ask(_ text: String = "go") -> ClaudeRequest {
-    ClaudeRequest(model: .opus, system: [SystemBlock("s", cache: true)], messages: [["role": "user", "content": .string(text)]])
+    ClaudeRequest(model: .opus, system: [SystemBlock("s")], messages: [["role": "user", "content": .string(text)]])
 }
 
 private func stop(_ reason: String, text: String? = nil) -> [SSEEvent] {
@@ -169,14 +169,16 @@ private let webSearch: [SSEEvent] = [
         for no in ["thanks", "no", "yes but not that one", "ok wait", "What did it say?", "Sure. Actually, don't."] { #expect(!GoAhead.isYes(no), "\(no)") }
     }
 
-    @Test func theConversationIsCachedInAChatButNotInAOneOffRequest() throws {
-        #expect(ask().body["cache_control"] == nil)
-        var chat = ask()
-        chat.cacheHistory = true
-        #expect(chat.body["cache_control"]?["type"]?.string == "ephemeral")
-        // Four breakpoints at most: none is added when the system blocks use them all
-        chat.system = (1...4).map { SystemBlock("s\($0)", cache: true) }
-        #expect(chat.body["cache_control"] == nil)
+    @Test func chatAndToolContinuationBothOmitCacheControls() async throws {
+        let transport = FailingTransport(
+            replies: [SSE.toolCall(id: "t1", name: "note", input: "{}"), SSE.textReply("Saved.")],
+            then: ClaudeError.api("Unexpected extra request.")
+        )
+        _ = try await ChatRunner(transport: transport, tools: [Note(ran: Counter())]).run(ask()) { _ in }
+        #expect(transport.bodies.count == 2)
+        for body in transport.bodies {
+            #expect(!body.contains("cache_control"))
+        }
     }
 
     @Test func streamedTextIsJoinedOntoItsBlock() throws {

@@ -13,9 +13,7 @@ public enum ClaudeModel: String, CaseIterable, Codable, Sendable {
 
 public struct SystemBlock: Sendable, Equatable {
     public var text: String
-    /// Put a cache breakpoint after this block.
-    public var cache: Bool
-    public init(_ text: String, cache: Bool = false) { self.text = text; self.cache = cache }
+    public init(_ text: String) { self.text = text }
 }
 
 public struct ClaudeRequest: Sendable {
@@ -31,12 +29,6 @@ public struct ClaudeRequest: Sendable {
     public var userID: String?
     /// Safety screening requests are left off the refusal ladder.
     public var countsRefusals = true
-    /// Cache the conversation so far as well as the system blocks (automatic caching: the
-    /// API puts the breakpoint on the last block and moves it along as the conversation
-    /// grows). For a conversation that will be sent again, turn after turn and tool round
-    /// after tool round; left off for one-off requests, which would only pay to write it.
-    public var cacheHistory = false
-
     public init(model: ClaudeModel, maxTokens: Int = 16000, effort: String = "low",
                 system: [SystemBlock], messages: [JSONValue], tools: [JSONValue] = [], jsonSchema: JSONValue? = nil) {
         self.model = model; self.maxTokens = maxTokens; self.effort = effort
@@ -52,18 +44,12 @@ public struct ClaudeRequest: Sendable {
             "thinking": ["type": "adaptive"],
             "output_config": jsonSchema.map { ["effort": .string(effort), "format": ["type": "json_schema", "schema": $0]] }
                 ?? ["effort": .string(effort)],
-            "system": .array(system.map { b in
-                var block: [String: JSONValue] = ["type": "text", "text": .string(b.text)]
-                if b.cache { block["cache_control"] = ["type": "ephemeral"] }
-                return .object(block)
-            }),
+            "system": .array(system.map { ["type": "text", "text": .string($0.text)] }),
             "messages": .array(messages),
             // If a safety classifier declines, the API retries on a fallback model in the same call.
             "fallbacks": "default",
         ]
         if !tools.isEmpty { o["tools"] = .array(tools) }
-        // At most four breakpoints in all: the automatic one is left out if the system blocks use them up
-        if cacheHistory, system.filter(\.cache).count < 4 { o["cache_control"] = ["type": "ephemeral"] }
         if let userID, !userID.isEmpty { o["metadata"] = ["user_id": .string(userID)] }
         return .object(o)
     }

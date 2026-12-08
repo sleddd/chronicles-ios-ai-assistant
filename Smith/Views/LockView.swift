@@ -123,6 +123,8 @@ struct LockView: View {
 /// "Logged oatmeal for breakfast · Undo" — for two minutes after Smith acts in Chronicles.
 struct UndoChips: View {
     @Environment(AppModel.self) private var app
+    @State private var undoError: String?
+
     var body: some View {
         TimelineView(.periodic(from: .now, by: 5)) { tl in
             VStack(alignment: .leading, spacing: 10) {
@@ -131,8 +133,9 @@ struct UndoChips: View {
                         Image(systemName: "checkmark.circle").foregroundStyle(Theme.teal)
                         Text(item.summary).font(Theme.rounded(13, .regular)).foregroundStyle(Theme.soft)
                             .lineSpacing(5).fixedSize(horizontal: false, vertical: true)
-                        Button("Undo") { Task { await app.chronicles.undo(item) } }
+                        Button("Undo") { Task { undoError = await app.chronicles.undo(item) } }
                             .buttonStyle(.tap).font(Theme.rounded(12, .medium)).foregroundStyle(Theme.violet)
+                            .disabled(app.chronicles.undoing.contains(item.id))
                     }
                     .padding(.horizontal, 16).padding(.vertical, 11)
                     .background(ChatPill.fill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -140,6 +143,11 @@ struct UndoChips: View {
                 }
             }
             .onChange(of: tl.date) { _, now in app.chronicles.dropExpiredUndos(now: now) }
+            .alert("Undo failed", isPresented: Binding(get: { undoError != nil }, set: { if !$0 { undoError = nil } })) {
+                Button("OK") { undoError = nil }
+            } message: {
+                Text(undoError ?? "")
+            }
         }
     }
 }

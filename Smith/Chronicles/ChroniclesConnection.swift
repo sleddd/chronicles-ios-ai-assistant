@@ -35,9 +35,7 @@ final class ChroniclesConnection {
     /// Features kept from AI in Chronicles ("habits", "doses"…), as last read.
     private(set) var hiddenFeatures: Set<String> = []
     private(set) var undoables: [Undoable] = []
-    /// Smith's changes from the last two minutes, newest last, whether or not their pill
-    /// is still showing: "undo that" in the chat still works after a new answer clears the pills.
-    @ObservationIgnored private var recentChanges: [Undoable] = []
+    @ObservationIgnored private var mealLogs = MealLogReceipts()
     /// Chronicles is moving the journal to a new key; sync waits and tries again.
     private(set) var rekeying = false
 
@@ -183,7 +181,8 @@ final class ChroniclesConnection {
         onLock?()
         cloud.signedOut()
         store.closeVault()
-        undoables = []; recentChanges = []
+        undoables = []
+        mealLogs = MealLogReceipts()
         APIKeys.setChroniclesAI(nil)
         if state != .notSetUp { state = .locked }
     }
@@ -492,13 +491,21 @@ final class ChroniclesConnection {
         let store = self.store
         var ctx = ChroniclesActionContext(
             // Asked afresh each time: after a lock there is no writer, even for a reply already under way
-            writer: { [weak self] in await MainActor.run { self?.liveWriter } },
+            writer: { [weak self] in
+                await MainActor.run {
+                    guard let self, self.sync === sync else { return nil }
+                    return self.liveWriter
+                }
+            },
             snapshot: { await MainActor.run { store.snapshot } },
             topicID: { names in await sync?.topicID(named: names) },
             // Read when asked, like the snapshot: a topic kept from AI since the reply began counts
             hiddenTopicIDs: { [weak self] in await MainActor.run { self?.hiddenTopicIDs ?? [] } },
             estimateNutrients: estimate,
-            didWrite: { [weak self] result in await self?.wrote(result, chips: chips) })
+            didWrite: { [weak self] result in
+                await self?.wrote(result, chips: chips, from: sync)
+            })
+        ctx.mealLogs = mealLogs
         ctx.privateBillIDs = { await MainActor.run { store.settings.privateBills } }
         ctx.hiddenFeatures = { [weak self] in await MainActor.run { self?.hiddenFeatures ?? [] } }
         ctx.doseLinkEntryID = { key in await sync?.doseLinkEntryID(key) }
@@ -512,10 +519,12 @@ final class ChroniclesConnection {
         ctx.taggedEntries = { await MainActor.run { store.taggedEntries } }
         ctx.takenTopicIDs = { await sync?.knownTopicIDs() ?? [] }
         ctx.recentChanges = { [weak self] in
-            await MainActor.run { self?.liveRecentChanges().reversed().map(\.summary) ?? [] }
+            await MainActor.run {
+                self?.liveRecentChanges().reversed().map { ($0.id, $0.summary) } ?? []
+            }
         }
-        ctx.undoChange = { [weak self] index in
-            await self?.undoRecent(index) ?? "Smith is locked; unlock first."
+        ctx.undoChange = { [weak self] id in
+            await self?.undoRecent(id) ?? "Smith is locked; unlock first."
         }
         return ctx
     }
@@ -523,11 +532,12 @@ final class ChroniclesConnection {
     /// A tool changed something in Chronicles: its Undo pill, and Smith's picture of the
     /// day brought up to date before the tool answers, so the next tool in the same
     /// reply reads what this one wrote.
-    private func wrote(_ result: WriteResult, chips: Bool) async {
+    private func wrote(_ result: WriteResult, chips: Bool, from sync: ChroniclesLiveSync?) async {
+        guard isUnlocked, self.sync === sync else { return }
         if chips, let undo = result.undo {
+            dropExpiredUndos()
             let item = Undoable(summary: result.summary, action: undo, expires: Date().addingTimeInterval(result.keepFor ?? 115))
             undoables.append(item)
-            recentChanges.append(item)
         }
         await refresh()
     }
@@ -686,8 +696,10 @@ final class ChroniclesConnection {
         return false
     }
 
-    func undo(_ item: Undoable) async {
-        if let problem = await perform(item) { lastError = problem.shown }
+    func undo(_ item: Undoable) async -> String? {
+        let error = await perform(item)?.shown
+        if isLocked, let error { lastError = error }
+        return error
     }
 
     /// Undoes one change; nil when it worked, else what went wrong: in words for the
@@ -695,19 +707,22 @@ final class ChroniclesConnection {
     private func perform(_ item: Undoable) async -> (shown: String, forModel: String)? {
         func forget() {
             undoables.removeAll { $0.id == item.id }
-            recentChanges.removeAll { $0.id == item.id }
         }
-        guard let session, let client, item.expires > Date() else {
+        guard let session, let client, item.expires > Date(), undoables.contains(where: { $0.id == item.id }) else {
             forget()
             let m = "That can’t be undone any more. You can change it in Chronicles."
             return (m, m)
         }
-        // One at a time: a second tap while the first is on its way does nothing
-        guard !undoing.contains(item.id) else { return nil }
+        guard !undoing.contains(item.id) else {
+            let message = "That change is already being undone."
+            return (message, message)
+        }
         undoing.insert(item.id)
         defer { undoing.remove(item.id) }
+        let mealLogs = self.mealLogs
         do {
             try await ChroniclesWriter(client: client, session: session).undo(item.action)
+            if case .deleteEntry(let id) = item.action { await mealLogs.forget(entryID: id) }
             // Forgotten only once it worked: a failed undo can be tried again
             forget()
             await refresh()
@@ -727,25 +742,20 @@ final class ChroniclesConnection {
         }
     }
 
-    @ObservationIgnored private var undoing: Set<UUID> = []
+    private(set) var undoing: Set<UUID> = []
 
-    private func liveRecentChanges(now: Date = Date()) -> [Undoable] {
-        recentChanges.removeAll { $0.expires <= now }
-        return recentChanges
+    private func liveRecentChanges() -> [Undoable] {
+        dropExpiredUndos()
+        return undoables
     }
 
-    /// Smith's undo_change: `index` counts back from the newest change (0 = the last one).
-    private func undoRecent(_ index: Int) async -> String {
-        let live = liveRecentChanges()
-        guard !live.isEmpty else { return "Nothing Smith changed can still be undone here; older changes are made in Chronicles." }
-        guard live.indices.contains(live.count - 1 - index) else { return "There's no such change to undo." }
-        let item = live[live.count - 1 - index]
+    private func undoRecent(_ id: UUID) async -> String {
+        guard let item = liveRecentChanges().first(where: { $0.id == id }) else {
+            return "That change can't be undone here any more. It can be changed in Chronicles."
+        }
         if let problem = await perform(item) { return problem.forModel }
         return "Undid: \(item.summary)"
     }
-
-    /// A new answer has started: the last one's Undo pills leave the screen.
-    func clearUndoChips() { undoables = [] }
 
     func dropExpiredUndos(now: Date = Date()) {
         undoables.removeAll { $0.expires <= now }

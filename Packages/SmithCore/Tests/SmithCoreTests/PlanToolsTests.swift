@@ -58,7 +58,7 @@ import Testing
             writer: { writer }, snapshot: { snap }, topicID: { await sync.topicID(named: $0) }, hiddenTopicIDs: { [6] },
             estimateNutrients: { _, _, _ in nil }, didWrite: { writes.add($0.summary) }, now: { self.now }, timeZone: tz)
         ctx.taggedEntries = { visible }
-        return Setup(tools: ChroniclesActionTools.all(ctx), writer: writer, snapshot: snap, journal: r.journal)
+        return Setup(tools: ChroniclesActionTools.all(ctx, userMessage: ""), writer: writer, snapshot: snap, journal: r.journal)
     }
 
     func fields(_ server: FakeChronicles, _ id: Int) -> JSONValue { server.decrypt(id)?.1["_customFields"] ?? [:] }
@@ -296,14 +296,17 @@ import Testing
         let undone = Collector()
         var ctx = ChroniclesActionContext(writer: { nil }, snapshot: { nil }, topicID: { _ in nil }, hiddenTopicIDs: { [] },
                                           estimateNutrients: { _, _, _ in nil }, didWrite: { _ in })
-        ctx.recentChanges = { ["Changed \"Dentist\": moved to Fri 27 Nov.", "Deleted the task \"Book flights\"."] }
-        ctx.undoChange = { i in undone.add(String(i)); return "Undid it." }
+        let dentist = UUID()
+        let flights = UUID()
+        ctx.recentChanges = { [(dentist, "Changed \"Dentist\": moved to Fri 27 Nov."), (flights, "Deleted the task \"Book flights\".")] }
+        ctx.undoChange = { id in undone.add(id.uuidString); return "Undid it." }
         let tool = UndoChangeTool(ctx)
         #expect(try await tool.run(["explicit": false]).contains("Dentist"))
         #expect(undone.items.isEmpty)
         #expect(try await tool.run(["explicit": true]) == "Undid it.")
         #expect(try await tool.run(["change": "flights", "explicit": true]) == "Undid it.")
-        #expect(undone.items == ["0", "1"])
+        #expect(ToolExposure.forTurn(message: "Remove that meal", history: [], webSearchPossible: false).contains("undo_change"))
+        #expect(undone.items == [dentist.uuidString, flights.uuidString])
 
         ctx.recentChanges = { [] }
         #expect(try await UndoChangeTool(ctx).run(["explicit": true]).hasPrefix("Nothing you changed"))

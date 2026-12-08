@@ -10,7 +10,7 @@ struct SettingsSmithCard: View {
         let store = app.store
         let s = store.settings
         GlassCard(title: "Smith") {
-            Picker("Persona", selection: Binding(get: { s.selectedPersona }, set: { persona in
+            Picker("Expression style", selection: Binding(get: { s.selectedPersona }, set: { persona in
                 guard persona != s.selectedPersona else { return }
                 store.updateSettings { $0.selectedPersona = persona }
             })) {
@@ -18,8 +18,7 @@ struct SettingsSmithCard: View {
                     Text(persona.label).tag(persona)
                 }
             }
-            Caption(s.selectedPersona.summary, size: 10, color: Theme.dim)
-            Caption("Expression changes on the next turn. Your conversation and memory continue.", size: 10, color: Theme.faint)
+            Caption("Your selection applies on the next turn of this conversation.", size: 10, color: Theme.faint)
             PersonaCardView(persona: s.selectedPersona)
                 .id(s.selectedPersona)
             // The label, with its field directly under it
@@ -31,9 +30,6 @@ struct SettingsSmithCard: View {
                     .fieldBox().frame(maxWidth: 360)
             }
             Caption("What your companion is called: how it thinks of itself, and how you can address it.", size: 10, color: Theme.faint)
-            if let guidance = s.selectedPersona.voiceGuidance {
-                Caption(guidance, size: 10, color: Theme.dim)
-            }
             VoicePicker(title: "Voice", selection: Binding(get: { s.smithVoiceID }, set: { v in store.updateLocalSettings { $0.smithVoiceID = v }; app.applyVoiceSettings() }),
                         sample: "Good morning. Here's what's on today.")
             HStack {
@@ -52,6 +48,7 @@ struct SettingsSmithCard: View {
             Toggle("Temperatures in °F", isOn: Binding(get: { s.fahrenheit }, set: { v in store.updateSettings { $0.fahrenheit = v }; app.applyVoiceSettings() }))
             Caption("Voices: download Enhanced or Premium voices in System Settings → Accessibility → Spoken Content.", size: 10, color: Theme.faint)
             PromptViewer(title: "See the full chat prompt") { app.brain.chatSystemText() }
+                .id(s.selectedPersona)
         }
 
         GlassCard(title: "Words \(s.name) never uses") {

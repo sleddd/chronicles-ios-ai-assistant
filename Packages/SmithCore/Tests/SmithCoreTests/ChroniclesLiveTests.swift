@@ -399,7 +399,8 @@ func seededServer() throws -> FakeChronicles {
         #expect(!server.calls.contains("GET /api/entries/200"))
     }
 
-    func actions(_ server: FakeChronicles, writes: Collector) async throws -> [LocalTool] {
+    func actions(_ server: FakeChronicles, writes: Collector, userMessage: String = "",
+                 mealLogs: MealLogReceipts = MealLogReceipts()) async throws -> [LocalTool] {
         let (client, session) = try await unlocked(server)
         let sync = ChroniclesLiveSync(client: client, session: session)
         let snap = try await sync.refresh(now: now).snapshot
@@ -410,7 +411,8 @@ func seededServer() throws -> FakeChronicles {
             didWrite: { writes.add($0.summary) }, now: { self.now }, timeZone: tz)
         ctx.medication = { await sync.medication($0) }
         ctx.hasDoseLink = { await sync.hasDoseLink($0) }
-        return ChroniclesActionTools.all(ctx)
+        ctx.mealLogs = mealLogs
+        return ChroniclesActionTools.all(ctx, userMessage: userMessage)
     }
 
     func tool(_ tools: [LocalTool], _ name: String) -> LocalTool { tools.first { $0.name == name }! }
@@ -428,8 +430,11 @@ func seededServer() throws -> FakeChronicles {
     @Test func logMealSavesChroniclesShapeAndUndoes() async throws {
         let server = try seededServer()
         let writes = Collector()
-        let tools = try await actions(server, writes: writes)
-        let out = try await tool(tools, "log_meal").run(["description": "oatmeal with blueberries", "meal_type": "breakfast", "explicit": true])
+        let mealLogs = MealLogReceipts()
+        let source = "I had oatmeal with blueberries for breakfast."
+        let tools = try await actions(server, writes: writes, userMessage: source, mealLogs: mealLogs)
+        let input: JSONValue = ["description": "oatmeal with blueberries", "meal_type": "breakfast", "source": .string(source)]
+        let out = try await tool(tools, "log_meal").run(input)
         #expect(out.contains("Logged oatmeal with blueberries for breakfast, about 310 calories"))
         let id = try #require(server.created.last)
         let (content, meta) = try #require(server.decrypt(id))
@@ -441,9 +446,60 @@ func seededServer() throws -> FakeChronicles {
         #expect(cf["calories"]?.string == "310")
         #expect(cf["nutrientSource"]?["calories"]?.string == "ai")
         #expect(meta["_createdAt"] != nil)
-        // Undo within the window: the server lets it delete its own new entry
+        let nextTurn = try await actions(server, writes: writes, userMessage: source, mealLogs: mealLogs)
+        let duplicate: JSONValue = ["description": "Oatmeal with Blueberries", "meal_type": "breakfast",
+                                    "source": .string(source), "time": "09:00"]
+        #expect(try await tool(nextTurn, "log_meal").run(duplicate).hasPrefix("No second entry added."))
+        #expect(server.created == [id])
+        #expect(writes.items.count == 1)
+
+        // Undo clears the receipt, so a corrected log can be saved.
         try await ChroniclesWriter(client: ChroniclesClient(transport: server), session: try await unlocked(server).1).undo(.deleteEntry(id: id))
+        await mealLogs.forget(entryID: id)
         #expect(server.entries[id] == nil)
+        #expect(try await tool(nextTurn, "log_meal").run(input).hasPrefix("Logged oatmeal"))
+        #expect(server.created.count == 2)
+
+        let laterSource = "I ate oatmeal with blueberries again at 10:30."
+        let laterTurn = try await actions(server, writes: writes, userMessage: laterSource, mealLogs: mealLogs)
+        let later: JSONValue = ["description": "oatmeal with blueberries", "meal_type": "breakfast",
+                                "source": .string(laterSource), "time": "10:30"]
+        #expect(try await tool(laterTurn, "log_meal").run(later).hasPrefix("Logged oatmeal"))
+        #expect(server.created.count == 3)
+    }
+
+    @Test func vagueEatingReportsAreNotMeals() async throws {
+        let server = try seededServer()
+        let cases = [
+            ("I ate just right today.", "just right today"),
+            ("I ate enough.", "enough"),
+            ("I ate some food.", "some food"),
+            ("Yes, I ate today.", "I ate today"),
+            ("I ate my usual lunch.", "my usual lunch"),
+        ]
+        for (message, item) in cases {
+            let tools = try await actions(server, writes: Collector(), userMessage: message)
+            #expect(try await tool(tools, "log_meal").run(["description": .string(item), "source": .string(message)]).hasPrefix("Not logged."))
+        }
+        #expect(server.created.isEmpty)
+    }
+
+    @Test func mealPlansAndFabricatedQuotesNeverWrite() async throws {
+        let server = try seededServer()
+        let examples = [
+            ("I’m thinking of having pizza for dinner.", "I’m thinking of having pizza for dinner."),
+            ("I might have pizza for dinner.", "I had pizza for dinner."),
+            ("I hadn't had pizza yet.", "I hadn't had pizza yet."),
+            ("If I had pizza, would that work?", "I had pizza"),
+            ("I had toast. I might have pizza tonight.", "I had toast."),
+            ("I finished cooking pizza.", "I finished cooking pizza."),
+        ]
+        for (message, quote) in examples {
+            let tools = try await actions(server, writes: Collector(), userMessage: message)
+            let result = try await tool(tools, "log_meal").run(["description": "pizza", "source": .string(quote)])
+            #expect(result.hasPrefix("Not logged."), .init(rawValue: message))
+        }
+        #expect(server.created.isEmpty)
     }
 
     @Test func doseHabitTaskAndBill() async throws {

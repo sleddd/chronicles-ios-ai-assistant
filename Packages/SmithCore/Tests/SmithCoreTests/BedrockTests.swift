@@ -60,7 +60,7 @@ import Testing
 
     func request() -> ClaudeRequest {
         let tool: JSONValue = ["name": "find_tasks", "description": "Find tasks", "input_schema": ["type": "object", "properties": [:]]]
-        var r = ClaudeRequest(model: .sonnet, effort: "low", system: [SystemBlock("You are Smith.", cache: true)], messages: [
+        var r = ClaudeRequest(model: .sonnet, effort: "low", system: [SystemBlock("You are Smith.")], messages: [
             ["role": "user", "content": "What's on today?"],
             ["role": "system", "content": "It is Tuesday morning."],
             ["role": "assistant", "content": [

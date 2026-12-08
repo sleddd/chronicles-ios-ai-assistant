@@ -149,13 +149,17 @@ enum DebugSnapshot {
             if args.contains("--connect") {
                 try? await Task.sleep(for: .seconds(1))
                 var log: [String] = []
-                func w() -> String { NSApp.windows.filter { $0.className.contains("AppKitWindow") }.map { "visible \($0.isVisible) key \($0.isKeyWindow) mini \($0.isMiniaturized) hidden \(NSApp.isHidden) active \(NSApp.isActive)" }.joined(separator: ", ") }
-NSApp.windows.first { $0.className.contains("AppKitWindow") }?.makeKeyAndOrderFront(nil)
+                @MainActor func windowStatus() -> String {
+                    NSApp.windows.filter { $0.className.contains("AppKitWindow") }.map { window in
+                        "visible \(window.isVisible) key \(window.isKeyWindow) mini \(window.isMiniaturized) hidden \(NSApp.isHidden) active \(NSApp.isActive)"
+                    }.joined(separator: ", ")
+                }
+                NSApp.windows.first { $0.className.contains("AppKitWindow") }?.makeKeyAndOrderFront(nil)
                 NSApp.activate()
                 try? await Task.sleep(for: .milliseconds(500))
-                log.append("before: \(w())")
+                log.append("before: \(windowStatus())")
                 AppModel.shared.chronicles.beginSetup()
-                for i in 0..<24 { try? await Task.sleep(for: .milliseconds(500)); log.append("\(i): state \(AppModel.shared.chronicles.state) \(w())") }
+                for i in 0..<24 { try? await Task.sleep(for: .milliseconds(500)); log.append("\(i): state \(AppModel.shared.chronicles.state) \(windowStatus())") }
                 try? log.joined(separator: "\n").write(to: URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("connect-log.txt"), atomically: true, encoding: .utf8)
             }
             if args.contains("--no-name") {

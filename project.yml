@@ -42,6 +42,7 @@ targets:
         NSSpeechRecognitionUsageDescription: Your speech is turned into text on this device so Smith can answer.
         NSLocationWhenInUseUsageDescription: Smith uses your approximate location for the weather.
         NSLocationUsageDescription: Smith uses your approximate location for the weather.
+        UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         UISupportedInterfaceOrientations~ipad:
@@ -49,7 +50,6 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        UIRequiresFullScreen: true
         UIStatusBarHidden: true
         CFBundleDocumentTypes:
           - CFBundleTypeName: Chronicles export
@@ -67,4 +67,6 @@ targets:
         ENABLE_HARDENED_RUNTIME: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO
+        "GENERATE_INFOPLIST_FILE[sdk=iphone*]": YES
+        "INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace[sdk=iphone*]": NO
         INFOPLIST_KEY_LSUIElement: NO

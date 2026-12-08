@@ -8,7 +8,7 @@ import Testing
     let tool: JSONValue = ["name": "find_tasks", "description": "Find tasks", "input_schema": ["type": "object", "properties": [:]]]
 
     func request() -> ClaudeRequest {
-        var r = ClaudeRequest(model: .sonnet, system: [SystemBlock("You are Smith.", cache: true)], messages: [
+        var r = ClaudeRequest(model: .sonnet, system: [SystemBlock("You are Smith.")], messages: [
             ["role": "user", "content": "What's on today?"],
             ["role": "system", "content": "It is Tuesday morning."],
             ["role": "assistant", "content": [
@@ -44,9 +44,19 @@ import Testing
         #expect(tools[0]["function"]?["name"]?.string == "find_tasks")
     }
 
+    @Test func openAIDisablesImplicitCachingWhereSupported() {
+        for model in ["gpt-5.6", "gpt-5.6-2026-12-01", "gpt-6.2-sol"] {
+            let body = OpenAIFormat.body(request(), model: model, provider: .openai)
+            #expect(body["prompt_cache_options"]?["mode"]?.string == "explicit")
+        }
+        let older = OpenAIFormat.body(request(), model: "gpt-5.5", provider: .openai)
+        #expect(older["prompt_cache_options"] == nil)
+    }
+
     @Test func geminiGetsNotesAsUserTurnsAndNoSafetyID() throws {
         let body = OpenAIFormat.body(request(), model: "g", provider: .gemini)
         #expect(body["safety_identifier"] == nil)
+        #expect(body["prompt_cache_options"] == nil)
         let msgs = try #require(body["messages"]?.array)
         #expect(msgs.map { $0["role"]?.string ?? "" } == ["system", "user", "assistant", "tool"])
         #expect(msgs[1]["content"]?.string?.contains("It is Tuesday morning.") == true)

@@ -63,9 +63,22 @@ public enum OpenAIFormat {
         if let schema = r.jsonSchema {
             o["response_format"] = ["type": "json_schema", "json_schema": ["name": "reply", "schema": schema]]
         }
+        if provider == .openai, supportsExplicitPromptCaching(model) {
+            // Explicit-only mode with no breakpoints opts out of implicit caching.
+            o["prompt_cache_options"] = ["mode": "explicit"]
+        }
         // OpenAI's per-person id for its abuse checks: anonymized, never a name or email
         if provider == .openai, let id = r.userID, !id.isEmpty { o["safety_identifier"] = .string(id) }
         return .object(o)
+    }
+
+    /// Chat Completions exposes the cache mode option on GPT-5.6 and later.
+    private static func supportsExplicitPromptCaching(_ model: String) -> Bool {
+        guard model.hasPrefix("gpt-") else { return false }
+        let version = model.dropFirst("gpt-".count).prefix { $0 != "-" }.split(separator: ".")
+        guard let major = version.first.flatMap({ Int($0) }) else { return false }
+        let minor = version.dropFirst().first.flatMap { Int($0) } ?? 0
+        return (major, minor) >= (5, 6)
     }
 
     /// One Messages API message as one or more Chat Completions messages.

@@ -8,14 +8,18 @@ import Foundation
 /// are, their rating, or a few words of theirs about it. Saved at once, with Undo.
 public struct UpdateMediaTool: LocalTool {
     let ctx: ChroniclesActionContext
-    public init(_ ctx: ChroniclesActionContext) { self.ctx = ctx }
+    let userMessage: String
+    public init(_ ctx: ChroniclesActionContext, userMessage: String) {
+        self.ctx = ctx
+        self.userMessage = userMessage
+    }
     public var changesData: Bool { true }
     public var name: String { "update_media" }
     public var description: String {
         "Changes a book, movie, TV show or music already in their Media journal: its shelf, how far through it they are, "
             + "their rating, the season they're on, or a few words of theirs about it. Saved at once, with an Undo chip on screen "
-            + "for 2 minutes. It works the same whether they ask for it or mention in passing that they started, finished, "
-            + "paused or gave up on something. Set only what they told you; everything else stays as it is. Something not in "
+            + "for 2 minutes. Use only when they directly ask to change the named title in their Media journal. "
+            + "Set the fields they asked to change. Something not in "
             + "the journal yet is added with add_media."
     }
     public var inputSchema: JSONValue {
@@ -50,6 +54,9 @@ public struct UpdateMediaTool: LocalTool {
             item = match
         }
 
+        guard ChroniclesWriteRequest.allowsMedia(title: item.title, in: userMessage) else {
+            return "Not changed. This needs their direct request to update the named title in Media. Continue the conversation."
+        }
         var set: [String: JSONValue] = [:]
         var said: [String] = []
         let shelf = input["shelf"]?.string.flatMap { ["current", "want", "done", "paused", "dnf"].contains($0) ? $0 : nil }

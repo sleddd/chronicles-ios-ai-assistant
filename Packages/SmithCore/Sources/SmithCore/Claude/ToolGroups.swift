@@ -16,10 +16,10 @@ public enum ToolGroups {
     }
 
     /// Always given: his identity and expression, and saving what comes up in conversation
-    /// (a meal, a book or show, how they slept, something for their journal), which no word
+    /// (a meal, how they slept, something for their journal), which no word
     /// list could catch in time.
     public static let always: Set<String> = ["memory", "react", "express", "more_tools",
-                                             "log_meal", "update_wellness", "add_media", "update_media", "save_note",
+                                             "log_meal", "update_wellness", "save_note", "undo_change",
                                              // Saving what they sent, or the conversation, word for word: asked for in
                                              // any words ("keep this", "put that in my journal"), so always at hand
                                              "save_message", "save_conversation"]
@@ -32,7 +32,7 @@ public enum ToolGroups {
         Group(name: "schedule", holds: "their agenda, calendar, tasks, priorities list, goals and bills in Chronicles, and changing tasks, events and priorities",
               tools: ["today_overview", "find_tasks", "plan_review", "goals_progress", "priorities", "bills_due",
                       "add_task", "set_task_status", "edit_task", "task_blockers", "delete_task", "edit_priorities",
-                      "edit_event", "apply_plan", "undo_change"],
+                      "edit_event", "apply_plan"],
               words: ["agenda", "schedule", "calendar", "plan", "plans", "planned", "planning", "task", "tasks", "todo", "to-do",
                       "priority", "priorities", "goal", "goals", "deadline", "deadlines", "due", "bill", "bills", "appointment",
                       "appointments", "meeting", "meetings", "event", "events", "reschedule", "move", "busy", "week", "tomorrow",
@@ -44,10 +44,10 @@ public enum ToolGroups {
         Group(name: "journal", holds: "their journal entries and the tags on them",
               tools: ["search_journal", "find_tags"],
               words: ["journal", "wrote", "write", "written", "entry", "entries", "diary", "tag", "tags"]),
-        Group(name: "media", holds: "their books, films, shows and music in Chronicles",
-              tools: ["find_media"],
-              words: ["book", "books", "reading", "read", "movie", "movies", "film", "films", "show", "shows", "series",
-                      "watching", "watched", "music", "album", "song", "songs", "listening"]),
+        Group(name: "media", holds: "their books, films, shows and music, and saving them on request",
+              tools: ["find_media", "add_media", "update_media"],
+              words: ["media", "book", "books", "reading", "read", "movie", "movies", "film", "films", "show", "shows",
+                      "series", "watching", "watched", "watchlist", "watch list", "music", "album", "song", "songs", "listening"]),
         Group(name: "kitchen", holds: "their recipes and shopping list in Chronicles",
               tools: ["add_recipe", "update_recipe", "add_to_shopping_list"],
               words: ["recipe", "recipes", "cook", "cooking", "cooked", "bake", "baking", "baked", "ingredient", "ingredients",

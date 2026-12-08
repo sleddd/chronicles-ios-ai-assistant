@@ -93,7 +93,7 @@ public struct ChatRunner: Sendable {
             return tools.filter { names.contains($0.name) }.sorted { $0.name < $1.name }.map(\.definition)
                 + (webSearch && exposure.webSearch ? [webSearchTool] : [])
         }
-        // Sorted by name so the tool list is byte-identical each request (cache prefix).
+        // Keep tool order consistent across requests.
         return tools.sorted { $0.name < $1.name }.map(\.definition) + (webSearch ? [webSearchTool] : [])
     }
 
@@ -116,9 +116,6 @@ public struct ChatRunner: Sendable {
     public func run(_ base: ClaudeRequest, readTheWeb carriedWeb: Bool = false, personSaidYes: Bool = false,
                     onEvent: @Sendable (ChatEvent) -> Void) async throws -> ChatTurnResult {
         var request = base
-        // The conversation is sent again every round and every turn: cached, each sending
-        // pays only for what is new
-        request.cacheHistory = true
         var shown: [String] = []
         var splitter = SentenceSplitter()
         // A tool has run in this reply (so what follows may repeat what was already said)

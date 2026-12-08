@@ -75,6 +75,8 @@ struct ChatView: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .transaction { $0.animation = nil }
                         }
+                        UndoChips()
+                            .padding(.leading, ChatBubbleStyle.orbGutter)
                         Color.clear.frame(height: 1).id("bottom")
                     }
                     // Within the page's width, with room at both sides, and a gap under the tabs before the first bubble
@@ -85,6 +87,11 @@ struct ChatView: View {
                 .onChange(of: brain.lines) { withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
                 // The working sign comes in under the last line: follow it too
                 .onChange(of: brain.isThinking) { withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
+                .onChange(of: app.chronicles.undoables) { before, after in
+                    if after.contains(where: { item in !before.contains(where: { $0.id == item.id }) }) {
+                        withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
+                    }
+                }
                 .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
             }
         }

@@ -4,56 +4,83 @@ import SmithCore
 /// A readable profile for the character currently selected in Settings.
 struct PersonaCardView: View {
     let persona: CompanionPersona
-    @State private var expanded = false
+    @State private var expanded = true
 
     var body: some View {
-        let card = persona.card
-        DisclosureGroup("Expression profile", isExpanded: $expanded) {
-            VStack(alignment: .leading, spacing: 20) {
-                Text(card.archetype)
-                    .font(Theme.rounded(14)).foregroundStyle(Theme.dim)
-                aspects("Core personality", card.corePersonality)
-                aspects("Tone and conversational style", card.conversationalStyle)
-                aspects("Acoustic voice characteristics", card.acousticVoice)
-                Caption("Choose a matching Apple or ElevenLabs voice in the voice settings below.", size: 10, color: Theme.faint)
-                if card.prompt.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Persona prompt").font(Theme.rounded(14, .semibold))
-                        Caption("This selection omits the written character prompt.", size: 12, color: Theme.dim)
-                    }
-                } else {
-                    PromptViewer(title: "Expression direction") { card.fullPrompt }
-                }
-            }
-            .padding(.top, 12)
+        DisclosureGroup("Persona card", isExpanded: $expanded) {
+            PersonaMarkdownView(markdown: persona.card.markdown)
+                .padding(.top, 12)
         }
         .tint(Theme.violet)
     }
+}
 
-    private func aspects(_ title: String, _ aspects: [PersonaCard.Aspect]) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(title).font(Theme.rounded(14, .semibold)).accessibilityAddTraits(.isHeader)
-            if aspects.allSatisfy({ $0.name.isEmpty }) {
-                ForEach(aspects) { aspect in
-                    Text(aspect.detail).font(Theme.rounded(12)).foregroundStyle(Theme.dim)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            } else {
-            Grid(alignment: .topLeading, horizontalSpacing: 16, verticalSpacing: 10) {
-                ForEach(aspects) { aspect in
-                    GridRow(alignment: .top) {
-                        Text(aspect.name)
-                            .font(Theme.rounded(12, .medium))
-                            .frame(maxWidth: 130, alignment: .leading)
-                        Text(aspect.detail)
-                            .font(Theme.rounded(12)).foregroundStyle(Theme.dim)
+/// Renders the sections, pipe tables, lists, and fenced prompt in supplied persona cards.
+private struct PersonaMarkdownView: View {
+    let markdown: String
+
+    var body: some View {
+        let segments = markdown.components(separatedBy: "```")
+        VStack(alignment: .leading, spacing: 14) {
+            ForEach(segments.indices, id: \.self) { index in
+                if index.isMultiple(of: 2) {
+                    let blocks = segments[index].components(separatedBy: "\n\n")
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty && !$0.hasPrefix("## ") }
+                    ForEach(blocks.indices, id: \.self) { blockIndex in
+                        section(blocks[blockIndex])
+                    }
+                } else {
+                    let body = segments[index].split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
+                    if body.count == 2 {
+                        Text(verbatim: String(body[1]).trimmingCharacters(in: .newlines))
+                            .font(Theme.mono(11))
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .foregroundStyle(Theme.soft)
+        .textSelection(.enabled)
+    }
+
+    @ViewBuilder private func section(_ block: String) -> some View {
+        if block.hasPrefix("##") {
+            let title = String(block.drop(while: { $0 == "#" })).trimmingCharacters(in: .whitespaces)
+            Text(verbatim: title)
+                .font(Theme.rounded(block.hasPrefix("###") ? 14 : 16, .semibold))
+                .foregroundStyle(Theme.text)
+                .accessibilityAddTraits(.isHeader)
+        } else if block == "---" {
+            Divider()
+        } else if block.hasPrefix("|") {
+            let rows = block.split(separator: "\n").map { line in
+                line.split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+            }
+            Grid(alignment: .topLeading, horizontalSpacing: 16, verticalSpacing: 10) {
+                ForEach(rows.indices.filter { $0 != 1 }, id: \.self) { index in
+                    GridRow(alignment: .top) {
+                        ForEach(rows[index].indices, id: \.self) { column in
+                            Text(verbatim: rows[index][column])
+                                .font(Theme.rounded(12, index == 0 ? .semibold : .regular))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                     .accessibilityElement(children: .combine)
                 }
             }
+        } else if block.hasPrefix("- ") {
+            let items = block.split(separator: "\n")
+            ForEach(items.indices, id: \.self) { index in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("•").accessibilityHidden(true)
+                    Text(verbatim: String(items[index].dropFirst(2)))
+                }
+                .font(Theme.rounded(12))
             }
+        } else {
+            Text(verbatim: block)
+                .font(Theme.rounded(12))
         }
     }
 }

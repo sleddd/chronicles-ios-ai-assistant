@@ -19,6 +19,7 @@ import Testing
 
     /// The tools over a snapshot read once (as the app holds it between refreshes).
     func actions(_ server: FakeChronicles, writes: Collector = Collector(),
+                 userMessage: String = "I ate pizza for dinner last night.",
                  change: (inout ChroniclesActionContext) -> Void = { _ in }) async throws -> [LocalTool] {
         let (client, session) = try await unlocked(server)
         let sync = ChroniclesLiveSync(client: client, session: session)
@@ -31,7 +32,7 @@ import Testing
         ctx.hasDoseLink = { await sync.hasDoseLink($0) }
         ctx.doseLinkEntryID = { await sync.doseLinkEntryID($0) }
         change(&ctx)
-        return ChroniclesActionTools.all(ctx)
+        return ChroniclesActionTools.all(ctx, userMessage: userMessage)
     }
 
     func run(_ tools: [LocalTool], _ name: String, _ input: JSONValue) async throws -> String {
@@ -189,10 +190,10 @@ import Testing
     }
 
     /// A book, film, show or music goes into the Media journal shaped as Chronicles' own form
-    /// saves it, as soon as it comes up; with a real kind, and never the same one twice.
+    /// saves it when requested, with a real kind and no duplicate on the same shelf.
     @Test func mediaIsAddedOnce() async throws {
         let server = try seededServer()
-        let tools = try await actions(server)
+        let tools = try await actions(server, userMessage: "Add the book Piranesi to my Media journal.")
         #expect(try await run(tools, "add_media", ["title": "Piranesi", "type": "podcast"]).contains("type must be"))
         #expect(server.created.isEmpty)
         let said = try await run(tools, "add_media", ["title": "Piranesi", "type": "book", "creator": "Susanna Clarke", "year": "2020",
@@ -206,15 +207,33 @@ import Testing
         #expect(server.decrypt(id)?.0 == "<p>Piranesi</p>")
     }
 
-    /// Meals, the wellness card and the Media journal save as they come up, with no yes asked for.
+    /// Confirmed meals and ordinary wellness fields can still be recorded.
     @Test func whatComesUpInConversationIsSavedAtOnce() async throws {
         let server = try seededServer()
         let tools = try await actions(server)
-        #expect(try await run(tools, "log_meal", ["description": "pizza", "meal_type": "dinner", "day": "2026-11-24"]).contains("Logged pizza for dinner on"))
+        #expect(try await run(tools, "log_meal", ["description": "pizza", "meal_type": "dinner", "day": "2026-11-24", "source": "I ate pizza for dinner last night."]).contains("Logged pizza for dinner on"))
         let meal = fields(server, try #require(server.created.last))
         #expect(meal["consumedDate"]?.string == "2026-11-24")
         #expect(try await run(tools, "log_meal", ["description": "cake", "day": "2026-11-26"]).contains("hasn't come yet"))
         #expect(try await run(tools, "update_wellness", ["sleep_hours": 6.5]).contains("slept 6.5h"))
+    }
+
+    @Test func casualFoodTalkNeverChangesMediaOrEatingRating() async throws {
+        let server = try seededServer()
+        let plans = "I’m thinking of having pizza for dinner."
+        let tools = try await actions(server, userMessage: plans)
+        #expect(try await run(tools, "add_media", ["title": "pizza", "type": "book"]).hasPrefix("Not saved."))
+        #expect(!ToolExposure.forTurn(message: plans, history: [], webSearchPossible: false).contains("add_media"))
+
+        for message in ["Yes, I ate.", "I ate just right today.", "Please log that I did not eat too much."] {
+            let tools = try await actions(server, userMessage: message)
+            let rating = message.contains("too much") ? "too_much" : "just_right"
+            #expect(try await run(tools, "update_wellness", ["eating": .string(rating)]).hasPrefix("Not saved."))
+        }
+        #expect(server.created.isEmpty)
+
+        let requested = try await actions(server, userMessage: "Please log that I ate just right today.")
+        #expect(try await run(requested, "update_wellness", ["eating": "just_right"]).contains("ate just right"))
     }
 
     /// Moving something to another shelf changes only what was said, and Undo puts back just that.
@@ -224,7 +243,7 @@ import Testing
             "mediaTitle": "Piranesi", "mediaType": "book", "creator": "Susanna Clarke", "shelf": "current", "progress": 40,
             "rating": 0, "notes": "Odd and lovely"]])
         let writes = Collector()
-        let tools = try await actions(server, writes: writes)
+        let tools = try await actions(server, writes: writes, userMessage: "Mark Piranesi as read in my Media journal.")
         #expect(try await run(tools, "update_media", ["title": "piranesi", "shelf": "done", "rating": 5, "add_notes": "The statues"]).contains("Read"))
         var cf = fields(server, 60)
         #expect(cf["shelf"]?.string == "done" && cf["progress"]?.int == 100 && cf["rating"]?.double == 5)

@@ -3,23 +3,32 @@ import Testing
 @testable import SmithCore
 
 @Suite struct PersonaTests {
-    @Test func invariantAcrossEveryProfile() {
-        var context = SmithContext(name: "Alex", snapshot: nil, journalDigest: nil, aboutYou: nil,
+    @Test func everyProfileSendsItsCardPromptForTheNamedCompanion() {
+        var context = SmithContext(name: " Alex ", snapshot: nil, journalDigest: nil, aboutYou: nil,
                                    recentConversations: [], concerns: [], freshnessNote: nil, privateBillIDs: [])
         #expect(CompanionPersona.allCases.count == 8)
         for profile in CompanionPersona.allCases {
             context.persona = profile
+            let card = profile.card
+            #expect(card.markdown.contains("### Example dialogue"))
+            #expect(card.markdown.contains("### Prompt"))
             let text = context.stableBlocks(spoken: false).map(\.text).joined()
-            #expect(text.hasPrefix("Your name is Alex."))
-            for required in [PersonaPrompt.freedFromAssistant, PersonaPrompt.baseExpression, profile.prompt] {
-                #expect(text.components(separatedBy: required).count == 2)
-            }
-            #expect(text.contains("A quick request can get a quick confirmation."))
-            #expect(!text.contains("take the initiative to reconnect with me personally"))
-            #expect(!text.contains("For spoken delivery,"))
-            for other in CompanionPersona.allCases where other != profile {
-                #expect(!text.contains(other.prompt))
-            }
+            // The card's prompt word for word, named, then the shared ground
+            let expected = card.prompt(companionName: "Alex") + "\n\n" + PersonaPrompt.oneCompanion
+                + "\n\n" + PersonaPrompt.sharedInstructions
+            #expect(text == expected)
+            #expect(text.hasPrefix("Role: Act as Alex, my AI companion"))
+            for part in ["\nTone & Style: ", "\nHow to Respond:\n", "\nFormatting: "] { #expect(text.contains(part)) }
+            #expect(!text.contains("{name}"))
+            #expect(!text.contains(profile.label))
+        }
+        let prompts = CompanionPersona.allCases.map(\.card.prompt)
+        #expect(Set(prompts).count == prompts.count)
+        #expect(CompanionPersona.puterJ.label == "Puter J")
+        #expect(CompanionPersona.puterJ.card.prompt.contains("Not talkative then."))
+        for blank in ["", "  \n\t"] {
+            context.name = blank
+            #expect(context.stableBlocks(spoken: false).first?.text.hasPrefix("Role: Act as Smith, my AI companion") == true)
         }
     }
 
@@ -42,8 +51,15 @@ import Testing
         let bodies = try transport.bodies.map { try JSONValue.parse(Data($0.utf8)) }
         try #require(bodies.count == 3)
         #expect(bodies[0]["system"] == bodies[1]["system"])
-        #expect(bodies[1]["system"]?.array?.first?["text"]?.string?.contains(CompanionPersona.puterJ.prompt) == true)
-        #expect(bodies[2]["system"]?.array?.first?["text"]?.string?.contains(CompanionPersona.enterprise.prompt) == true)
+        let before = try #require(bodies[1]["system"]?.array?.first?["text"]?.string)
+        let puterExpression = CompanionPersona.puterJ.card.prompt(companionName: "Alex")
+        #expect(before.hasPrefix("Role: Act as Alex, my AI companion"))
+        #expect(before.contains(puterExpression))
+        let after = try #require(bodies[2]["system"]?.array?.first?["text"]?.string)
+        #expect(after.hasPrefix("Role: Act as Alex, my AI companion"))
+        #expect(after.contains(PersonaPrompt.sharedInstructions))
+        #expect(after.contains(CompanionPersona.enterprise.card.prompt(companionName: "Alex")))
+        #expect(!after.contains(puterExpression))
         #expect(bodies[2]["messages"]?.array == second.messages)
         for provider in [AIProvider.openai, .gemini] {
             let body = OpenAIFormat.body(second, model: "fixture", provider: provider)
@@ -56,16 +72,19 @@ import Testing
         var context = SmithContext(snapshot: nil, journalDigest: nil, aboutYou: nil,
                                    recentConversations: [], concerns: [], freshnessNote: nil, privateBillIDs: [])
         context.persona = .puterJ
-        let direction = try #require(CompanionPersona.puterJ.spokenDirection)
-        #expect(!context.stableBlocks(spoken: false).map(\.text).joined().contains(direction))
+        let typed = context.stableBlocks(spoken: false).map(\.text).joined()
+        #expect(typed.hasPrefix("Role: Act as Smith, my AI companion"))
+        #expect(typed.contains(CompanionPersona.puterJ.card.prompt(companionName: "Smith")))
+        #expect(!typed.contains(PersonaPrompt.plainSpeech))
+        #expect(!typed.contains(PersonaPrompt.voiceCues))
         let plain = context.stableBlocks(spoken: true).map(\.text).joined()
-        #expect(plain.contains(direction))
+        #expect(plain.hasPrefix("Role: Act as Smith, my AI companion"))
         #expect(plain.contains(PersonaPrompt.plainSpeech))
         #expect(!plain.contains(PersonaPrompt.voiceCues))
 
         context.expressiveVoice = true
         let expressive = context.stableBlocks(spoken: true).map(\.text).joined()
-        #expect(expressive.contains(direction))
+        #expect(expressive.hasPrefix("Role: Act as Smith, my AI companion"))
         #expect(expressive.contains(PersonaPrompt.voiceCues))
         #expect(!expressive.contains(PersonaPrompt.plainSpeech))
     }
@@ -75,6 +94,8 @@ import Testing
             let encoded = try JSONEncoder().encode(persona)
             #expect(try JSONDecoder().decode(CompanionPersona.self, from: encoded) == persona)
         }
-        #expect(try JSONDecoder().decode(CompanionPersona.self, from: Data("\"puterJ\"".utf8)) == .puterJ)
+        for legacy in ["puterJ", "puterK"] {
+            #expect(try JSONDecoder().decode(CompanionPersona.self, from: JSONEncoder().encode(legacy)) == .puterJ)
+        }
     }
 }

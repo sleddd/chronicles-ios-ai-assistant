@@ -235,9 +235,11 @@ func emoteText(_ s: String, emote: Color) -> Text {
     // The emphasized words, marked above, set in italics
     var out = Text("")
     for (i, piece) in t.components(separatedBy: "\u{1}").enumerated() {
-        if i == 0 { out = out + Text(piece); continue }
+        if i == 0 { out = Text(verbatim: piece); continue }
         let parts = piece.components(separatedBy: "\u{2}")
-        out = out + Text(parts[0]).italic() + Text(parts.dropFirst().joined(separator: "\u{2}"))
+        let emphasis = Text(verbatim: parts[0]).italic()
+        let rest = Text(verbatim: parts.dropFirst().joined(separator: "\u{2}"))
+        out = Text("\(out)\(emphasis)\(rest)")
     }
     return out
 }

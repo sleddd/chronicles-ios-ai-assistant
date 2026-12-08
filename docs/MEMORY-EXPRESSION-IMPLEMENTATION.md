@@ -10,13 +10,13 @@ The additional Chronicles checkout was inspected at 0a1519197f0d84bfaa42dbd884ae
 
 ## Prompt and switching changes
 
-ExpressionProfiles.json contains the eight canonical profiles with stable IDs and schema/profile versions. Registry loading validates IDs, completeness and versions. Each request contains the configured name, the revised invariant Smith base once, shared base expression once, one expression direction, and speech facts/direction for spoken output.
+ExpressionProfiles.json contains the eight canonical profiles with stable IDs and schema/profile versions. Registry loading validates IDs, completeness and versions. Each request contains the configured name, the selected character, shared conduct, one expression direction, and speech facts and direction for spoken output. All eight profiles use the configured companion name and the shared Smith identity, with Smith as the default name. The authored expression cards supply plain-text personality details, tone, speaking direction and dialogue examples.
 
 The revised base incorporates the attachment's memory instructions. The shared base retains both post-task paragraphs from merged PR 1, including contextual continuation, quick confirmations and allowing a question to pass. The older mandatory check-in text from the attachment is replaced by that merged wording.
 
 ConversationPromptSnapshot captures the profile, prompt version, name and speech configuration. SmithBrain resolves it at each request. A selection change rebuilds the next request's instructions while the message history continues. ChatRunner retains the captured request throughout tool continuations. Profile changes preserve notes, summaries, provider, voice IDs and tool permissions.
 
-All eight cards show shared identity, profile style, generic acoustic characteristics and an optional expression-direction preview. Voice IDs remain independent. Acoustic guidance is included only for spoken requests.
+All eight cards show the active character, profile style, acoustic characteristics and a preview of the written character and expression prompt. Voice IDs remain independent. The Markdown cards are rendered in Settings. Model requests use plain-text sections without the option labels or Markdown markup.
 
 ## Memory and synchronization changes
 
@@ -34,7 +34,7 @@ Legacy conversation summaries have no source provenance. As a conservative priva
 
 Existing encrypted notes decode with optional new fields and stable UUIDs. Metadata is added when a record is written with known provenance. Historical times and sources are never fabricated.
 
-The legacy puterJ identifier maps to puter. Existing canonical profile identifiers round-trip. Unknown identifiers resolve to Smith with a diagnostic containing no private content. The retired none identifier resolves to Smith, and the legacy noPersonality field remains decodable. The new invariant identity design applies to every supported expression choice. Custom persona prompt editing was absent in the inspected app.
+The legacy puterJ identifier maps to puter. Existing canonical profile identifiers round-trip. Unknown identifiers resolve to Smith with a diagnostic containing no private content. The retired none identifier resolves to Smith, and the legacy noPersonality field remains decodable. Switching a persona or expression keeps the current conversation and memory. Custom persona prompt editing was absent in the inspected app.
 
 Mixed app versions can display the existing text while newer versions understand provenance and revisions. Complete revision-aware editing and linked deletion handling require the updated app on both devices.
 

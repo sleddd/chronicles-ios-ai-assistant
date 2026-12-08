@@ -20,10 +20,10 @@ public struct ChroniclesActionContext: Sendable {
     public var noteWellnessEntry: @Sendable (String, Int) async -> Void = { _, _ in }
     /// Their tagged journal and topic entries Smith may see (empty while journal sharing is off).
     public var taggedEntries: @Sendable () async -> [TaggedEntry] = { [] }
-    /// What Smith changed in the last two minutes and can still undo, newest first.
-    public var recentChanges: @Sendable () async -> [String] = { [] }
-    /// Undoes one of `recentChanges` by its place in that list (0 = newest); says what happened.
-    public var undoChange: @Sendable (Int) async -> String = { _ in "Nothing to undo." }
+    /// What Smith recently changed and can still undo, newest first.
+    public var recentChanges: @Sendable () async -> [(id: UUID, summary: String)] = { [] }
+    /// Undoes one of `recentChanges` by its ID and says what happened.
+    public var undoChange: @Sendable (UUID) async -> String = { _ in "Nothing to undo." }
     /// Topic ids already in use, so a topic Smith makes never takes one of them.
     public var takenTopicIDs: @Sendable () async -> Set<Int> = { [] }
     /// Bills marked private in Smith: their names never go to the model ("a bill").
@@ -32,6 +32,7 @@ public struct ChroniclesActionContext: Sendable {
     public var hiddenFeatures: @Sendable () async -> Set<String> = { [] }
     /// The Meals row linked to a dose (see `MedNutrients.linkKey`), if there is one.
     public var doseLinkEntryID: @Sendable (String) async -> Int? = { _ in nil }
+    public var mealLogs = MealLogReceipts()
     public var now: @Sendable () -> Date
     public var timeZone: TimeZone
 
@@ -64,6 +65,56 @@ func askFirst(_ what: String) -> String {
     "Not done. Nothing was changed, because explicit was false. The change: \(what)."
 }
 
+/// Direct write requests recognized in the user's own words.
+enum ChroniclesWriteRequest {
+    static func words(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+            .split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+            .joined(separator: " ")
+    }
+
+    static func contains(_ phrase: String, in text: String) -> Bool {
+        !phrase.isEmpty && (" " + text + " ").contains(" " + phrase + " ")
+    }
+
+    private static func requests(in message: String) -> [String] {
+        let command = #"^(?:smith )?(?:(?:can|could|would|will) you |i d like you to |i want you to )?(?:please )?(?:log|record|add|save|update|mark|set|move|rate|put) "#
+        var result: [String] = []
+        message.enumerateSubstrings(in: message.startIndex..., options: .bySentences) { sentence, _, _, _ in
+            guard let sentence else { return }
+            let text = words(sentence)
+            if text.range(of: command, options: .regularExpression) != nil { result.append(text) }
+        }
+        return result
+    }
+
+    static func allowsMedia(title: String, in message: String) -> Bool {
+        let title = words(title)
+        return requests(in: message).contains { text in
+            guard contains(title, in: text) else { return false }
+            let context = (" " + text + " ").replacingOccurrences(of: " " + title + " ", with: " ")
+                .trimmingCharacters(in: .whitespaces)
+            let destination = #"\b(?:to|in|on|under|as) (?:my |the |a )?(?:media(?: journal| library)?|reading list|watch ?list|books|movies|films|tv shows|music|book|movie|film|tv show|album|song)\b"#
+            if context.range(of: destination, options: .regularExpression) != nil { return true }
+            let kind = #"\b(?:log|record|add|save|update|mark|rate) (?:my |the |a )?(?:book|movie|film|tv show|album|song) "#
+            let namedTitle = kind + NSRegularExpression.escapedPattern(for: title) + #"\b"#
+            return text.range(of: namedTitle, options: .regularExpression) != nil
+                && !contains("shopping list", in: context)
+        }
+    }
+
+    static func allowsEatingRating(_ rating: String, in message: String) -> Bool {
+        let rating = rating.replacingOccurrences(of: "_", with: " ")
+        return requests(in: message).contains { text in
+            guard contains(rating, in: text) else { return false }
+            let eating = #"\b(?:ate|eating|food intake|portion size)\b"#
+            let qualified = #"\b(?:not|never|instead of|rather than|don t|didn t|wasn t|might|maybe|thinking|considering)\b"#
+            return text.range(of: eating, options: .regularExpression) != nil
+                && text.range(of: qualified, options: .regularExpression) == nil
+        }
+    }
+}
+
 /// Loose name matching: the best item whose words include the asked-for words.
 /// More than one equally good match (two with exactly that name included) is no match:
 /// the candidates come back so Smith asks which. `firstOnExactTie`: when several have
@@ -82,25 +133,72 @@ func bestMatch<T>(_ items: [T], name: (T) -> String, query: String, firstOnExact
     return (top.0, [])
 }
 
+/// Meal writes remembered while Smith stays unlocked, including writes still in progress.
+public actor MealLogReceipts {
+    private struct Meal: Hashable {
+        let item: String
+        let source: String
+        let day: String
+        let mealType: String
+        let loggedTime: String
+        let reportedTime: String?
+
+        func matches(_ other: Self) -> Bool {
+            guard item == other.item, day == other.day else { return false }
+            if source == other.source { return true }
+            guard mealType == other.mealType else { return false }
+            return other.reportedTime.map { $0 == loggedTime } ?? true
+        }
+    }
+
+    private var saving: Set<Meal> = []
+    private var saved: [Meal: Int] = [:]
+
+    public init() {}
+
+    fileprivate func save(item: String, source: String, day: String, mealType: String,
+                          loggedTime: String, reportedTime: String?,
+                          write: @Sendable () async throws -> WriteResult) async throws -> WriteResult? {
+        let meal = Meal(item: item, source: source, day: day, mealType: mealType,
+                        loggedTime: loggedTime, reportedTime: reportedTime)
+        guard !saving.contains(where: { $0.matches(meal) }),
+              !saved.keys.contains(where: { $0.matches(meal) }) else { return nil }
+        saving.insert(meal)
+        defer { saving.remove(meal) }
+        let receipt = try await write()
+        if case .deleteEntry(let id) = receipt.undo { saved[meal] = id }
+        return receipt
+    }
+
+    public func forget(entryID: Int) {
+        saved = saved.filter { $0.value != entryID }
+    }
+}
+
 public struct LogMealTool: LocalTool {
     let ctx: ChroniclesActionContext
-    public init(_ ctx: ChroniclesActionContext) { self.ctx = ctx }
+    let userMessage: String
+    public init(_ ctx: ChroniclesActionContext, userMessage: String) {
+        self.ctx = ctx
+        self.userMessage = userMessage
+    }
     public var changesData: Bool { true }
     public var name: String { "log_meal" }
     public var description: String {
         "Logs something they ate or drank in Chronicles (Meals), saved at once, with an Undo chip on screen for 2 minutes. "
-            + "It works the same whether they ask for it or mention a meal in passing. Only what they actually had: plans, wishes "
-            + "and other people's meals aren't logged. Each call adds a new row, so a meal already logged in this conversation would "
-            + "be counted twice. Nutrients are estimated the way Chronicles does."
+            + "Use a sentence from their latest message that confirms they ate or drank it or directly asks you to log it. "
+            + "Copy the name of an actual food or drink verbatim. Comments like eating enough, eating well, or just right name no food. "
+            + "For a second serving of the same item in the same meal, use its distinct time if they gave one. Nutrients are estimated."
     }
     public var inputSchema: JSONValue {
         ["type": "object", "properties": [
-            "description": ["type": "string", "description": "What they had, e.g. \"oatmeal with blueberries\""],
+            "description": ["type": "string", "description": "The words for what they had, copied from their message."],
+            "source": ["type": "string", "description": "The full sentence from their latest message confirming this meal or asking to log it, copied verbatim."],
             "meal_type": ["type": "string", "enum": ["breakfast", "lunch", "dinner", "snack", "supplement"]],
             "day": ["type": "string", "description": "YYYY-MM-DD when it wasn't today (\"last night\"). Default today."],
             "time": ["type": "string", "description": "HH:MM, if they said when. Default now."],
             "ingredients": ["type": "string"],
-        ], "required": ["description"], "additionalProperties": false]
+        ], "required": ["description", "source"], "additionalProperties": false]
     }
     static let mealTypes = ["breakfast", "lunch", "dinner", "snack", "supplement"]
     static let maxIngredients = 2000
@@ -114,23 +212,75 @@ public struct LogMealTool: LocalTool {
             guard d <= ctx.today else { return "That day hasn't come yet; only meals they've had are logged." }
             day = d
         }
-        guard let writer = await ctx.writer() else { return "Smith is locked; they need to unlock with their Chronicles password first." }
+        let itemWords = ChroniclesWriteRequest.words(item)
+        let source = input["source"]?.string ?? ""
+        guard Self.confirmsMeal(itemWords, source: source, in: userMessage) else {
+            return "Not logged. No specific food or drink was confirmed. Continue the conversation without asking for a log."
+        }
         guard let topic = await ctx.topicID(["Meals"]) else { return "There's no Meals topic in their Chronicles yet." }
         if await ctx.isKeptFromAI(topic: topic) { return "They keep Meals from AI, so you can't log it. They can add it in Chronicles." }
         let now = ctx.now()
         let mealType = input["meal_type"]?.string.flatMap { Self.mealTypes.contains($0) ? $0 : nil }
             ?? ChroniclesShapes.mealForNow(now, calendar: ctx.calendar)
-        let time = normalTime(input["time"]?.string) ?? ChroniclesShapes.hhmm(now, calendar: ctx.calendar)
+        let reportedTime = normalTime(input["time"]?.string)
+        let time = reportedTime ?? ChroniclesShapes.hhmm(now, calendar: ctx.calendar)
         let ingredients = input["ingredients"]?.string.map { String($0.prefix(Self.maxIngredients)) }
-        let nutrients = await ctx.estimateNutrients(item, mealType, ingredients)
-        let shape = ChroniclesShapes.meal(name: item, mealType: mealType, date: day, time: time, ingredients: ingredients,
-                                          topicID: topic, nutrients: nutrients)
-        let id = try await writer.createEntry(content: shape.content, metadata: shape.metadata, now: now)
-        let kcal = nutrients?["calories"].map { ", about \(Int($0)) calories" } ?? ""
-        let when = day == ctx.today ? "" : " on \(Day.short(day))"
-        let result = WriteResult(summary: "Logged \(item) for \(mealType)\(when)\(kcal).", undo: .deleteEntry(id: id))
-        await ctx.didWrite(result)
-        return result.summary + " (Undo is available for 2 minutes.)"
+        let mealDay = day
+        let receipt = try await ctx.mealLogs.save(item: itemWords, source: ChroniclesWriteRequest.words(source),
+                                                  day: mealDay, mealType: mealType, loggedTime: time,
+                                                  reportedTime: reportedTime) {
+            let nutrients = await ctx.estimateNutrients(item, mealType, ingredients)
+            try Task.checkCancellation()
+            guard let writer = await ctx.writer() else { throw ChroniclesError.locked }
+            let shape = ChroniclesShapes.meal(name: item, mealType: mealType, date: mealDay, time: time, ingredients: ingredients,
+                                              topicID: topic, nutrients: nutrients)
+            let id = try await writer.createEntry(content: shape.content, metadata: shape.metadata, now: now)
+            let kcal = nutrients?["calories"].map { ", about \(Int($0)) calories" } ?? ""
+            let when = mealDay == ctx.today ? "" : " on \(Day.short(mealDay))"
+            return WriteResult(summary: "Logged \(item) for \(mealType)\(when)\(kcal).", undo: .deleteEntry(id: id))
+        }
+        guard let receipt else {
+            return "No second entry added. This meal is already saved or is being saved. If this is a separate serving, ask when it was."
+        }
+        await ctx.didWrite(receipt)
+        return receipt.summary + " (Undo is available for 2 minutes.)"
+    }
+
+    private static let vagueMealWords: Set<Substring> = [
+        "a", "all", "an", "and", "as", "ate", "bit", "breakfast", "day", "did", "dinner", "drink", "drinks",
+        "drank", "eaten", "enough", "everything", "fine", "food", "good", "had", "have", "healthy", "i", "it",
+        "just", "little", "lot", "lunch", "meal", "meals", "more", "much", "my", "normal", "normally", "nothing",
+        "of", "okay", "ok", "plenty", "properly", "right", "sensible", "snack", "some", "something", "supper",
+        "that", "the", "this", "three", "time", "times", "today", "too", "usual", "usually", "ve", "very",
+        "well", "yes", "yesterday",
+    ]
+
+    /// Match a full sentence from the user so the model cannot quote around a qualifier.
+    private static func confirmsMeal(_ item: String, source: String, in message: String) -> Bool {
+        let sourceWords = ChroniclesWriteRequest.words(source)
+        guard item.split(separator: " ").contains(where: { $0.contains(where: \.isLetter) && !vagueMealWords.contains($0) }),
+              ChroniclesWriteRequest.contains(item, in: sourceWords) else { return false }
+        var matched = false
+        message.enumerateSubstrings(in: message.startIndex..., options: .bySentences) { sentence, _, _, stop in
+            if let sentence, ChroniclesWriteRequest.words(sentence) == sourceWords {
+                matched = true
+                stop = true
+            }
+        }
+        guard matched else { return false }
+
+        let request = #"^(?:smith )?(?:(?:can|could|would) you )?(?:please )?(?:log|record|add) "#
+        let rest = sourceWords.replacingOccurrences(of: request, with: "", options: .regularExpression)
+        let uncertain = #"\b(?:if|might|maybe|may|perhaps|not|never|haven t|hasn t|hadn t|didn t|wasn t|would|could|should|consider(?:ing|ed)?|thinking|plan(?:ning|ned)?|want(?:ed)?|going to|will|i ll|tomorrow)\b"#
+        guard rest.range(of: uncertain, options: .regularExpression) == nil else { return false }
+        if rest != sourceWords { return true }
+
+        let hadMeal = #"\bi (?:just |already |also |only |did )?(?:ate|drank|finished eating|finished drinking|ordered and ate|had(?! an? (?:thought|idea|craving|question|dream|feeling)))\b"#
+        let justFinished = #"\bi(?: ve| have) (?:just |already )?(?:eaten|drunk|had|finished eating|finished drinking)\b"#
+        let mealDescription = #"\b(?:my )?(?:breakfast|lunch|dinner|snack|supper) (?:was|consisted of)\b"#
+        return [hadMeal, justFinished, mealDescription].contains {
+            sourceWords.range(of: $0, options: .regularExpression) != nil
+        }
     }
 }
 
@@ -496,14 +646,17 @@ public struct AddTaskTool: LocalTool {
 /// Adds a book, movie, TV show or music to their Media journal.
 public struct AddMediaTool: LocalTool {
     let ctx: ChroniclesActionContext
-    public init(_ ctx: ChroniclesActionContext) { self.ctx = ctx }
+    let userMessage: String
+    public init(_ ctx: ChroniclesActionContext, userMessage: String) {
+        self.ctx = ctx
+        self.userMessage = userMessage
+    }
     public var changesData: Bool { true }
     public var name: String { "add_media" }
     public var description: String {
         "Adds a book, movie, TV show or music to their Media journal in Chronicles, saved at once, with an Undo chip on screen "
-            + "for 2 minutes. It works the same whether they ask for it or mention in passing something they're reading, watching "
-            + "or listening to, have finished, or want to get to. On a shelf when that's clear (reading / watching / listening "
-            + "now, want to, finished, paused, didn't finish). Fill in the creator, year and genre when you know them for certain; "
+            + "for 2 minutes. Use only when their latest message asks to save that title as media or to their reading or watch list. "
+            + "Use a shelf when stated (current, want, done, paused, didn't finish). Fill in the creator, year and genre when certain; "
             + "leave out what you don't. A rating or notes only from what they told you. Something already there is changed "
             + "with update_media."
     }
@@ -526,6 +679,9 @@ public struct AddMediaTool: LocalTool {
         let title = input["title"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !title.isEmpty else { return "No title given." }
         guard let type = input["type"]?.string, ["book", "movie", "tv", "music"].contains(type) else { return "type must be book, movie, tv or music." }
+        guard ChroniclesWriteRequest.allowsMedia(title: title, in: userMessage) else {
+            return "Not saved. This needs their direct request to save the named title as media. Continue the conversation."
+        }
         let shelf = input["shelf"]?.string.flatMap { ["current", "want", "done", "paused", "dnf"].contains($0) ? $0 : nil } ?? ""
         // Halves from 0.5 to 5; anything else is no rating
         let rating = (input["rating"]?.double).map { (max(0, min(5, $0)) * 2).rounded() / 2 } ?? 0
@@ -601,7 +757,11 @@ public struct SetTaskStatusTool: LocalTool {
 
 public struct UpdateWellnessTool: LocalTool {
     let ctx: ChroniclesActionContext
-    public init(_ ctx: ChroniclesActionContext) { self.ctx = ctx }
+    let userMessage: String
+    public init(_ ctx: ChroniclesActionContext, userMessage: String) {
+        self.ctx = ctx
+        self.userMessage = userMessage
+    }
     public var changesData: Bool { true }
     public var name: String { "update_wellness" }
     public var description: String {
@@ -609,7 +769,7 @@ public struct UpdateWellnessTool: LocalTool {
             + "and the \"Your day\" answers. Saved at once, with an Undo chip on screen for 2 minutes. It works the same whether "
             + "they ask for it or it comes up in conversation (how they slept, how the day went, a glass of water). Sets only "
             + "what they told you; everything else stays as it is. add_water adds to the day's count, so water already counted "
-            + "in this conversation would be counted twice."
+            + "in this conversation would be counted twice. The eating rating needs their own assessment and direct request to record it."
     }
     public var inputSchema: JSONValue {
         let scale: JSONValue = ["type": "integer", "minimum": 1, "maximum": 5]
@@ -622,7 +782,8 @@ public struct UpdateWellnessTool: LocalTool {
             "stress": ["type": "integer", "minimum": 1, "maximum": 5, "description": "1 very low … 5 very high"],
             "work_day": scale, "social": scale,
             "procrastination": ["type": "integer", "minimum": 1, "maximum": 5, "description": "1 not at all … 5 all day"],
-            "eating": ["type": "string", "enum": ["too_little", "just_right", "too_much"]],
+            "eating": ["type": "string", "enum": ["too_little", "just_right", "too_much"],
+                       "description": "Only when they directly ask to record their own stated eating rating. Saying they ate is not a rating."],
             "woke_at_night": ["type": "boolean"], "dreamed": ["type": "boolean"],
             "day": ["type": "string", "description": "YYYY-MM-DD; default today"],
         ], "additionalProperties": false]
@@ -641,7 +802,14 @@ public struct UpdateWellnessTool: LocalTool {
         if let v = scale("work_day") { set["workDay"] = .number(Double(v)); said.append("work day \(WellnessDay.quality[v - 1])") }
         if let v = scale("social") { set["social"] = .number(Double(v)); said.append("social \(WellnessDay.quality[v - 1])") }
         if let v = scale("procrastination") { set["procrastination"] = .number(Double(v)); said.append("procrastinated \(WellnessDay.procrastinationWords[v - 1])") }
-        if let v = input["eating"]?.string, ["too_little", "just_right", "too_much"].contains(v) { set["eating"] = .string(v); said.append("ate \(v.replacingOccurrences(of: "_", with: " "))") }
+        if let v = input["eating"]?.string {
+            guard ["too_little", "just_right", "too_much"].contains(v),
+                  ChroniclesWriteRequest.allowsEatingRating(v, in: userMessage) else {
+                return "Not saved. They must state their own eating rating and ask to record it. Continue the conversation."
+            }
+            set["eating"] = .string(v)
+            said.append("ate \(v.replacingOccurrences(of: "_", with: " "))")
+        }
         if let v = input["woke_at_night"]?.bool { set["wokeAtNight"] = .bool(v); said.append(v ? "woke in the night" : "slept through") }
         if let v = input["dreamed"]?.bool { set["dreamed"] = .bool(v); said.append(v ? "dreamed" : "no dreams") }
         guard !set.isEmpty || add != 0 else { return "Nothing to update on the wellness card." }
@@ -701,17 +869,16 @@ public struct MarkBillPaidTool: LocalTool {
 }
 
 public enum ChroniclesActionTools {
-    public static func all(_ ctx: ChroniclesActionContext) -> [LocalTool] {
-        [LogMealTool(ctx), LogDoseTool(ctx), CheckHabitTool(ctx), SaveNoteTool(ctx), AddTaskTool(ctx), AddMediaTool(ctx), SetTaskStatusTool(ctx),
+    public static func all(_ ctx: ChroniclesActionContext, userMessage: String) -> [LocalTool] {
+        [LogMealTool(ctx, userMessage: userMessage), LogDoseTool(ctx), CheckHabitTool(ctx), SaveNoteTool(ctx), AddTaskTool(ctx), AddMediaTool(ctx, userMessage: userMessage), SetTaskStatusTool(ctx),
          EditTaskTool(ctx), TaskBlockersTool(ctx), DeleteTaskTool(ctx), EditPrioritiesTool(ctx), EditEventTool(ctx), TagEntryTool(ctx),
-         MarkBillPaidTool(ctx), UpdateWellnessTool(ctx), ApplyPlanTool(ctx), UndoChangeTool(ctx),
-         UpdateMediaTool(ctx), AddRecipeTool(ctx), UpdateRecipeTool(ctx), AddToShoppingListTool(ctx)]
+         MarkBillPaidTool(ctx), UpdateWellnessTool(ctx, userMessage: userMessage), ApplyPlanTool(ctx), UndoChangeTool(ctx),
+         UpdateMediaTool(ctx, userMessage: userMessage), AddRecipeTool(ctx), UpdateRecipeTool(ctx), AddToShoppingListTool(ctx)]
     }
 
 }
 
-/// Undoes one of Smith's own changes from the last two minutes, the same as tapping its Undo pill
-/// (which a new answer clears from the screen, while the change can still be undone).
+/// Undoes one of Smith's own recent changes, the same as tapping its Undo pill.
 public struct UndoChangeTool: LocalTool {
     let ctx: ChroniclesActionContext
     public init(_ ctx: ChroniclesActionContext) { self.ctx = ctx }
@@ -729,16 +896,16 @@ public struct UndoChangeTool: LocalTool {
     public func run(_ input: JSONValue) async throws -> String {
         let recent = await ctx.recentChanges()
         guard !recent.isEmpty else { return "Nothing you changed can still be undone here; older changes are made in Chronicles." }
-        var index = 0
+        var change = recent[0]
         if let q = input["change"]?.string, !q.trimmingCharacters(in: .whitespaces).isEmpty {
-            let (match, candidates) = bestMatch(Array(recent.enumerated()), name: { $0.element }, query: q, firstOnExactTie: true)
+            let (match, candidates) = bestMatch(recent, name: { $0.summary }, query: q, firstOnExactTie: true)
             guard let match else {
-                return candidates.isEmpty ? "No recent change matches \"\(q)\". Recent changes: \(recent.joined(separator: " | "))"
+                return candidates.isEmpty ? "No recent change matches \"\(q)\". Recent changes: \(recent.map(\.summary).joined(separator: " | "))"
                                           : "Which one? \(candidates.joined(separator: " | "))"
             }
-            index = match.offset
+            change = match
         }
-        guard input["explicit"]?.bool == true else { return askFirst("undo this: \(recent[index])") }
-        return await ctx.undoChange(index)
+        guard input["explicit"]?.bool == true else { return askFirst("undo this: \(change.summary)") }
+        return await ctx.undoChange(change.id)
     }
 }
