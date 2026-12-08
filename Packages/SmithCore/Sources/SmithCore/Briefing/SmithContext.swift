@@ -49,10 +49,9 @@ public struct SmithContext: Sendable {
     /// The clock and current facts travel in the message history.
     public func stableBlocks(spoken: Bool) -> [SystemBlock] {
         let companionName = CompanionName.resolved(name)
-        // Who it is, then only the selected persona's prompt, as written in its card. What Chronicles needs travels
-        // elsewhere: the tools (each with its own description), the clock and day note and the
-        // memory block with each message (SmithBrain), and the voice facts below when spoken.
+        // Start with shared conversation guidance, then use the selected persona's card as written.
         var sections = ["You are \(companionName), my AI companion, collaborator, and intellectual partner.",
+                        PersonaPrompt.conversation,
                         persona.card.prompt(companionName: companionName)]
         if spoken {
             sections.append(expressiveVoice ? PersonaPrompt.voiceCues : PersonaPrompt.plainSpeech)

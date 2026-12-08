@@ -78,7 +78,7 @@ public struct ExpressionRegistry: Decodable, Sendable {
               Set(ids) == Set(CompanionPersona.allCases.map(\.rawValue)),
               Set(ids).count == ids.count else { throw ValidationError.invalidRegistry }
         guard registry.profiles.allSatisfy({
-            $0.version == 1 && !$0.displayName.isEmpty && !$0.description.isEmpty && $0.card.prompt.hasPrefix("Role: Act as {name}")
+            $0.version == 1 && !$0.displayName.isEmpty && !$0.description.isEmpty && !$0.card.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }) else { throw ValidationError.invalidRegistry }
         return registry
     }

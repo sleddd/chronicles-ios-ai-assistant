@@ -19,9 +19,15 @@ public enum OpenAIResponsesFormat {
         if !system.isEmpty { o["instructions"] = .string(system) }
         let tools: [JSONValue] = r.tools.compactMap { tool in
             guard let name = tool["name"]?.string, let schema = tool["input_schema"] else { return nil }
-            return ["type": "function", "name": .string(name), "description": tool["description"] ?? "", "parameters": schema]
+            // The Responses API makes tools strict by default, and strict makes every property
+            // required: a tool that sets only what was given (sleep alone on the wellness card)
+            // would demand every field. Optional stays optional, as on every other provider.
+            return ["type": "function", "name": .string(name), "description": tool["description"] ?? "",
+                    "parameters": schema, "strict": false]
         }
         if !tools.isEmpty { o["tools"] = .array(tools) }
+        // How hard to think, as Smith asks Claude (left to the model for anything else)
+        if ["low", "medium", "high"].contains(r.effort) { o["reasoning"] = ["effort": .string(r.effort)] }
         if let schema = r.jsonSchema {
             o["text"] = ["format": ["type": "json_schema", "name": "reply", "schema": schema]]
         }

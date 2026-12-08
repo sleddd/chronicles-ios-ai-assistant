@@ -289,7 +289,9 @@ struct TalkOrb: View {
 
     private var mode: OrbView.Mode {
         switch app.voice.state {
-        case .listening: .listening
+        // Listening once the microphone's sound is arriving; warming up: thinking, so a word
+        // isn't said into a microphone that can't hear it yet
+        case .listening: app.voice.hearing ? .listening : .thinking
         // Talking only while the voice is actually heard; its audio still on the way: thinking
         case .speaking: app.voice.sounding ? .speaking : .thinking
         case .idle: app.brain.isThinking ? .thinking : .idle

@@ -79,12 +79,14 @@ struct SettingsView: View {
     }
 
     @ViewBuilder private var heySmith: some View {
-        GlassCard(title: "\"Hey Smith\"") {
-            Text("Use Vocal Shortcuts so \"Hey Smith\" works even when Smith is closed:").font(Theme.rounded(13))
-            Text("1. Open Accessibility → Vocal Shortcuts.\n2. Add Action → choose the shortcut \"Talk to Smith\".\n3. Type \"Hey Smith\" and say it three times.")
+        let name = CompanionName.resolved(app.store.settings.name)
+        GlassCard(title: "\"Hey \(name)\"") {
+            Text("Use Vocal Shortcuts so \"Hey \(name)\" works even when \(name) is closed:").font(Theme.rounded(13))
+            Text("1. Open Accessibility → Vocal Shortcuts.\n2. Add Action → choose the shortcut \"Talk to Smith\".\n3. Type \"Hey \(name)\" and say it three times.")
                 .font(Theme.rounded(13)).foregroundStyle(Theme.dim)
             Button("Open Accessibility settings") { openVocalShortcuts() }.buttonStyle(.tap).foregroundStyle(Theme.violet)
-            Caption("You can also say \"Hey Siri, ask Smith …\" in one go.", size: 10, color: Theme.faint)
+            Caption("\(name) then listens, and after each reply listens again, so you can simply answer. Silence or \"that's all\" ends it.", size: 10, color: Theme.faint)
+            Caption("You can also say \"Hey Siri, ask Smith …\" in one go (Siri knows the app as Smith).", size: 10, color: Theme.faint)
         }
     }
 

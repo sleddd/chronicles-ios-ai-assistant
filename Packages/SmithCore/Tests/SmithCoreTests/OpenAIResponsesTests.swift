@@ -21,11 +21,14 @@ import Testing
         let body = OpenAIResponsesFormat.body(r, model: "gpt-x")
         #expect(body["instructions"]?.string == "You are Sam.")
         #expect(body["store"]?.bool == false && body["stream"]?.bool == true)
-        #expect(body["reasoning_effort"] == nil && body["reasoning"] == nil)
+        #expect(body["reasoning_effort"] == nil)
+        #expect(body["reasoning"]?["effort"]?.string == r.effort)
         #expect(body["safety_identifier"]?.string == "anon-1")
         let tools = try #require(body["tools"]?.array)
         #expect(tools.count == 1)   // Claude's web search has no equivalent
         #expect(tools[0]["type"]?.string == "function" && tools[0]["name"]?.string == "find_tasks")
+        // Not strict: strict would make every optional field required
+        #expect(tools[0]["strict"]?.bool == false)
         let items = try #require(body["input"]?.array)
         #expect(items[0]["role"]?.string == "user" && items[0]["content"]?.string == "What's on today?")
         #expect(items[1]["role"]?.string == "developer")

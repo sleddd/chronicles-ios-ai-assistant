@@ -431,8 +431,9 @@ public struct SaveNoteTool: LocalTool {
     public var description: String {
         "Saves something as a Chronicles entry, in Journal or in a topic they name (e.g. Idea, Quote, Mantra), at once, with "
             + "an Undo chip on screen for 2 minutes. It works the same whether they ask for it or say something worth keeping "
-            + "in passing: an idea, a plan, a decision, a thought they'll want later, something that happened. Be proactive: "
-            + "pick these up as they come and save them; a note you write yourself to capture what they said is fine. "
+            + "in passing: an idea, a plan, a decision, a thought they'll want later, something that happened. "
+            + "Always ask and wait for their confirmation before saving an idea. For other entries, be proactive and "
+            + "write a note capturing what they said when appropriate. "
             + "Something they sent that is to be kept as it is (a pasted chat, an article, a long message) goes through "
             + "save_message, which copies it word for word; this conversation itself through save_conversation."
     }

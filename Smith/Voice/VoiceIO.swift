@@ -20,6 +20,10 @@ final class VoiceIO: NSObject {
     /// utterance. False while the audio is still on its way, or between pieces, so the mouth
     /// moves only with the voice.
     private(set) var sounding = false
+    /// Listening, and the microphone's sound has started to arrive: a word said now is heard.
+    /// False for the moment after listening starts while the microphone warms up (longer after
+    /// speaking, or on Bluetooth), so the orb only looks like it's listening once it is.
+    private(set) var hearing = false
 
     /// A word Apple's voice is saying: when it began, its syllables, and about how long it
     /// lasts at the current speed. ElevenLabs gives no words, only how loud the sound is.
@@ -138,6 +142,7 @@ final class VoiceIO: NSObject {
         partialTranscript = ""
         committed = ""; pieceText = ""; restarts = 0; failuresInARow = 0; peakLevel = 0; inputRestarts = 0
         roomLevel = 1; lastVoice = .distantPast; lastWords = Date()
+        hearing = false
 
         // Said before the microphone is taken, so nothing else of Smith's is still on it
         reportBusy(true)
@@ -183,6 +188,7 @@ final class VoiceIO: NSObject {
         level = lvl
         if lvl > peakLevel { peakLevel = lvl }
         guard state == .listening else { return }
+        if !hearing { hearing = true }
         roomLevel = min(lvl, roomLevel * 1.002 + 0.0001)
         if lvl > max(0.1, roomLevel * 4) { lastVoice = Date() }
     }
@@ -299,6 +305,7 @@ final class VoiceIO: NSObject {
         task?.cancel(); task = nil
         request?.endAudio(); request = nil
         mic.stop()
+        hearing = false
         if state == .listening { become(.idle) }
         level = 0
         releaseSessionWhenIdle()

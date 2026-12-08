@@ -61,7 +61,7 @@ struct WhatsOnMyDayIntent: AppIntent {
     }
 }
 
-/// Opens Smith listening, in conversation mode. Link this to the "Hey Smith" Vocal Shortcut.
+/// Opens Smith listening, in a hands-free conversation. Link this to a "Hey Sam" Vocal Shortcut.
 struct TalkToSmithIntent: AppIntent {
     static let title: LocalizedStringResource = "Talk to Smith"
     // Never from a locked device: what Smith says back is personal
@@ -81,7 +81,8 @@ struct TalkToSmithIntent: AppIntent {
         // A conversation only once Smith really is listening. Locked, no permission, or no
         // microphone: it never starts, and the next thing they do is not treated as one.
         for _ in 0..<30 where app.voice.state != .listening { try? await Task.sleep(for: .milliseconds(100)) }
-        if app.voice.state == .listening { app.brain.conversationMode = true }
+        // Woken by voice: hands-free, so after each reply Sam listens again by itself
+        if app.voice.state == .listening { app.brain.conversationMode = true; app.handsFree = true }
         return .result()
     }
 }

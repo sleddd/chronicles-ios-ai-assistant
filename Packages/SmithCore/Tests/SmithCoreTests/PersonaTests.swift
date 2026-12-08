@@ -9,26 +9,28 @@ import Testing
         var examples = Set<String>()
         for profile in CompanionPersona.allCases {
             let card = profile.card
-            let line = try #require(card.prompt.components(separatedBy: .newlines).first { $0.hasPrefix("  - Bored: ") })
-            let example = String(line.dropFirst("  - Bored: ".count))
-            #expect(card.markdown.contains("| User is bored | " + example + " |"))
+            // The card's own example for a bored moment, in its dialogue table, is in what is sent
+            let row = try #require(card.markdown.components(separatedBy: .newlines).first { $0.hasPrefix("| User is bored | ") })
+            let example = row.dropFirst("| User is bored | ".count).dropLast(2)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "\" "))
             #expect(!example.contains("Standby mode"))
             #expect(!example.contains("Specify preference"))
             context.persona = profile
             let sent = context.stableBlocks(spoken: false).map(\.text).joined()
-            #expect(sent.contains(line))
+            #expect(sent.contains(example), "\(profile)")
             examples.insert(example)
         }
         #expect(examples.count == CompanionPersona.allCases.count)
     }
 
-    @Test func onlyThePersonaPromptIsSentAsInstructions() {
+    @Test func everyProfileReceivesSharedConversationGuidance() {
         var context = SmithContext(snapshot: nil, journalDigest: nil, aboutYou: nil,
                                    recentConversations: [], concerns: [], freshnessNote: nil, privateBillIDs: [])
         for profile in CompanionPersona.allCases {
             context.persona = profile
             let text = context.stableBlocks(spoken: false).map(\.text).joined()
             #expect(text == "You are \(CompanionName.fallback), my AI companion, collaborator, and intellectual partner.\n\n"
+                + PersonaPrompt.conversation + "\n\n"
                 + profile.card.prompt(companionName: CompanionName.fallback))
             #expect(!text.contains(PersonaPrompt.sharedInstructions) && !text.contains(PersonaPrompt.oneCompanion))
             #expect(!profile.card.markdown.lowercased().contains("quiet companionship"))
@@ -51,10 +53,8 @@ import Testing
             #expect(card.markdown.contains("### Example dialogue"))
             #expect(card.markdown.contains("### Prompt"))
             let text = context.stableBlocks(spoken: false).map(\.text).joined()
-            // The card's prompt word for word, named, and nothing else
-            #expect(text == "You are Alex, my AI companion, collaborator, and intellectual partner.\n\n" + card.prompt(companionName: "Alex"))
+            #expect(text.hasSuffix("\n\n" + card.prompt(companionName: "Alex")))
             #expect(text.hasPrefix("You are Alex, my AI companion"))
-            for part in ["\nTone & Style: ", "\nHow to Respond:\n", "\nFormatting: "] { #expect(text.contains(part)) }
             #expect(!text.contains("{name}"))
             #expect(!text.contains(profile.label))
         }

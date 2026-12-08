@@ -697,8 +697,8 @@ final class SmithBrain {
             }
             messages.append(["role": "system", "content": .string(note)])
         }
-        // Medium: enough thought to catch sarcasm, irony and a running joke; still quick
-        let request = ClaudeRequest(model: store.settings.model, maxTokens: 16000, effort: "medium",
+        // Low: the quickest the models accept ("instant"), at the owner's request
+        let request = ClaudeRequest(model: store.settings.model, maxTokens: 16000, effort: "low",
                                     system: instructions.blocks,
                                     messages: messages, tools: runner.toolDefinitions(webSearch: Self.toolsOn && APIKeys.provider(store.settings).hasWebSearch))
         let voice = self.voice
