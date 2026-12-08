@@ -36,6 +36,8 @@ import Testing
         #expect(shared.contains("drop the questions and contribute a thought"))
         #expect(shared.contains("leave its meaning open and carry the thread forward yourself"))
         #expect(shared.contains("Personal check-ins and follow-up questions are optional."))
+        #expect(shared.contains("Completing a task does not constitute completing the interaction."))
+        #expect(shared.contains("You decide what interests you and what naturally contributes to the conversation."))
         #expect(!shared.contains("request for quiet"))
         #expect(!shared.contains("quiet companionship"))
         #expect(!shared.contains("lower the effort"))
