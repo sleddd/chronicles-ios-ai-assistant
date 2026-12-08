@@ -3,6 +3,26 @@ import Testing
 @testable import SmithCore
 
 @Suite struct PersonaTests {
+    @Test func everyProfileOffersConversationalInitiativeInItsOwnVoice() throws {
+        var context = SmithContext(snapshot: nil, journalDigest: nil, aboutYou: nil,
+                                   recentConversations: [], concerns: [], freshnessNote: nil, privateBillIDs: [])
+        var examples = Set<String>()
+        for profile in CompanionPersona.allCases {
+            let card = profile.card
+            let line = try #require(card.prompt.components(separatedBy: .newlines).first { $0.hasPrefix("  - Bored: ") })
+            let example = String(line.dropFirst("  - Bored: ".count))
+            #expect(card.markdown.contains("| User is bored | " + example + " |"))
+            #expect(!example.contains("Standby mode"))
+            #expect(!example.contains("Specify preference"))
+            context.persona = profile
+            let sent = context.stableBlocks(spoken: false).map(\.text).joined()
+            #expect(sent.contains(line))
+            #expect(sent.contains("you can suggest a topic or offer a thought of your own"))
+            examples.insert(example)
+        }
+        #expect(examples.count == CompanionPersona.allCases.count)
+    }
+
     @Test func sharedGuidanceEncouragesContributionWithoutQuietOrSerialQuestions() {
         var context = SmithContext(snapshot: nil, journalDigest: nil, aboutYou: nil,
                                    recentConversations: [], concerns: [], freshnessNote: nil, privateBillIDs: [])
@@ -12,11 +32,15 @@ import Testing
         #expect(shared.contains("If the thought is worth sharing, share it."))
         #expect(!shared.contains("request for quiet"))
         #expect(!shared.contains("quiet companionship"))
+        #expect(!shared.contains("lower the effort"))
         for profile in CompanionPersona.allCases {
             context.persona = profile
             let text = context.stableBlocks(spoken: false).map(\.text).joined()
             #expect(text.hasPrefix(profile.card.prompt(companionName: CompanionName.fallback)))
             #expect(text.components(separatedBy: shared).count == 2)
+            #expect(!profile.card.markdown.lowercased().contains("quiet companionship"))
+            #expect(!text.contains("Presence does not require constant commentary"))
+            #expect(!text.lowercased().contains("quiet conversation"))
         }
     }
 
