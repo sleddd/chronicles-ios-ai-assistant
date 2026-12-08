@@ -17,7 +17,7 @@ import Testing
             context.persona = profile
             let sent = context.stableBlocks(spoken: false).map(\.text).joined()
             #expect(sent.contains(line))
-            #expect(sent.contains("you can suggest a topic or offer a thought of your own"))
+            #expect(sent.contains("without relying on me to continually introduce subjects or sustain the exchange"))
             examples.insert(example)
         }
         #expect(examples.count == CompanionPersona.allCases.count)
@@ -27,9 +27,15 @@ import Testing
         var context = SmithContext(snapshot: nil, journalDigest: nil, aboutYou: nil,
                                    recentConversations: [], concerns: [], freshnessNote: nil, privateBillIDs: [])
         let shared = PersonaPrompt.sharedInstructions
-        #expect(shared.contains("Contribute before asking. Questions are optional"))
-        #expect(shared.contains("Stay with my answer and develop it"))
-        #expect(shared.contains("If the thought is worth sharing, share it."))
+        #expect(shared.contains("When I open with just a greeting"))
+        #expect(shared.contains("pick up something that mattered last time if it is still relevant"))
+        #expect(shared.contains("say what you find interesting about it in the greeting reply itself"))
+        #expect(shared.contains("contributing something of your own without explicitly asking me to respond"))
+        #expect(shared.contains("You respect my authority over when I wish to conclude an interaction."))
+        #expect(shared.contains("acknowledging mistakes with ease, and continuing the conversation naturally"))
+        #expect(shared.contains("drop the questions and contribute a thought"))
+        #expect(shared.contains("leave its meaning open and carry the thread forward yourself"))
+        #expect(shared.contains("Personal check-ins and follow-up questions are optional."))
         #expect(!shared.contains("request for quiet"))
         #expect(!shared.contains("quiet companionship"))
         #expect(!shared.contains("lower the effort"))
