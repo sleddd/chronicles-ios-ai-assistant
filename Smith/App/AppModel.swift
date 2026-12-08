@@ -57,7 +57,7 @@ final class AppModel {
         weather.placeProvider = { [unowned self] in self.weatherPlace }
         // Listening ended without anything heard being handed over: the next thing said
         // is not headed for the typing box, and a conversation cut off is not still "on"
-        voice.onInterrupted = { [weak self] in self?.brain.conversationMode = false }
+        voice.onInterrupted = { [weak self] in self?.brain.conversationMode = false; self?.handsFree = false }
     }
 
     /// The reminders' notifications, set again from the list as it is: on unlock and
@@ -208,6 +208,21 @@ final class AppModel {
         typed(t)
     }
 
+    /// A conversation started by the wake word: after each reply Sam listens again by itself, so
+    /// they can simply answer. Silence, a goodbye, typing or an interruption ends it.
+    var handsFree = false
+
+    /// Once the reply has been said, listen for their answer (hands-free conversations only).
+    func listenForReplyIfHandsFree() {
+        guard handsFree else { return }
+        voice.whenDoneSpeaking { [weak self] in
+            Task { @MainActor in
+                guard let self, self.handsFree, self.voice.state == .idle else { return }
+                self.listenOnce()
+            }
+        }
+    }
+
     func listenOnce() {
         guard chronicles.isUnlocked else { return }
         Task {
@@ -235,9 +250,10 @@ final class AppModel {
 
     private func heard(_ text: String) async {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty else { brain.conversationMode = false; return }
+        guard !t.isEmpty else { brain.conversationMode = false; handsFree = false; return }
         if Self.isGoodbye(t) {
             brain.conversationMode = false
+            handsFree = false
             await brain.endConversation()
             showChat = false
             return
@@ -245,8 +261,10 @@ final class AppModel {
         showChat = true
         await brain.send(t, spoken: true)
         // The microphone doesn't open again by itself after his reply: it waits for the
-        // mic button or the orb, so it is on only when they choose
+        // mic button or the orb, so it is on only when they choose. Started with the wake word:
+        // it does, so they can simply answer
         brain.conversationMode = false
+        listenForReplyIfHandsFree()
     }
 
     static func isGoodbye(_ t: String) -> Bool {
@@ -258,6 +276,7 @@ final class AppModel {
 
     func typed(_ text: String) {
         guard chronicles.isUnlocked else { return }
+        handsFree = false
         showChat = true
         Task { await brain.send(text, spoken: false) }
     }

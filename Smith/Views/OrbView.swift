@@ -5,7 +5,7 @@ import SmithCore
 /// - Idle: it floats and breathes, blinks, and glances about now and then.
 /// - Listening: it perks up, eyes wide, with soft rings that move with your voice.
 /// - Thinking: it looks up and away while its eyes wander.
-/// - Speaking: a small mouth moves with the sound.
+/// - Speaking: a mouth that talks: syllables, wide and round shapes, gaps between words, bigger when louder.
 struct OrbView: View {
     enum Mode { case idle, listening, thinking, speaking }
     var mode: Mode
@@ -96,7 +96,9 @@ struct OrbView: View {
                 }
             }()
             // Where the head points: turned left or right (yaw) and nodding or looking up (pitch), in degrees
-            let head = OrbHead.pose(mode: mode, t: t, loud: loud, scan: mode == .thinking ? glance.width / (size * 0.08) : 0)
+            let scan: CGFloat = mode == .thinking ? glance.width / (size * 0.08) : 0
+            let head = OrbHead.pose(mode: mode, t: t, loud: loud, scan: scan, gesture: reduceMotion ? nil : expression,
+                                    gestureSince: tl.date.timeIntervalSince(expressionAt))
 
             // The head turns a little with the eyes
             let tilt: Double = mode == .idle || mode == .thinking ? Double(glance.width / size) * 40
@@ -206,9 +208,9 @@ struct OrbView: View {
                         .offset(x: glance.width * 0.6 + tremble, y: size * 0.15)
                     }
                     if mode == .speaking {
-                        let wobble = 0.7 + 0.3 * CGFloat(sin(t * 9))
+                        let m = OrbMouth.shape(t: t, now: tl.date, loud: loud, word: app.voice.word)
                         Capsule().fill(Theme.ink.opacity(0.8))
-                            .frame(width: size * 0.12, height: max(size * 0.03, size * 0.14 * max(loud, 0.25) * wobble))
+                            .frame(width: size * m.width, height: max(size * 0.022, size * m.height))
                             .offset(y: size * 0.14)
                     }
                     }
@@ -288,7 +290,8 @@ struct TalkOrb: View {
     private var mode: OrbView.Mode {
         switch app.voice.state {
         case .listening: .listening
-        case .speaking: .speaking
+        // Talking only while the voice is actually heard; its audio still on the way: thinking
+        case .speaking: app.voice.sounding ? .speaking : .thinking
         case .idle: app.brain.isThinking ? .thinking : .idle
         }
     }
@@ -412,6 +415,29 @@ enum OrbHead {
         return v * v * (3 - 2 * v)
     }
 
+    /// How long a nod or a shake of the head lasts.
+    static let gestureLength: TimeInterval = 1.4
+
+    /// A nod (down and up, three times) or a shake (side to side, three times), strongest at
+    /// the start and settling; nothing outside its time.
+    static func gesture(_ kind: OrbExpression, since s: TimeInterval) -> Pose {
+        guard s >= 0, s < gestureLength else { return Pose(yaw: 0, pitch: 0) }
+        let settle = min(1, s / 0.08) * pow(1 - s / gestureLength, 1.2)
+        let swing = sin(s / gestureLength * .pi * 6) * settle
+        return kind == .shake ? Pose(yaw: 20 * swing, pitch: 0) : Pose(yaw: 0, pitch: 14 * swing)
+    }
+
+    /// The pose for the mode, with a nod or a shake of the head on top when one is under way.
+    static func pose(mode: OrbView.Mode, t: Double, loud: CGFloat, scan: CGFloat,
+                     gesture: OrbExpression?, gestureSince: TimeInterval) -> Pose {
+        var p = pose(mode: mode, t: t, loud: loud, scan: scan)
+        if let gesture, gesture == .nod || gesture == .shake {
+            let g = Self.gesture(gesture, since: gestureSince)
+            p.yaw += g.yaw; p.pitch += g.pitch
+        }
+        return p
+    }
+
     static func pose(mode: OrbView.Mode, t: Double, loud: CGFloat, scan: CGFloat) -> Pose {
         let l = Double(loud)
         switch mode {
@@ -433,5 +459,26 @@ enum OrbHead {
             // The head follows the scanning eyes, tipped up a little
             return Pose(yaw: Double(scan) * 14, pitch: -6 + 2 * sin(t * 2.8))
         }
+    }
+}
+
+/// The talking mouth, in step with the voice. Apple's voice: open and closed once for each
+/// syllable of the word being said, over the time it takes, then shut until the next word.
+/// ElevenLabs: as open as the sound is loud, measured as it plays, so it shuts on the pauses.
+/// The shape drifts slowly between wide ("ee") and round ("oo").
+enum OrbMouth {
+    /// Width and height as fractions of the orb's size.
+    static func shape(t: Double, now: Date, loud: CGFloat, word: VoiceIO.SpokenWord?) -> (width: CGFloat, height: CGFloat) {
+        let open: Double
+        if let word, now.timeIntervalSince(word.at) < word.length + 0.5 {
+            let p = now.timeIntervalSince(word.at) / word.length
+            open = p >= 0 && p < 1 ? 0.1 + 0.9 * abs(sin(p * .pi * Double(word.syllables))) : 0.04
+        } else {
+            open = min(1, max(0.04, (Double(loud) - 0.06) * 1.5))
+        }
+        let roundness = 0.5 + 0.5 * sin(t * 2.6 + 2)
+        let height = (0.025 + 0.15 * open) * (1 + 0.2 * roundness)
+        let width = 0.15 - 0.05 * roundness + 0.02 * open
+        return (CGFloat(width), CGFloat(height))
     }
 }

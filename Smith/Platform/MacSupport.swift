@@ -50,6 +50,86 @@ final class PanelController {
     func hide() { panel?.orderOut(nil) }
 }
 
+/// Just the orb, floating in the corner, for a "Hey Sam": no panel, and the app in front
+/// keeps its focus. It shows what Sam is doing, and goes once Sam has been quiet a while.
+@MainActor
+final class OrbPanelController {
+    static let shared = OrbPanelController()
+    private var panel: NSPanel?
+    static let side: CGFloat = 150
+
+    func show(_ app: AppModel) {
+        if panel == nil {
+            let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: Self.side, height: Self.side),
+                            styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+            p.isFloatingPanel = true
+            p.level = .floating
+            p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            p.backgroundColor = .clear
+            p.isOpaque = false
+            p.hasShadow = false
+            p.isMovableByWindowBackground = true
+            p.becomesKeyOnlyIfNeeded = true
+            panel = p
+        }
+        guard let panel else { return }
+        panel.contentView = NSHostingView(rootView: FloatingOrb().environment(app))
+        if let screen = NSScreen.main {
+            let f = screen.visibleFrame
+            panel.setFrameOrigin(NSPoint(x: f.maxX - Self.side - 16, y: f.maxY - Self.side - 8))
+        }
+        panel.alphaValue = 1
+        panel.orderFrontRegardless()
+    }
+
+    func hide() {
+        guard let panel, panel.isVisible else { return }
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.4
+            panel.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            Task { @MainActor in
+                // Shown again meanwhile: it stays
+                guard let panel = self?.panel, panel.alphaValue == 0 else { return }
+                panel.orderOut(nil)
+            }
+        })
+    }
+
+    var isShowing: Bool { panel?.isVisible == true && (panel?.alphaValue ?? 0) > 0 }
+}
+
+/// The orb for the floating panel: a click talks, a right-click opens Sam or hides it.
+/// Once Sam has been idle for `quietFor` seconds, it fades away.
+struct FloatingOrb: View {
+    @Environment(AppModel.self) private var app
+    static let quietFor: TimeInterval = 5
+
+    var body: some View {
+        TalkOrb(size: 112)
+            .frame(width: OrbPanelController.side, height: OrbPanelController.side)
+            .contextMenu {
+                Button("Open \(app.store.settings.name)") {
+                    OrbPanelController.shared.hide()
+                    PanelController.shared.show { PanelView().environment(app) }
+                }
+                Button("Hide") { OrbPanelController.shared.hide() }
+            }
+            .task {
+                var quietSince = Date()
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(500))
+                    let busy = app.voice.state != .idle || app.brain.isThinking
+                    if busy { quietSince = Date() }
+                    else if Date().timeIntervalSince(quietSince) > Self.quietFor {
+                        OrbPanelController.shared.hide()
+                        return
+                    }
+                }
+            }
+    }
+}
+
 /// ⌥Space opens Smith's panel from anywhere. Carbon hotkeys work inside the sandbox
 /// and need no Accessibility permission.
 @MainActor
@@ -129,7 +209,7 @@ final class WakeWatcher {
     }
 }
 
-/// Optional: Smith's own "Hey Smith" listener while he's in the menu bar.
+/// Optional: Smith's own wake-word listener ("Hey" and the companion's name) while he's in the menu bar.
 /// Audio is handled on the Mac; nothing is sent until the phrase is heard.
 ///
 /// It has the microphone only while Smith himself is neither listening nor speaking
@@ -157,14 +237,58 @@ final class WakeWordListener {
     private var failures = 0
     /// Why "Hey Smith" isn't listening, when it should be (for Settings to show).
     private(set) var problem: String?
-    /// Called with whatever was said after "Hey Smith" (may be empty).
+    /// Called with whatever was said after the wake phrase (may be empty).
     var onWake: ((String) -> Void)?
+
+    /// The companion's name as set now (Sam when none is set).
+    static var name: String { CompanionName.resolved(AppModel.shared.store.settings.name) }
+    /// The phrase to say, for messages: "Hey Sam".
+    static var phrase: String { "Hey \(name)" }
+
+    /// The forms of the name it answers to: the name, a pet form ("Sammy", "Sammie"), and
+    /// "Smith", the app's own name.
+    static func nameForms(_ name: String) -> [String] {
+        let n = name.lowercased()
+        var forms = [n, n + "y", n + "ie"]
+        if let last = n.last, !"aeiouy".contains(last) { forms += [n + String(last) + "y", n + String(last) + "ie"] }
+        return Array(Set(forms + ["smith"]))
+    }
+
+    /// Being spoken to, the last time it happened in `text`, and what was asked; nil when not.
+    /// The name with a greeting before it ("hey Sam", "okay Sam", "morning Sam"), at the start
+    /// of what was said or of a sentence ("Sam, …"), or at the end, set off ("…, Sam?",
+    /// "thanks Sam"). A name only mentioned along the way ("I told Sam") is not being spoken to.
+    /// The request is what follows the name, or, with the name at the end, what came before it.
+    static func wakeRequest(in text: String, name: String) -> String? {
+        let names = "(?:" + nameForms(name).map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|") + ")"
+        let greet = "(?:hey|hi|hello|hiya|okay|ok|yo|oh|so|um|uh|excuse me|good morning|good afternoon|good evening|good night|morning|evening)"
+        let patterns = [
+            #"\b"# + greet + #"\W{0,3}\s*"# + names + #"\b"#,     // hey Sam
+            #"(?:^|[.!?]\s*)"# + names + #"\b"#,                    // Sam, … (at the start)
+            #"(?:,\s*|\s)"# + names + #"\W*$"#,                    // …, Sam? (at the end)
+        ]
+        var best: (range: Range<String.Index>, atEnd: Bool)?
+        for (i, pattern) in patterns.enumerated() {
+            guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+                  let m = re.matches(in: text, range: NSRange(text.startIndex..., in: text)).last,
+                  let r = Range(m.range, in: text) else { continue }
+            if best == nil || r.upperBound > best!.range.upperBound { best = (r, i == 2) }
+        }
+        guard let best else { return nil }
+        let marks = CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters)
+        let after = String(text[best.range.upperBound...]).trimmingCharacters(in: marks)
+        guard after.isEmpty, best.atEnd else { return after }
+        // The name at the end: the request is the sentence before it
+        let before = text[..<best.range.lowerBound]
+        let start = before.lastIndex(where: { ".!?".contains($0) }).map { before.index(after: $0) } ?? before.startIndex
+        return String(before[start...]).trimmingCharacters(in: marks)
+    }
 
     func start() {
         guard !isRunning else { return }
         // Speech stays on the Mac, or it isn't listened to at all
         guard let recognizer, recognizer.supportsOnDeviceRecognition else {
-            problem = "On-device speech recognition isn't available on this Mac, so “Hey Smith” can't listen."
+            problem = "On-device speech recognition isn't available on this Mac, so “\(Self.phrase)” can't listen."
             return
         }
         if let pausedUntil, pausedUntil > Date() { return }
@@ -179,8 +303,8 @@ final class WakeWordListener {
             guard self.starts == mine, self.isRunning else { return }
             guard speech, microphone else {
                 self.isRunning = false
-                self.problem = speech ? "The microphone is off for Smith (System Settings → Privacy & Security → Microphone), so “Hey Smith” can't listen."
-                    : "Speech Recognition is off for Smith (System Settings → Privacy & Security), so “Hey Smith” can't listen."
+                self.problem = speech ? "The microphone is off for Smith (System Settings → Privacy & Security → Microphone), so “\(Self.phrase)” can't listen."
+                    : "Speech Recognition is off for Smith (System Settings → Privacy & Security), so “\(Self.phrase)” can't listen."
                 return
             }
             self.problem = nil
@@ -258,12 +382,12 @@ final class WakeWordListener {
         let req = SFSpeechAudioBufferRecognitionRequest()
         req.requiresOnDeviceRecognition = true
         req.shouldReportPartialResults = true
-        req.contextualStrings = ["Hey \(CompanionName.fallback)", CompanionName.fallback, "Hey Smith", "Smith"]
+        req.contextualStrings = [Self.phrase, Self.name, "Okay \(Self.name)", "Hey Smith", "Smith"]
         do {
             try mic.start(bufferSize: 2048, block: VoiceIO.tap(req) { @Sendable _ in })
         } catch {
             let none = (error as? MicInput.Problem) == .noMicrophone
-            retryLater(why: none ? "“Hey Smith” can't find a microphone." : "“Hey Smith” couldn't start the microphone.")
+            retryLater(why: none ? "“\(Self.phrase)” can't find a microphone." : "“\(Self.phrase)” couldn't start the microphone.")
             return
         }
         request = req
@@ -274,8 +398,7 @@ final class WakeWordListener {
                 if let text = transcript?.lowercased() {
                     // Words are arriving: it works
                     if !text.isEmpty { self.failures = 0; self.problem = nil }
-                    if let r = text.range(of: "hey smith", options: .backwards) ?? text.range(of: "hi smith", options: .backwards) {
-                        let after = String(text[r.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+                    if let after = Self.wakeRequest(in: text, name: Self.name) {
                         self.fired = true
                         // Give them a moment to finish the sentence, then hand it over.
                         self.waitAfterWake?.invalidate()
@@ -287,6 +410,10 @@ final class WakeWordListener {
                                 self.onWake?(after)
                             }
                         }
+                    } else if self.fired {
+                        // What followed shows the name was only mentioned ("I told Sam… about it"): not woken after all
+                        self.fired = false
+                        self.waitAfterWake?.invalidate(); self.waitAfterWake = nil
                     }
                 }
                 guard let failed, !self.fired else { return }
@@ -297,7 +424,7 @@ final class WakeWordListener {
                     try? await Task.sleep(for: .seconds(1))
                     if self.round == next { self.begin() }
                 } else {
-                    self.retryLater(why: "“Hey Smith” couldn't listen. Apple said: \(failed.text) (\(failed.code))")
+                    self.retryLater(why: "“\(Self.phrase)” couldn't listen. Apple said: \(failed.text) (\(failed.code))")
                 }
             }
         })

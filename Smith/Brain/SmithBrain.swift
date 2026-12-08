@@ -173,7 +173,7 @@ final class SmithBrain {
             MedicationsTool(snapshot: snap, today: { ctx.today }), FindMediaTool(snapshot: snap),
             PrioritiesTool(snapshot: snap),
         ]
-        return reads.map { FreshRead($0, before: synced) } + [
+        let chat: [LocalTool] = reads.map { FreshRead($0, before: synced) } + [
             CurrentTimeTool(),
             WeatherTool { try await weather.fetchLine() },
             NewsTool(),
@@ -183,6 +183,11 @@ final class SmithBrain {
             ReactTool { [weak self] emoji in await MainActor.run { self?.react(emoji) ?? false } },
             ExpressTool { [weak self] e in await MainActor.run { self?.express(e, waitForReply: true) } },
         ] + (actions && chronicles.isUnlocked ? scheduleTools() : [])
+        // Every other tool Smith has, too (the briefing, the day list, reminders, the journal
+        // summary, doses, habits, bills, tags…): each once, the ones above first
+        var seen = Set(chat.map(\.name))
+        let more = assistantTools(ctx, actions: actions).filter { seen.insert($0.name).inserted }
+        return chat + more
     }
 
     /// Acting in Chronicles. Their schedule (tasks, events, blockers, the priorities list, a plan
@@ -190,7 +195,7 @@ final class SmithBrain {
     /// only when `explicit` is true (they asked, or said yes). Meal, Media, wellness and journal writes
     /// have Undo. Media writes and the wellness eating rating require a direct request. Saved conversations
     /// and messages are copied word for word by the app.
-    /// (Doses, habits, tags and bills stay in `assistantTools` for now.)
+    /// (Doses, habits, tags, bills and the rest come from `assistantTools`, added in `tools`.)
     private func scheduleTools() -> [LocalTool] {
         let userMessage = turns.last?.text ?? ""
         var actx = chronicles.actionContext(estimate: nutrientEstimator())
@@ -416,16 +421,9 @@ final class SmithBrain {
         }
         let web = Self.toolsOn && APIKeys.provider(store.settings).hasWebSearch
         let all = tools(ctx)
-        let more: [LocalTool] = all.isEmpty ? [] : [MoreToolsTool(exposure: ToolExposure(names: [], webSearchPossible: web))]
         var text = PromptReadout.text(system: ctx.stableBlocks(spoken: spoken).map(\.text).joined(separator: "\n\n"),
-                                      afterEachMessage: after, tools: all + more, webSearch: web)
-        if !all.isEmpty {
-            // Not every tool goes with every message
-            text += "\n\nWHICH TOOLS GO WITH A MESSAGE\n\nAlways: " + ToolGroups.always.sorted().joined(separator: ", ")
-                + ".\n\nThe others go in groups: a group goes along when words in the message bring it in, when one of its "
-                + "tools was used earlier in the conversation, or when Smith asks for it with more_tools.\n"
-                + ToolGroups.groups.filter { $0.name != "web" || web }.map { "- \($0.name): \($0.tools.joined(separator: ", "))" }.joined(separator: "\n")
-        }
+                                      afterEachMessage: after, tools: all, webSearch: web)
+        if !all.isEmpty { text += "\n\nEvery tool above goes with every message." }
         return text
     }
 
@@ -668,11 +666,8 @@ final class SmithBrain {
         // may already be under way)
         defer { if !Task.isCancelled { isThinking = false; workingOn = nil; scheduleCheckpoint() } }
         let ctx = context()
-        // His memory, reactions and face always; other tools when their message's words bring them
-        // in, when they've been used in this conversation, or when he asks for them (more_tools)
-        let exposure = ToolExposure.forTurn(message: turns.last?.text ?? "", history: messages,
-                                            webSearchPossible: Self.toolsOn && APIKeys.provider(store.settings).hasWebSearch)
-        let runner = self.runner(ctx, exposure: exposure)
+        // Every tool with every message
+        let runner = self.runner(ctx)
         // The system prompt is fixed for the conversation. What changes turn by turn (the
         // clock, the day's facts, safety rules, a one-off instruction) follows what they
         // said as a system message in the history, and stays there.
@@ -736,8 +731,8 @@ final class SmithBrain {
                     // A face chosen before the reply appeared shows now, beside it
                     if self.expressionWaits, let e = self.expression { self.expression = (e.kind, Date()); self.expressionWaits = false }
                 }
-                // A cue he wrote ("*smiles*") shows on his face as it is said
-                if let e = OrbExpression.fromCue(s) { self.express(e) }
+                // A cue he wrote ("*smiles*", "*nods*"), or a plain yes or no to start, shows on his face as it is said
+                if let e = OrbExpression.fromCue(s) ?? OrbExpression.fromWords(s) { self.express(e) }
                 if let id = reply.id, let i = self.lines.firstIndex(where: { $0.id == id }) {
                     self.headline = self.lines[i].text
                     if let sent = reply.sent { self.lines[i].sent = sent }

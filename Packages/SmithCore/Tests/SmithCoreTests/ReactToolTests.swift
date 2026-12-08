@@ -127,7 +127,7 @@ import Testing
         #expect(OrbExpression.fromCue("*sighs* Long day.") == .frown)
         #expect(OrbExpression.fromCue("*gasps* No way!") == .surprised)
         #expect(OrbExpression.fromCue("No cue here.") == nil)
-        #expect(OrbExpression.fromCue("*nods* Fine.") == nil)
+        #expect(OrbExpression.fromCue("*nods* Fine.") == .nod)
     }
 
     @Test func expressToolShowsTheFace() async throws {

@@ -93,12 +93,12 @@ struct SettingsView: View {
         GlassCard(title: "Mac") {
             Toggle("Start at login", isOn: Binding(get: { LoginItem.isEnabled }, set: { LoginItem.set($0) }))
             Toggle("Greet me on the first wake of the day", isOn: app.store.setting(\.greetOnWake))
-            Toggle("Listen for \"Hey Smith\" while in the menu bar", isOn: Binding(get: { app.store.settings.macWakeWord }, set: { on in
+            Toggle("Listen for \"\(WakeWordListener.phrase)\" while in the menu bar", isOn: Binding(get: { app.store.settings.macWakeWord }, set: { on in
                 app.store.updateLocalSettings { $0.macWakeWord = on }
                 if on { WakeWordListener.shared.start() } else { WakeWordListener.shared.stop() }
             }))
             // What the microphone does while this is on: plain to read
-            Caption("Listening happens on this Mac; nothing is sent until you say \"Hey Smith\". The microphone light stays on while it's enabled.", size: 10, color: Theme.dim)
+            Caption("Listening happens on this Mac; nothing is sent until you say \"\(WakeWordListener.phrase)\" (\"Hey Smith\" works too). The microphone light stays on while it's enabled.", size: 10, color: Theme.dim)
             Caption("Shortcut: ⌥Space opens Smith from anywhere.", size: 10, color: Theme.faint)
         }
     }

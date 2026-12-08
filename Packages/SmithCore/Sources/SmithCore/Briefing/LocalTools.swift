@@ -412,16 +412,35 @@ public struct PrioritiesTool: LocalTool {
 /// A face Smith's orb can make for a few seconds.
 public enum OrbExpression: String, CaseIterable, Sendable {
     case smile, laugh, wink, frown, surprised, afraid, blink
+    /// Head gestures: yes and no.
+    case nod, shake
 
     /// A cue he wrote in asterisks ("*smiles*", "*winks*"), as a face, if it is one.
     public static func fromCue(_ text: String) -> OrbExpression? {
         guard let r = text.range(of: #"\*[^*\n]{1,40}\*"#, options: .regularExpression) else { return nil }
         let cue = text[r].lowercased()
         let words: [(OrbExpression, [String])] = [
+            (.shake, ["shakes head", "shakes his head", "shakes her head", "shakes their head", "shake of the head", "head shake"]),
+            (.nod, ["nod"]),
             (.laugh, ["laugh", "chuckl", "giggl"]), (.wink, ["wink"]), (.smile, ["smil", "grin", "beam", "warmly"]),
             (.frown, ["frown", "sigh", "wince"]), (.surprised, ["gasp", "surprise", "wow"]), (.afraid, ["afraid", "nervous", "gulp", "shiver"]),
         ]
         return words.first { $0.1.contains { cue.contains($0) } }?.0
+    }
+
+    /// A sentence that opens with a plain yes (a nod) or a plain no (a shake of the head).
+    /// "No problem", "no worries" and the like are not a no; "absolutely not" is.
+    public static func fromWords(_ sentence: String) -> OrbExpression? {
+        let t = sentence.lowercased().replacingOccurrences(of: "’", with: "'")
+            .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"“*")))
+        func starts(_ pattern: String) -> Bool { t.range(of: "^(?:" + pattern + ")", options: .regularExpression) != nil }
+        if starts(#"(?:absolutely|definitely|certainly|of course) not\b|not really\b|not at all\b|i don't think so\b|nope\b|nah\b|no(?:[,.!—–-]|$)"#) {
+            return .shake
+        }
+        if starts(#"(?:yes|yeah|yep|yup|exactly|absolutely|definitely|certainly|of course|agreed|indeed)(?:[,.!—–-]|\s|$)"#) {
+            return .nod
+        }
+        return nil
     }
 }
 
@@ -431,7 +450,7 @@ public struct ExpressTool: LocalTool {
     public init(show: @escaping @Sendable (OrbExpression) async -> Void) { self.show = show }
     public var name: String { "express" }
     public var description: String {
-        "Shows an expression on your face (the orb that stands for you beside your messages) for a few seconds: smile, laugh, wink, frown, surprised, afraid or blink. With a written reply, it shows as the reply appears."
+        "Shows an expression on your face (the orb that stands for you beside your messages) for a few seconds: smile, laugh, wink, frown, surprised, afraid or blink; or moves your head: nod (yes, agreeing) or shake (no, disagreeing). With a written reply, it shows as the reply appears."
     }
     public var inputSchema: JSONValue {
         ["type": "object", "properties": [

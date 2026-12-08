@@ -78,15 +78,20 @@ struct SmithApp: App {
         WakeWatcher.shared.start { AppModel.shared.store.settings.lastGreetingDay }
         WakeWordListener.shared.onWake = { after in
             let app = AppModel.shared
-            PanelController.shared.show { PanelView().environment(app) }
-            // Locked: the panel shows the unlock screen; what was said is not sent anywhere
-            if app.chronicles.isUnlocked {
+            // Ready to talk: just the orb in the corner. Locked, or something to answer first
+            // (the safety check, consent): the panel, which shows it; what was said is not sent
+            let ready = app.chronicles.isUnlocked && !app.safety.isChecking && !app.safety.needsConsent
+            if ready { OrbPanelController.shared.show(app) } else { PanelController.shared.show { PanelView().environment(app) } }
+            if ready {
+                // A conversation by voice: after each reply Sam listens again by itself
+                app.handsFree = true
                 if after.count > 3 { app.typedSpoken(after) } else { app.listenOnce() }
             }
             Task {
-                try? await Task.sleep(for: .seconds(20))
-                // Not while Smith is still listening to them: two taps on one microphone
-                while app.voice.state == .listening { try? await Task.sleep(for: .seconds(1)) }
+                // Listening for the wake word again as soon as the conversation is over (not
+                // while Sam listens or talks: one microphone)
+                try? await Task.sleep(for: .seconds(1.5))
+                while app.handsFree || app.voice.state != .idle || app.brain.isThinking { try? await Task.sleep(for: .seconds(0.5)) }
                 if app.store.settings.macWakeWord { WakeWordListener.shared.start() }
             }
         }
@@ -184,7 +189,7 @@ struct MenuBarContent: View {
         Button("Import Chronicles export…") { openWindow(id: "main"); NSApp.activate(); NotificationCenter.default.post(name: .smithImport, object: nil) }
         if app.chronicles.isUnlocked { Button("Sync with Chronicles") { Task { await app.chronicles.refresh() } } }
         if app.store.settings.macWakeWord {
-            Button("Pause \"Hey Smith\" for 1 hour") { WakeWordListener.shared.pause() }
+            Button("Pause \"\(WakeWordListener.phrase)\" for 1 hour") { WakeWordListener.shared.pause() }
         }
         Divider()
         Button("Quit Smith") { NSApp.terminate(nil) }
@@ -197,6 +202,9 @@ extension AppModel {
     func typedSpoken(_ text: String) {
         guard chronicles.isUnlocked else { return }
         showChat = true
-        Task { await brain.send(text, spoken: true) }
+        Task {
+            await brain.send(text, spoken: true)
+            listenForReplyIfHandsFree()
+        }
     }
 }

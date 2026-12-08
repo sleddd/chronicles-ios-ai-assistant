@@ -16,6 +16,29 @@ final class VoiceIO: NSObject {
     private(set) var state: State = .idle
     /// 0…1, for the orb's ripple while listening and swirl while speaking.
     private(set) var level: Float = 0
+    /// Sound is coming out right now: an ElevenLabs piece playing, or Apple's voice saying an
+    /// utterance. False while the audio is still on its way, or between pieces, so the mouth
+    /// moves only with the voice.
+    private(set) var sounding = false
+
+    /// A word Apple's voice is saying: when it began, its syllables, and about how long it
+    /// lasts at the current speed. ElevenLabs gives no words, only how loud the sound is.
+    struct SpokenWord: Equatable { let at: Date; let syllables: Int; let length: TimeInterval }
+    private(set) var word: SpokenWord?
+
+    /// Syllables in a word, roughly: its groups of vowels, a silent final "e" left out.
+    nonisolated static func syllables(in word: String) -> Int {
+        let w = word.lowercased().filter(\.isLetter)
+        guard !w.isEmpty else { return 1 }
+        var groups = 0, inVowel = false
+        for c in w {
+            let v = "aeiouy".contains(c)
+            if v && !inVowel { groups += 1 }
+            inVowel = v
+        }
+        if w.hasSuffix("e"), !w.hasSuffix("le"), groups > 1 { groups -= 1 }
+        return min(6, max(1, groups))
+    }
     private(set) var partialTranscript = ""
     private(set) var permissionProblem: String?
 
@@ -517,6 +540,7 @@ final class VoiceIO: NSObject {
         let ok = p.play()
         note("play \(ok) duration \(p.duration)")
         preparing = false
+        sounding = ok
         // Couldn't play (the audio route went away, a call came in): no "finished" will
         // ever arrive, so move on now rather than stay "speaking" for good
         guard ok else { livePlayers.remove(ObjectIdentifier(p)); elevenPieceEnded(); return }
@@ -567,6 +591,8 @@ final class VoiceIO: NSObject {
         inFlight = 0
         if state == .speaking { become(.idle) }
         level = 0
+        sounding = false
+        word = nil
         releaseSessionWhenIdle()
     }
 
@@ -654,17 +680,24 @@ final class VoiceIO: NSObject {
 extension VoiceIO: AVSpeechSynthesizerDelegate {
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
         let key = ObjectIdentifier(utterance)
-        Task { @MainActor in self.preparing = false; self.appleShows.removeValue(forKey: key)?.forEach { $0.fire() } }
+        Task { @MainActor in self.preparing = false; self.sounding = true; self.appleShows.removeValue(forKey: key)?.forEach { $0.fire() } }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         let key = ObjectIdentifier(utterance)
         // Only one still counted: a late "finished" for speech that was stopped is ignored
-        Task { @MainActor in if self.liveUtterances.remove(key) != nil { self.utteranceEnded() } }
+        Task { @MainActor in if self.liveUtterances.remove(key) != nil { self.sounding = false; self.utteranceEnded() } }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, willSpeakRangeOfSpeechString characterRange: NSRange, utterance: AVSpeechUtterance) {
-        Task { @MainActor in self.level = Float.random(in: 0.35...0.8) }
+        let text = (utterance.speechString as NSString).substring(with: characterRange)
+        let syllables = Self.syllables(in: text)
+        Task { @MainActor in
+            self.level = Float.random(in: 0.35...0.8)
+            // About a fifth of a second a syllable at the usual speed, quicker when it speaks faster
+            let speed = Double(0.85 + self.rate * 0.3)
+            self.word = SpokenWord(at: Date(), syllables: syllables, length: Double(syllables) * 0.2 / speed)
+        }
     }
 
     fileprivate func utteranceEnded() {
@@ -674,6 +707,7 @@ extension VoiceIO: AVSpeechSynthesizerDelegate {
         guard inFlight == 0, gatherTask == nil, !elevenFetching, audioQueue.isEmpty else { return }
         spokenSoFar = ""
         preparing = false
+        sounding = false
         // Stopped meanwhile and now listening: that state is not this speech's to end
         if state == .speaking { become(.idle) }
         level = 0
@@ -692,6 +726,7 @@ extension VoiceIO: AVAudioPlayerDelegate {
             // Stopped since: says nothing. Finished but already replaced by the next piece: still counted
             guard self.livePlayers.remove(key) != nil else { return }
             self.note("finished \(flag)")
+            self.sounding = false
             if self.player.map(ObjectIdentifier.init) == key { self.elevenPieceEnded() } else { self.utteranceEnded() }
         }
     }
@@ -700,6 +735,7 @@ extension VoiceIO: AVAudioPlayerDelegate {
         Task { @MainActor in
             guard self.livePlayers.remove(key) != nil else { return }
             self.note("decode error \(String(describing: error))")
+            self.sounding = false
             if self.player.map(ObjectIdentifier.init) == key { self.elevenPieceEnded() } else { self.utteranceEnded() }
         }
     }
