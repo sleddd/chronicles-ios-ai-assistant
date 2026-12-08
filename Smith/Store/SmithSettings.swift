@@ -28,9 +28,18 @@ struct SmithSettings: Codable, Equatable {
     var elevenHenryVoice: String?
     /// Speak replies to typed messages too.
     var speakTypedReplies = true
-    /// The model as it is: no identity, character or conversation rules in the prompt, only
-    /// a note that the tools are there (and the safety rule).
+    /// Retained for decoding older settings. Identity is now shared across all profiles.
     var noPersonality = false
+    var persona: CompanionPersona = .smith
+
+    /// Older Puter identifiers decode to the corresponding expression profile.
+    var selectedPersona: CompanionPersona {
+        get { persona }
+        set {
+            persona = newValue
+            noPersonality = false
+        }
+    }
     var muted = false
     /// Seconds of silence before Smith decides you're done talking.
     /// (Kept under a new name so the earlier 3 seconds, and "until I tap", give way to the shorter wait.)

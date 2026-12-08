@@ -9,7 +9,7 @@ let package = Package(
     platforms: [.macOS(.v26), .iOS(.v26)],
     products: [.library(name: "SmithCore", targets: ["SmithCore"])],
     targets: [
-        .target(name: "SmithCore"),
+        .target(name: "SmithCore", resources: [.process("Resources")]),
         .testTarget(
             name: "SmithCoreTests",
             dependencies: ["SmithCore"],

@@ -98,7 +98,7 @@ public enum SmithRecord: Equatable, Sendable {
     /// Every custom-field key `entryFields()` can write, for any kind. When one of Smith's
     /// entries is saved again these are replaced; any other field on the entry stays.
     static let fieldKeys: Set<String> = ["smithKind", "smithId", "category", "section", "source", "confirmed", "createdAt", "lastSeen",
-                                         "date", "yourMessage", "favorite", "day", "time", "done"]
+                                         "date", "yourMessage", "favorite", "day", "time", "done", "memoryMetadata", "memoryRevisions"]
 
     /// Everything but the text, kept in the entry's custom fields.
     func entryFields() -> [String: JSONValue] {
@@ -111,6 +111,12 @@ public enum SmithRecord: Equatable, Sendable {
             cf["confirmed"] = .bool(f.confirmed)
             cf["createdAt"] = .string(Self.iso.string(from: f.createdAt))
             cf["lastSeen"] = .string(Self.iso.string(from: f.lastSeen))
+            if let metadata = f.metadata, let data = try? JSONEncoder().encode(metadata) {
+                cf["memoryMetadata"] = try? JSONValue.parse(data)
+            }
+            if let revisions = f.revisions, let data = try? JSONEncoder().encode(revisions) {
+                cf["memoryRevisions"] = try? JSONValue.parse(data)
+            }
         case .dontLearn(let d):
             cf["createdAt"] = .string(Self.iso.string(from: d.createdAt))
         case .letter(let l):
@@ -183,6 +189,12 @@ public enum SmithRecord: Equatable, Sendable {
             f.updatedAt = updatedAt
             f.lastSeen = date(cf["lastSeen"]) ?? updatedAt
             f.section = cf["section"]?.string.flatMap { $0.isEmpty ? nil : $0 }
+            if let data = try? cf["memoryMetadata"]?.encoded() {
+                f.metadata = try? JSONDecoder().decode(MemoryMetadata.self, from: data)
+            }
+            if let data = try? cf["memoryRevisions"]?.encoded() {
+                f.revisions = try? JSONDecoder().decode([MemoryRevision].self, from: data)
+            }
             return .fact(f)
         }
     }

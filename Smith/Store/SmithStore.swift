@@ -293,7 +293,7 @@ final class SmithStore {
         applyingFromChronicles = true
         defer { applyingFromChronicles = false }
         var about = aboutYou
-        about.facts = records.compactMap { if case .fact(let f) = $0 { f } else { nil } }
+        about.applySyncedFacts(records.compactMap { if case .fact(let f) = $0 { f } else { nil } })
         if about != aboutYou { aboutYou = about }
         let newLetters = records.compactMap { if case .letter(let l) = $0 { l } else { nil } }.sorted { $0.date < $1.date }
         if newLetters != letters { letters = newLetters; saveLetters() }
