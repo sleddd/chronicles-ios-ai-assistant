@@ -92,6 +92,7 @@ final class SmithBrain {
         // A voice that performs *laughs* and *warmly*: the prompt asks for them
         ctx.expressiveVoice = voice.smithVoice.performsEmotes
         ctx.bare = s.noPersonality
+        ctx.persona = s.selectedPersona
         return ctx
     }
 
@@ -643,6 +644,7 @@ final class SmithBrain {
     /// is taken back (memory switched off, a memory or a summary deleted or changed).
     private struct Frozen {
         var system: [SystemBlock]
+        var persona: CompanionPersona
         var aboutYou: String?
         var conversations: [ConversationSummary]
         var facts: [UUID: String]
@@ -656,6 +658,7 @@ final class SmithBrain {
     /// What the frozen prompt holds is still theirs to share: nothing in it was deleted,
     /// changed or switched off since. (Things learned since are simply not in it yet.)
     private func frozenStillHolds(_ f: Frozen) -> Bool {
+        guard f.persona == store.settings.selectedPersona else { return false }
         guard store.settings.memoryEnabled || (f.aboutYou == nil && f.conversations.isEmpty) else { return false }
         let facts = Dictionary(store.aboutYou.facts.map { ($0.id, $0.text) }, uniquingKeysWith: { a, _ in a })
         guard f.facts.allSatisfy({ facts[$0.key] == $0.value }) else { return false }
@@ -687,6 +690,7 @@ final class SmithBrain {
         if let f = frozen, !frozenStillHolds(f) { frozen = nil }
         if frozen == nil {
             frozen = Frozen(system: ctx.stableBlocks(spoken: speak && !store.settings.muted),
+                            persona: store.settings.selectedPersona,
                             aboutYou: ctx.aboutYou, conversations: ctx.recentConversations,
                             facts: ctx.aboutYou == nil ? [:] : Dictionary(store.aboutYou.facts.map { ($0.id, $0.text) }, uniquingKeysWith: { a, _ in a }))
         }

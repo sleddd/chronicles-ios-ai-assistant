@@ -19,8 +19,9 @@ public struct SmithContext: Sendable {
     public var canAct: Bool = false
     /// Replies are read by a voice that performs cues in asterisks (a real laugh, a softer tone).
     public var expressiveVoice: Bool = false
-    /// No persona at all: the model as it is, told only that the tools are there.
+    /// Legacy override that omits the written character, retaining name and voice facts.
     public var bare: Bool = false
+    public var persona: CompanionPersona = .smith
 
     public init(name: String = "Smith", snapshot: ChroniclesSnapshot?, journalDigest: String?, aboutYou: String?,
                 recentConversations: [ConversationSummary], concerns: [Concern], freshnessNote: String?,
@@ -49,13 +50,14 @@ public struct SmithContext: Sendable {
     /// day's facts go in the messages instead), so the prefix stays cached and the
     /// model's earlier reasoning, which is tied to the system prompt, stays valid.
     public func stableBlocks(spoken: Bool) -> [SystemBlock] {
-        // For now (4 December 2026) the same in every mode: no identity, no character, no
-        // rules of conversation, so the model's own way of talking can be seen. Only facts
-        // (its name, how replies reach them) and the owner's paragraphs, freedFromAssistant.
-        // The safety rule (ChatSafety.baseline) is left out for now too, at the owner's request.
+        let selected = bare ? CompanionPersona.none : persona
         let called = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        var text = "Your name is \(called.isEmpty ? "Smith" : called).\n\n" + PersonaPrompt.freedFromAssistant
-        if spoken { text += "\n\n" + (expressiveVoice ? PersonaPrompt.voiceCues : PersonaPrompt.plainSpeech) }
+        var text = "Your name is \(called.isEmpty ? "Smith" : called)."
+        if !selected.prompt.isEmpty { text += "\n\n" + selected.prompt }
+        if spoken {
+            text += "\n\n" + (expressiveVoice ? PersonaPrompt.voiceCues : PersonaPrompt.plainSpeech)
+            if let direction = selected.spokenDirection { text += "\n\n" + direction }
+        }
         return [SystemBlock(text, cache: true)]
     }
 

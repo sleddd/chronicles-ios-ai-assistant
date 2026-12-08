@@ -28,9 +28,18 @@ struct SmithSettings: Codable, Equatable {
     var elevenHenryVoice: String?
     /// Speak replies to typed messages too.
     var speakTypedReplies = true
-    /// The model as it is: no identity, character or conversation rules in the prompt, only
-    /// a note that the tools are there (and the safety rule).
+    /// Legacy switch, kept in sync with the picker for saved settings compatibility.
     var noPersonality = false
+    var persona: CompanionPersona = .smith
+
+    /// Preserve the no-personality choice in settings saved before the picker existed.
+    var selectedPersona: CompanionPersona {
+        get { noPersonality ? .none : persona }
+        set {
+            persona = newValue
+            noPersonality = newValue == .none
+        }
+    }
     var muted = false
     /// Seconds of silence before Smith decides you're done talking.
     /// (Kept under a new name so the earlier 3 seconds, and "until I tap", give way to the shorter wait.)
