@@ -13,14 +13,15 @@ struct SettingsSmithCard: View {
             Picker("Persona", selection: Binding(get: { s.selectedPersona }, set: { persona in
                 guard persona != s.selectedPersona else { return }
                 store.updateSettings { $0.selectedPersona = persona }
-                app.startOver()
             })) {
                 ForEach(CompanionPersona.allCases, id: \.self) { persona in
                     Text(persona.label).tag(persona)
                 }
             }
             Caption(s.selectedPersona.summary, size: 10, color: Theme.dim)
-            Caption("Changing persona starts a new chat. The choice is saved with your settings.", size: 10, color: Theme.faint)
+            Caption("Expression changes on the next turn. Your conversation and memory continue.", size: 10, color: Theme.faint)
+            PersonaCardView(persona: s.selectedPersona)
+                .id(s.selectedPersona)
             // The label, with its field directly under it
             VStack(alignment: .leading, spacing: 8) {
                 Text("Name")

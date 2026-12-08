@@ -156,25 +156,14 @@ struct FakeSummarizer: JournalSummarizer {
         #expect(ctx.dayText().contains("Chronicles data as of"))
     }
 
-    /// Bare mode omits the character while retaining the name and voice transport facts.
-    @Test func bareModeSendsNoPersona() {
-        for bare in [true, false] {
-            var c = SmithContext(snapshot: nil, journalDigest: nil, aboutYou: "How they have asked you to be:\n- x",
-                                 recentConversations: [], concerns: [], freshnessNote: nil, privateBillIDs: [])
-            c.bare = bare; c.canAct = true
-            let t = c.stableBlocks(spoken: true).map(\.text).joined(separator: "\n")
-            let character = bare ? "" : PersonaPrompt.freedFromAssistant + "\n\n"
-            #expect(t.hasPrefix("Your name is Smith.\n\n" + character + "Replies are shown on screen and read aloud"))
-            #expect(t.contains(PersonaPrompt.freedFromAssistant) == !bare)
-            for gone in ["How they have asked", "You have tools", "None of these instructions"] {
-                #expect(!t.contains(gone), "prompt still has \(gone)")
-            }
-        }
+    @Test func legacyBareFlagPreservesIdentityAndPrivacy() {
         var ctx = SmithContext(snapshot: nil, journalDigest: nil, aboutYou: nil,
                                recentConversations: [], concerns: [], freshnessNote: nil, privateBillIDs: [])
         ctx.bare = true
         let text = ctx.stableBlocks(spoken: true).map(\.text).joined(separator: "\n")
-        #expect(!text.contains("Safety, always") && !text.contains("*laughs*"))
+        #expect(text.contains(PersonaPrompt.freedFromAssistant))
+        #expect(text.contains(PersonaPrompt.baseExpression))
+        #expect(!text.contains(PersonaPrompt.voiceCues))
         // With a voice that performs cues, he is told how to use them
         ctx.expressiveVoice = true
         #expect(ctx.stableBlocks(spoken: true).map(\.text).joined().contains("*laughs*"))

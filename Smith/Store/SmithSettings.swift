@@ -28,16 +28,16 @@ struct SmithSettings: Codable, Equatable {
     var elevenHenryVoice: String?
     /// Speak replies to typed messages too.
     var speakTypedReplies = true
-    /// Legacy switch, kept in sync with the picker for saved settings compatibility.
+    /// Retained for decoding older settings. Identity is now shared across all profiles.
     var noPersonality = false
     var persona: CompanionPersona = .smith
 
-    /// Preserve the no-personality choice in settings saved before the picker existed.
+    /// Older Puter identifiers decode to the corresponding expression profile.
     var selectedPersona: CompanionPersona {
-        get { noPersonality ? .none : persona }
+        get { persona }
         set {
             persona = newValue
-            noPersonality = newValue == .none
+            noPersonality = false
         }
     }
     var muted = false
