@@ -72,7 +72,7 @@ import Testing
     }
 
     @Test func legacyProfileIDsAndUnknownIDsResolveSafely() throws {
-        for (value, expected) in [("puterJ", CompanionPersona.puterJ), ("none", .smith), ("retired_profile", .smith)] {
+        for (value, expected) in [("puterJ", CompanionPersona.playfulCandid), ("none", .playfulCandid), ("retired_profile", .playfulCandid)] {
             let decoded = try JSONDecoder().decode(CompanionPersona.self, from: JSONEncoder().encode(value))
             #expect(decoded == expected)
         }

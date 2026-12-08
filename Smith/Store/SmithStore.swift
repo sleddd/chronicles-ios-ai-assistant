@@ -16,7 +16,12 @@ final class SmithStore {
     /// during a reply, and one that reads after another wrote must see what was written.
     nonisolated let liveSnapshot = Latest<ChroniclesSnapshot?>(nil)
     private(set) var journal: [JournalRecord] = []
-    var aboutYou = AboutYouStore() { didSet { save(aboutYou, "about-you.smith"); smithDataChanged() } }
+    var aboutYou = AboutYouStore() {
+        didSet {
+            save(aboutYou, "about-you.smith"); smithDataChanged()
+            linkSummaries(toDeletedSince: oldValue)
+        }
+    }
     private(set) var conversations: [ConversationSummary] = []
     private(set) var conversationTombstones: [Tombstone] = []
     private(set) var letters: [Letter] = []
@@ -205,11 +210,28 @@ final class SmithStore {
         saveConversations()
     }
 
-    func editConversation(_ id: UUID, text: String) {
+    func editConversation(_ id: UUID, text: String, noteIDs: [UUID]? = nil) {
         guard let i = conversations.firstIndex(where: { $0.id == id }) else { return }
         conversations[i].text = text
+        if let noteIDs { conversations[i].noteIDs = Array(Set((conversations[i].noteIDs ?? []) + noteIDs)) }
         conversations[i].updatedAt = Date()
         saveConversations()
+    }
+
+    /// Notes deleted since `old` (here, or on another device): the summaries that resemble one
+    /// are linked to it, so they stay out of what Smith sees while it is deleted.
+    private func linkSummaries(toDeletedSince old: AboutYouStore) {
+        let marked = Set(aboutYou.tombstones.map(\.id))
+        let present = Set(aboutYou.facts.map(\.id))
+        let gone = old.facts.filter { marked.contains($0.id) && !present.contains($0.id) }
+        guard !gone.isEmpty else { return }
+        let linked = SummaryLinks.link(conversations, toDeleted: gone)
+        guard linked != conversations else { return }
+        conversations = linked
+        saveConversations()
+        // Sent to Chronicles even when the deletion came from there, or the next sync would
+        // bring the summaries back unlinked (the send waits a moment, so it follows this sync)
+        if applyingFromChronicles { onSmithDataChanged?() }
     }
 
     func deleteConversation(_ id: UUID) {
@@ -292,6 +314,7 @@ final class SmithStore {
     func applySmithRecords(_ records: [SmithRecord]) {
         applyingFromChronicles = true
         defer { applyingFromChronicles = false }
+        let before = aboutYou
         var about = aboutYou
         about.applySyncedFacts(records.compactMap { if case .fact(let f) = $0 { f } else { nil } })
         if about != aboutYou { aboutYou = about }
@@ -299,6 +322,8 @@ final class SmithStore {
         if newLetters != letters { letters = newLetters; saveLetters() }
         let newConversations = records.compactMap { if case .conversation(let c) = $0 { c } else { nil } }.sorted { $0.day < $1.day }
         if newConversations != conversations { conversations = newConversations; saveConversations() }
+        // The summaries just read may not be linked yet to a note deleted in this same sync
+        linkSummaries(toDeletedSince: before)
         let newReminders = records.compactMap { if case .reminder(let r) = $0 { r } else { nil } }
         if newReminders != reminders { reminders = newReminders; saveReminders() }
     }

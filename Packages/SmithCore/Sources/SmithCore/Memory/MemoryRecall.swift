@@ -7,13 +7,7 @@ public enum MemoryRecall {
         let terms = query.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
         let subject: Bool? = terms.contains("me") ? true : terms.contains("them") ? false : nil
         let words = AboutYouStore.words(terms.filter { $0 != "me" && $0 != "them" }.joined(separator: " "))
-        let deleted = Set(store.tombstones.map(\.id))
-        let available = store.facts.filter { fact in
-            fact.category != .sensitive && !deleted.contains(fact.id)
-                && !((fact.metadata?.evidence == .inferred || fact.metadata?.evidence == .reflection)
-                     && !(Set(fact.metadata?.relatedIDs ?? []).isDisjoint(with: deleted)))
-                && (subject == nil || fact.aboutSmith == subject)
-        }
+        let available = MemoryDigest.available(store).filter { subject == nil || $0.aboutSmith == subject }
         func score(_ fact: Fact) -> Int {
             let matches = words.intersection(AboutYouStore.words(fact.text + " " + fact.sectionName)).count
             let evidence = fact.metadata?.evidence == .explicit || fact.source == .editedByYou ? 3 : 0
@@ -66,12 +60,9 @@ public enum MemoryRecall {
             objects.append(.object(object))
         }
         let words = AboutYouStore.words(query)
-        let lastDeletion = store.tombstones.map(\.deletedAt).max()
-        // Legacy summaries have no source-note provenance. Exclude pre-deletion summaries
-        // from retrieval so they cannot restore erased knowledge through a paraphrase.
-        let summaries = conversations.filter { summary in
+        // A summary that could repeat a deleted note is left out (see MemoryDigest.visibleSummaries)
+        let summaries = MemoryDigest.visibleSummaries(conversations, store: store).filter { summary in
             !query.lowercased().split(whereSeparator: \.isWhitespace).contains("me")
-                && (lastDeletion == nil || summary.updatedAt > lastDeletion!)
                 && (words.isEmpty || !words.isDisjoint(with: AboutYouStore.words(summary.text)))
                 && !notes.contains { AboutYouStore.likeness($0.text, summary.text) >= 0.85 }
         }.sorted { $0.updatedAt > $1.updatedAt }.prefix(4)

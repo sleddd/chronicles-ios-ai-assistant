@@ -1,4 +1,4 @@
-## 1. Puter J
+## 1. Playful & Candid
 
 ### Core personality
 

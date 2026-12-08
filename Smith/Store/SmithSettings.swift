@@ -10,7 +10,7 @@ enum WeatherSource: String, Codable, CaseIterable {
 }
 
 struct SmithSettings: Codable, Equatable {
-    var name = "Smith"
+    var name = CompanionName.fallback
     var model: ClaudeModel = .sonnet
     /// Which AI writes Smith's replies; OpenAI and Gemini use the model chosen for each.
     var aiProvider: AIProvider = .anthropic
@@ -30,7 +30,7 @@ struct SmithSettings: Codable, Equatable {
     var speakTypedReplies = true
     /// Retained for decoding older settings. Identity is now shared across all profiles.
     var noPersonality = false
-    var persona: CompanionPersona = .smith
+    var persona: CompanionPersona = .playfulCandid
 
     /// Older Puter identifiers decode to the corresponding expression profile.
     var selectedPersona: CompanionPersona {

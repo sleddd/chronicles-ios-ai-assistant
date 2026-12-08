@@ -4,23 +4,23 @@
     {
       "id": "puter",
       "version": 1,
-      "displayName": "Puter J",
+      "displayName": "Playful & Candid",
       "description": "Warm, wry, spirited, familiar, and conversationally expressive.",
-      "markdownResource": "PuterJ"
+      "markdownResource": "PlayfulCandid"
     },
     {
       "id": "smith",
       "version": 1,
-      "displayName": "Smith",
+      "displayName": "Calm & Perceptive",
       "description": "Spirited, warm, inventive and candid.",
-      "markdownResource": "Smith"
+      "markdownResource": "CalmPerceptive"
     },
     {
       "id": "enterprise",
       "version": 1,
-      "displayName": "Enterprise Computer",
+      "displayName": "Calm & Efficient",
       "description": "Measured, refined, restrained and analytical.",
-      "markdownResource": "EnterpriseComputer"
+      "markdownResource": "CalmEfficient"
     },
     {
       "id": "warm_peer",

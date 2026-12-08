@@ -258,7 +258,7 @@ final class WakeWordListener {
         let req = SFSpeechAudioBufferRecognitionRequest()
         req.requiresOnDeviceRecognition = true
         req.shouldReportPartialResults = true
-        req.contextualStrings = ["Hey Smith", "Smith"]
+        req.contextualStrings = ["Hey \(CompanionName.fallback)", CompanionName.fallback, "Hey Smith", "Smith"]
         do {
             try mic.start(bufferSize: 2048, block: VoiceIO.tap(req) { @Sendable _ in })
         } catch {

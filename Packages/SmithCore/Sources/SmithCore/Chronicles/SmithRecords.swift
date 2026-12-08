@@ -98,7 +98,7 @@ public enum SmithRecord: Equatable, Sendable {
     /// Every custom-field key `entryFields()` can write, for any kind. When one of Smith's
     /// entries is saved again these are replaced; any other field on the entry stays.
     static let fieldKeys: Set<String> = ["smithKind", "smithId", "category", "section", "source", "confirmed", "createdAt", "lastSeen",
-                                         "date", "yourMessage", "favorite", "day", "time", "done", "memoryMetadata", "memoryRevisions"]
+                                         "date", "yourMessage", "favorite", "day", "time", "done", "memoryMetadata", "memoryRevisions", "noteIds"]
 
     /// Everything but the text, kept in the entry's custom fields.
     func entryFields() -> [String: JSONValue] {
@@ -125,6 +125,7 @@ public enum SmithRecord: Equatable, Sendable {
             cf["favorite"] = .bool(l.isFavorite)
         case .conversation(let c):
             cf["day"] = .string(c.day)
+            if let ids = c.noteIDs { cf["noteIds"] = .array(ids.map { .string($0.uuidString) }) }
         case .reminder(let r):
             cf["day"] = .string(r.day ?? "")
             cf["time"] = .string(r.time ?? "")
@@ -181,7 +182,8 @@ public enum SmithRecord: Equatable, Sendable {
             return .letter(l)
         case "conversation":
             let day = cf["day"]?.string ?? String(Self.iso.string(from: created).prefix(10))
-            return .conversation(ConversationSummary(id: id, day: day, text: text, at: updatedAt))
+            let noteIDs = cf["noteIds"]?.array.map { $0.compactMap { $0.string.flatMap(UUID.init(uuidString:)) } }
+            return .conversation(ConversationSummary(id: id, day: day, text: text, at: updatedAt, noteIDs: noteIDs))
         default:
             var f = Fact(id: id, text: text, category: cf["category"]?.string.flatMap(Fact.Category.init(rawValue:)) ?? .aboutYou,
                          source: cf["source"]?.string.flatMap(Fact.Source.init(rawValue:)) ?? .addedByYou,

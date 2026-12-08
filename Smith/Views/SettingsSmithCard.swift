@@ -10,6 +10,16 @@ struct SettingsSmithCard: View {
         let store = app.store
         let s = store.settings
         GlassCard(title: "Smith") {
+            // The name first: it is who the companion is, whichever persona is chosen
+            // The label, with its field directly under it
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Name")
+                // Saved when they finish typing, not for each letter
+                CommitField(value: s.name, prompt: CompanionName.fallback) { v in store.updateSettings { $0.name = v } }
+                    .textFieldStyle(.plain).accessibilityLabel("Name")
+                    .fieldBox().frame(maxWidth: 360)
+            }
+            Caption("What your companion is called: how it thinks of itself, and how you can address it.", size: 10, color: Theme.faint)
             Picker("Expression style", selection: Binding(get: { s.selectedPersona }, set: { persona in
                 guard persona != s.selectedPersona else { return }
                 store.updateSettings { $0.selectedPersona = persona }
@@ -21,15 +31,6 @@ struct SettingsSmithCard: View {
             Caption("Your selection applies on the next turn of this conversation.", size: 10, color: Theme.faint)
             PersonaCardView(persona: s.selectedPersona)
                 .id(s.selectedPersona)
-            // The label, with its field directly under it
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Name")
-                // Saved when they finish typing, not for each letter
-                CommitField(value: s.name, prompt: "Smith") { v in store.updateSettings { $0.name = v } }
-                    .textFieldStyle(.plain).accessibilityLabel("Name")
-                    .fieldBox().frame(maxWidth: 360)
-            }
-            Caption("What your companion is called: how it thinks of itself, and how you can address it.", size: 10, color: Theme.faint)
             VoicePicker(title: "Voice", selection: Binding(get: { s.smithVoiceID }, set: { v in store.updateLocalSettings { $0.smithVoiceID = v }; app.applyVoiceSettings() }),
                         sample: "Good morning. Here's what's on today.")
             HStack {

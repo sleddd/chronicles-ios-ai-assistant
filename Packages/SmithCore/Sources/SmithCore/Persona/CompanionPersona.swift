@@ -1,10 +1,14 @@
 import Foundation
 
 /// Expression choices for the same companion. Raw values are saved settings.
+/// Playful & Candid is the default and comes first; the order is how Settings lists them.
 public enum CompanionPersona: String, CaseIterable, Sendable, Codable {
-    case puterJ = "puter"
-    case smith
-    case enterprise
+    /// Saved as "puter": it was first called Puter J.
+    case playfulCandid = "puter"
+    /// Saved as "smith": it was first called Smith.
+    case calmPerceptive = "smith"
+    /// Saved as "enterprise": it was first called Enterprise Computer.
+    case calmEfficient = "enterprise"
     case warmPeer = "warm_peer"
     case groundedGuide = "grounded_guide"
     case efficientAssistant = "efficient_assistant"
@@ -13,12 +17,12 @@ public enum CompanionPersona: String, CaseIterable, Sendable, Codable {
 
     public init(from decoder: Decoder) throws {
         let value = try decoder.singleValueContainer().decode(String.self)
-        if value == "puterJ" || value == "puterK" { self = .puterJ }
-        else if value == "none" { self = .smith }
+        if value == "puterJ" || value == "puterK" { self = .playfulCandid }
+        else if value == "none" { self = .playfulCandid }
         else if let profile = Self(rawValue: value) { self = profile }
         else {
-            print("Unknown Smith expression profile. Using the Smith default.")
-            self = .smith
+            print("Unknown Smith expression profile. Using the default.")
+            self = .playfulCandid
         }
     }
 
@@ -80,7 +84,7 @@ public struct ExpressionRegistry: Decodable, Sendable {
     }
 
     public func profile(id: String) -> ExpressionProfile {
-        profiles.first { $0.id == id } ?? profiles.first { $0.id == "smith" }!
+        profiles.first { $0.id == id } ?? profiles.first { $0.id == "puter" }!
     }
 
     public enum ValidationError: Error { case invalidRegistry }

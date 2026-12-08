@@ -4,7 +4,8 @@ import SmithCore
 /// A readable profile for the character currently selected in Settings.
 struct PersonaCardView: View {
     let persona: CompanionPersona
-    @State private var expanded = true
+    /// Closed at first: a full card is long, and would push the rest of Settings out of sight
+    @State private var expanded = false
 
     var body: some View {
         DisclosureGroup("Persona card", isExpanded: $expanded) {

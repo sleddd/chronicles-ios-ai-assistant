@@ -80,9 +80,9 @@ final class SmithBrain {
             // (Never the error's own text: it can carry the server's words, and this goes into Smith's instructions)
             : chronicles.lastError.map { _ in "I couldn't reach Chronicles just now, so what I have may be a little behind." }
         var ctx = SmithContext(name: s.name, snapshot: store.snapshot, journalDigest: store.journalDigestText,
-                            // What he remembers about them and the summaries of earlier talks are not
-                            // put in front of him: he looks a memory up (the memory tool) when a request
-                            // needs it. Only how they have asked him to be is always there.
+                            // Memory goes with the messages instead (see memoryForTurn): a short block at
+                            // the start of a conversation and related notes with each message. The rest he
+                            // looks up with the memory tool.
                             aboutYou: nil,
                             recentConversations: [],
                             concerns: concerns, freshnessNote: freshness,
@@ -95,6 +95,26 @@ final class SmithBrain {
         return ctx
     }
 
+
+    /// What goes in front of him from memory with this message: at the start of a conversation, the
+    /// opening block (his own views, how they like him to be, open threads, meaningful moments,
+    /// recent conversations); with every message, notes that share its words and haven't come up yet.
+    private func memoryForTurn(message: String) -> String? {
+        guard store.settings.memoryEnabled else { return nil }
+        var shown = memoryShown ?? []
+        var parts: [String] = []
+        if memoryShown == nil, let opening = MemoryDigest.opening(store: store.aboutYou, conversations: store.conversations) {
+            parts.append(opening.text)
+            shown.formUnion(opening.noteIDs); shown.formUnion(opening.summaryIDs)
+        }
+        if let related = MemoryDigest.matches(store: store.aboutYou, conversations: store.conversations,
+                                              message: message, excluding: shown) {
+            parts.append(related.text)
+            shown.formUnion(related.ids)
+        }
+        memoryShown = shown
+        return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
+    }
 
     /// What Smith remembers that matches some words (or everything, with none): for the memory tool.
     private func recall(_ words: String) -> String {
@@ -388,6 +408,12 @@ final class SmithBrain {
             after += "\n\nWhen it changes: " + DoseSchedule.note(missed)
         }
         for rule in safety.extraRules { after += "\n\n" + rule.text }
+        if store.settings.memoryEnabled {
+            after += "\n\nFrom Smith's memory, when there is any: with the first message of a conversation, a short block "
+                + "of his own interests and views, how you like him to be, open threads, meaningful moments and the last few "
+                + "conversation summaries; with every message, notes that share its words and haven't come up yet. "
+                + "Private notes are never included. Each reply's \"What was sent\" shows exactly what went."
+        }
         let web = Self.toolsOn && APIKeys.provider(store.settings).hasWebSearch
         let all = tools(ctx)
         let more: [LocalTool] = all.isEmpty ? [] : [MoreToolsTool(exposure: ToolExposure(names: [], webSearchPossible: web))]
@@ -612,12 +638,18 @@ final class SmithBrain {
         messages = []; lines = []; turns = []; noted = []
         reactionsSent = [:]; lastReactionNotes = []
         frozen = nil; lastDaySent = nil; lastDoseNote = nil
+        memoryShown = nil; conversationNotes = []
         webRead = false
         safety.endConversation()
         refreshHeadline()
     }
 
     @ObservationIgnored private var frozen: ConversationPromptSnapshot?
+    /// Notes and summaries from memory already put in front of him in this conversation.
+    /// nil: the conversation's opening memory block hasn't gone yet.
+    @ObservationIgnored private var memoryShown: Set<UUID>?
+    /// Notes saved or changed in this conversation: its summary records them.
+    @ObservationIgnored private var conversationNotes: Set<UUID> = []
     @ObservationIgnored private var conversationBegan = Date()
     @ObservationIgnored private var lastDaySent: String?
     /// Something from the web was read in this conversation (see `ChatRunner`'s gate on
@@ -649,6 +681,7 @@ final class SmithBrain {
         frozen = instructions
         // Their day in full only for a briefing or a greeting that offers one; talk is just talk
         let dayText = ctx.dayText(full: false)
+        var memorySent: String?
         if messages.last?["role"]?.string == "user" {
             let day = dayText
             // The day's facts only when they changed; otherwise just the time (the first line)
@@ -663,6 +696,10 @@ final class SmithBrain {
             }
             for rule in safety.extraRules { note += "\n\n" + rule.text }
             if let turnInstruction { note += "\n\n" + turnInstruction }
+            if let remembered = memoryForTurn(message: turns.last?.text ?? "") {
+                note += "\n\n" + remembered
+                memorySent = remembered
+            }
             messages.append(["role": "system", "content": .string(note)])
         }
         // Medium: enough thought to catch sarcasm, irony and a running joke; still quick
@@ -682,6 +719,7 @@ final class SmithBrain {
         let earlier = max(0, messages.filter { $0["role"]?.string != "system" }.count - 1)
         if earlier > 0 { sent.parts.append(.init(title: "Earlier in this chat", text: "\(earlier) earlier message\(earlier == 1 ? "" : "s") in this conversation: what you said and Smith's replies.")) }
         sent.parts.append(.init(title: "Your day, from Chronicles", text: dayText))
+        if let memorySent { sent.parts.append(.init(title: "From Smith's memory", text: memorySent)) }
         // In safe mode a reply is held until it's been screened whole; otherwise each
         // sentence is checked on this device as it arrives, and the whole reply afterwards.
         let holdForScreening = safety.safeMode
@@ -983,15 +1021,18 @@ final class SmithBrain {
         quiet()
         let transcript = messages
         let began = conversationBegan
+        let notes = conversationNotes
         clearChat()
         let checkpoint = summaryID
         summaryID = nil
         guard transcript.contains(where: { $0["role"]?.string == "assistant" }) else { return }
-        await wrapUp(transcript, replacing: checkpoint, startedAt: began)
+        await wrapUp(transcript, replacing: checkpoint, startedAt: began, notes: notes)
     }
 
-    private func wrapUp(_ transcript: [JSONValue], replacing earlier: UUID? = nil, startedAt: Date? = nil) async {
+    private func wrapUp(_ transcript: [JSONValue], replacing earlier: UUID? = nil, startedAt: Date? = nil,
+                        notes: Set<UUID>? = nil) async {
         let earlier = earlier ?? summaryID
+        let name = CompanionName.resolved(store.settings.name)
         let began = startedAt ?? conversationBegan
         // An ongoing transcript can contain erased knowledge. It must not regenerate it
         // as a summary or a newly suggested note after a deletion in that conversation.
@@ -1000,10 +1041,10 @@ final class SmithBrain {
         guard store.settings.memoryEnabled, chronicles.isUnlocked else { return }
         // (The per-turn notes are Smith's own, not part of what was said)
         let transcript = transcript.filter { $0["role"]?.string != "system" }
-        var result = await OnDeviceWrapUp.run(transcript: WrapUp.transcript(transcript, name: store.settings.name))
+        var result = await OnDeviceWrapUp.run(transcript: WrapUp.transcript(transcript, name: name), name: name)
         if result == nil {
             let r = ChatRunner(transport: APIKeys.transport(store.settings), tools: [])
-            var req = WrapUp.request(for: transcript, model: store.settings.model)
+            var req = WrapUp.request(for: transcript, model: store.settings.model, name: name)
             // Smith's own errand: a summary the AI declines is never counted against them
             req.countsRefusals = false
             if let text = try? await r.complete(req) {
@@ -1012,18 +1053,22 @@ final class SmithBrain {
         }
         guard let result else { return }
         guard !store.aboutYou.tombstones.contains(where: { $0.deletedAt >= began }) else { return }
+        // Facts they stated, then the companion's own views and the threads left open
+        let added = store.aboutYou.suggest(result.facts) + store.aboutYou.suggestNotes(result.notes)
+        noted.append(contentsOf: added)
+        if !messages.isEmpty { conversationNotes.formUnion(added.map(\.id)) }
         if !result.summary.isEmpty {
+            // The summary records the notes of its conversation, so deleting one hides it (and only it)
+            let drewOn = Array((notes ?? conversationNotes).union(added.map(\.id)))
             // The same conversation keeps one summary, brought up to date
             if let earlier, store.conversations.contains(where: { $0.id == earlier }) {
-                store.editConversation(earlier, text: result.summary)
+                store.editConversation(earlier, text: result.summary, noteIDs: drewOn)
             } else {
-                let s = ConversationSummary(day: today, text: result.summary)
+                let s = ConversationSummary(day: today, text: result.summary, noteIDs: drewOn)
                 store.addConversation(s)
                 if !messages.isEmpty { summaryID = s.id }
             }
         }
-        let added = store.aboutYou.suggest(result.facts)
-        noted.append(contentsOf: added)
     }
 
     // MARK: home screen
@@ -1112,13 +1157,13 @@ final class SmithBrain {
             guard let fact = store.aboutYou.note(save.text, category: save.aboutSmith ? .smith : .aboutYou, section: save.section, day: today, metadata: save.metadata) else {
                 return store.aboutYou.paused ? "Learning is paused, so nothing was saved." : "Already known."
             }
-            noted.append(fact)
+            noted.append(fact); conversationNotes.insert(fact.id)
             return "Saved to memory \(tag(fact)) in \(fact.sectionName)."
         case .remember(let save):
             guard validMemoryLinks(save.metadata) else { return "A linked source record is unavailable. Recall existing records first." }
             if let same = already(save) { return same }
             let fact = store.aboutYou.remember(save.text, category: save.aboutSmith ? .smith : .aboutYou, section: save.section, metadata: save.metadata)
-            noted.append(fact)
+            noted.append(fact); conversationNotes.insert(fact.id)
             noteWrite()
             return "Saved \(tag(fact)) in \(fact.sectionName)."
         case .update(let ref, let text):
@@ -1134,6 +1179,7 @@ final class SmithBrain {
                 return "This record is explicit information. Save an inference separately, or supply an explicit correction."
             }
             noteWrite()
+            conversationNotes.insert(f.id)
             let old = store.aboutYou.revise(f.id, text: text) ?? f.text
             if let index = store.aboutYou.facts.firstIndex(where: { $0.id == f.id }) {
                 var revised = f.metadata ?? MemoryMetadata()

@@ -150,7 +150,7 @@ import Testing
         #expect(r?.facts.map(\.text) == ["Loves Sunday hikes"])
         let t = WrapUp.transcript([["role": "user", "content": "hi"],
                                    ["role": "assistant", "content": [["type": "thinking", "thinking": "secret"], ["type": "text", "text": "Hello."]]]])
-        #expect(t == "Them: hi\nSmith: Hello.")
+        #expect(t == "Them: hi\nSam: Hello.")
     }
 }
 

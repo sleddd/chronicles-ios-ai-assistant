@@ -54,7 +54,7 @@ public enum HenryPrompt {
     /// The letter's standing instructions, plus what they asked for by name: no greeting, no terms of endearment, never their name, never the same
     /// thing twice. What a letter is about lives in their letter rules (Settings → Letters),
     /// which come first and are checked on every draft.
-    public static func system(_ persona: HenryPersona, defaultName: String = "Smith") -> String {
+    public static func system(_ persona: HenryPersona, defaultName: String = CompanionName.fallback) -> String {
         var p = persona
         if p.name.trimmingCharacters(in: .whitespaces).isEmpty { p.name = defaultName }
         let tone = p.romance > 0.66 ? "romantic" : p.romance < 0.33 ? "playful" : "warm, a little playful and a little romantic"

@@ -6,7 +6,7 @@ import Foundation
 public enum DayGreeting: String, Sendable, Equatable {
     case morning, night
 
-    public static func of(_ text: String, name: String = "Smith") -> DayGreeting? {
+    public static func of(_ text: String, name: String = CompanionName.fallback) -> DayGreeting? {
         var words = text.lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init)
         let names = Set(name.lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init))
         words.removeAll { names.contains($0) }

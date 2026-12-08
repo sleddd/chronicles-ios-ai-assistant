@@ -71,19 +71,26 @@ struct GeneratedWrapUp {
     var summary: String
     @Guide(description: "Up to three things the person clearly said about themselves", .maximumCount(3))
     var facts: [GeneratedFact]
+    @Guide(description: "Up to two views, interests or preferences the companion itself expressed, in first person", .maximumCount(2))
+    var own: [String]
+    @Guide(description: "Up to two ideas left open or things either of them meant to come back to", .maximumCount(2))
+    var threads: [String]
 }
 
 nonisolated enum OnDeviceWrapUp {
-    static func run(transcript: String) async -> WrapUpResult? {
+    static func run(transcript: String, name: String = CompanionName.fallback) async -> WrapUpResult? {
         guard OnDevice.isAvailable else { return nil }
-        let session = LanguageModelSession(instructions: WrapUp.instructions)
+        let session = LanguageModelSession(instructions: WrapUp.instructions(name: name))
         do {
             let r = try await session.respond(to: String(transcript.suffix(8000)), generating: GeneratedWrapUp.self).content
             let facts = r.facts.compactMap { f -> (text: String, category: Fact.Category)? in
                 guard let c = Fact.Category(rawValue: f.category), c != .sensitive, !f.text.isEmpty else { return nil }
                 return (f.text, c)
             }
-            return WrapUpResult(summary: r.summary, facts: facts)
+            func clean(_ list: [String]) -> [String] {
+                list.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            }
+            return WrapUpResult(summary: r.summary, facts: facts, own: clean(r.own), threads: clean(r.threads))
         } catch {
             return nil
         }

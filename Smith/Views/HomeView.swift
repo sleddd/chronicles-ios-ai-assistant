@@ -252,7 +252,7 @@ struct HomeView: View {
     /// "Ask Smith", with whatever name they gave him.
     private var askPrompt: String {
         let name = app.store.settings.name.trimmingCharacters(in: .whitespaces)
-        return "Ask \(name.isEmpty ? "Smith" : name)"
+        return "Ask \(CompanionName.resolved(name))"
     }
 
     private func banner(_ msg: String) -> some View {

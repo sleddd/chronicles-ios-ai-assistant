@@ -182,12 +182,33 @@ public struct AboutYouStore: Codable, Equatable, Sendable {
     /// saves those), or it's already known: in any words, as `similar(to:)` finds
     /// (the summary runs again after each pause, and Smith may have noted it himself).
     public mutating func suggest(_ suggestions: [(text: String, category: Fact.Category)], at: Date = Date()) -> [Fact] {
+        var stated = MemoryMetadata()
+        stated.evidence = .explicit; stated.subject = .user; stated.kinds = ["factual"]
+        return suggestNotes(suggestions.prefix(3).map { SuggestedNote(text: $0.text, category: $0.category, metadata: stated) }, at: at)
+    }
+
+    /// A note offered by the end-of-conversation summary.
+    public struct SuggestedNote: Sendable {
+        public var text: String
+        public var category: Fact.Category
+        public var section: String?
+        public var metadata: MemoryMetadata?
+        public init(text: String, category: Fact.Category, section: String? = nil, metadata: MemoryMetadata? = nil) {
+            self.text = text; self.category = category; self.section = section; self.metadata = metadata
+        }
+    }
+
+    /// Adds notes from the end-of-conversation summary, as `suggest` does: never while learning is
+    /// paused, never a private one, never one already known in other words (about the same one of them).
+    public mutating func suggestNotes(_ notes: [SuggestedNote], at: Date = Date()) -> [Fact] {
         guard !paused else { return [] }
         var added: [Fact] = []
-        for s in suggestions.prefix(3) {
-            guard s.category != .sensitive else { continue }
-            let candidate = Fact(text: s.text, category: s.category, source: .noticed, confirmed: true, at: at)
-            let known = similar(to: s.text)
+        for s in notes {
+            guard s.category != .sensitive, !s.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+            var candidate = Fact(text: s.text, category: s.category, source: .noticed, confirmed: true, at: at)
+            candidate.section = s.section
+            candidate.metadata = s.metadata
+            let known = similar(to: s.text).filter { $0.aboutSmith == candidate.aboutSmith }
             if !known.isEmpty {
                 for f in known { if let i = facts.firstIndex(where: { $0.id == f.id }) { facts[i].lastSeen = at } }
                 continue
@@ -334,7 +355,10 @@ public struct ConversationSummary: Codable, Equatable, Sendable, Identifiable {
     public var day: String
     public var text: String
     public var updatedAt: Date
-    public init(id: UUID = UUID(), day: String, text: String, at: Date = Date()) {
-        self.id = id; self.day = day; self.text = text; self.updatedAt = at
+    /// The notes it drew on: those saved in its conversation, and deleted notes it resembles.
+    /// nil on summaries from before this was recorded.
+    public var noteIDs: [UUID]? = nil
+    public init(id: UUID = UUID(), day: String, text: String, at: Date = Date(), noteIDs: [UUID]? = nil) {
+        self.id = id; self.day = day; self.text = text; self.updatedAt = at; self.noteIDs = noteIDs
     }
 }

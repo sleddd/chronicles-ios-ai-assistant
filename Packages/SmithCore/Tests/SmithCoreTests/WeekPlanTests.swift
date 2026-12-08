@@ -183,10 +183,10 @@ import Testing
 
     @Test func goodMorningAndGoodNightOnTheirOwnOpenAndCloseTheDay() {
         #expect(DayGreeting.of("Good morning!") == .morning)
-        #expect(DayGreeting.of("morning, Smith") == .morning)
+        #expect(DayGreeting.of("morning, Sam") == .morning)
         #expect(DayGreeting.of("Good morning Jeeves.", name: "Jeeves") == .morning)
         #expect(DayGreeting.of("Goodnight") == .night)
-        #expect(DayGreeting.of("good night, Smith 🌙") == .night)
+        #expect(DayGreeting.of("good night, Sam 🌙") == .night)
         // With anything else in it, it is just a message
         #expect(DayGreeting.of("Good morning, did the parcel come?") == nil)
         #expect(DayGreeting.of("It was a good night out") == nil)
@@ -198,7 +198,7 @@ import Testing
         }
         #expect(DayGreeting.morning.note(goalMention: true).contains("a goal in progress"))
         #expect(!DayGreeting.morning.note(goalMention: false).contains("a goal in progress"))
-        #expect(DayGreeting.of("Good evening, Smith") == .night)
+        #expect(DayGreeting.of("Good evening, Sam") == .night)
         // He asks first: the day is not read out until they say yes
         #expect(DayGreeting.morning.note(goalMention: false).contains("asking whether they would like you to review their day"))
         #expect(DayGreeting.morning.note(goalMention: false).contains("Do not go through their day"))

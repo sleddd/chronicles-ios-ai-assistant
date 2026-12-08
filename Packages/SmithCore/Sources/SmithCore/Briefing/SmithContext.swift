@@ -21,9 +21,9 @@ public struct SmithContext: Sendable {
     public var expressiveVoice: Bool = false
     /// Legacy setting retained for caller compatibility. Identity is invariant across profiles.
     public var bare: Bool = false
-    public var persona: CompanionPersona = .smith
+    public var persona: CompanionPersona = .playfulCandid
 
-    public init(name: String = "Smith", snapshot: ChroniclesSnapshot?, journalDigest: String?, aboutYou: String?,
+    public init(name: String = CompanionName.fallback, snapshot: ChroniclesSnapshot?, journalDigest: String?, aboutYou: String?,
                 recentConversations: [ConversationSummary], concerns: [Concern], freshnessNote: String?,
                 privateBillIDs: Set<String>, includeGoalMention: Bool = true, now: Date = Date(),
                 timeZone: TimeZone = .current, weatherLine: String? = nil) {
@@ -48,8 +48,7 @@ public struct SmithContext: Sendable {
     /// ConversationPromptSnapshot reuses these instructions until their inputs change.
     /// The clock and current facts travel in the message history.
     public func stableBlocks(spoken: Bool) -> [SystemBlock] {
-        let called = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let companionName = called.isEmpty ? "Smith" : called
+        let companionName = CompanionName.resolved(name)
         // The selected persona's prompt, as written in its card, comes first and is the only
         // description of a personality. The shared instructions follow.
         var sections = [
