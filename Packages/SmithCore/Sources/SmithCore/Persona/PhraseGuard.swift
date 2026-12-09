@@ -117,6 +117,8 @@ public struct PhraseGuard: Sendable {
             (#"([,;:—])\s*([.!?])"#, "$2"),
             // A clause taken out from between two marks leaves both ("Simpler:, and"): the later one stays
             (#"[,;:—–][ \t]*(?=[,;:—–])"#, ""),
+            // Taking out a mark above can leave a space in front of the one that follows ("Hi —." → "Hi .")
+            (#"[ \t]+([,.!?;:])"#, "$1"),
             (#"(?m)^[ \t]*[.!?]+[ \t]*"#, ""),
             (#"[ \t]{2,}"#, " "),
         ]

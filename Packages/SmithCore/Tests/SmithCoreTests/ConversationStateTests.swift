@@ -177,5 +177,6 @@ final class SentenceBox: @unchecked Sendable {
     @Test func aClauseTakenOutLeavesNoDoublePunctuation() {
         let g = PhraseGuard(phrases: ["no more questions"])
         #expect(g.scrub("Simpler: no more questions, and we can just talk.") == "Simpler, and we can just talk.")
+        #expect(PhraseGuard(phrases: ["I'm here"]).scrub("Hi — I’m here. Quiet hello?") == "Hi. Quiet hello?")
     }
 }
