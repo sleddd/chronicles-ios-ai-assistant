@@ -23,7 +23,8 @@ import Testing
         let entry = SmithRecord.reminder(r).entry(topicID: 19)
         #expect(entry.content == "<p>Call the vet</p>")
         #expect(entry.metadata["_customFields"]?["smithKind"]?.string == "reminder")
-        #expect(SmithRecord.reminder(r).topic == "Smith reminders")
+        #expect(SmithRecord.reminder(r).topic == "AI Memory")
+        #expect(EntryTags.of(entry.metadata["_customFields"]) == ["reminder"])
         let back = try #require(SmithRecord.from(content: entry.content, metadata: entry.metadata, topic: SmithTopics.reminders, entryID: 5, updatedAt: now))
         guard case .reminder(let got) = back else { Issue.record("not a reminder"); return }
         #expect(got.id == r.id && got.text == r.text && got.day == r.day && got.time == r.time && got.done == false)

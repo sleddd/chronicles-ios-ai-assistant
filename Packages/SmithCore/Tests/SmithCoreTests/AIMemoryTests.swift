@@ -1,0 +1,205 @@
+import Foundation
+import Testing
+@testable import SmithCore
+
+/// One topic, AI Memory, for everything Smith keeps; what's in his old topics moves there;
+/// the memory tool's operations; and the summary derived from the memories.
+@Suite struct AIMemoryTests {
+    let now = ISO8601DateFormatter().date(from: "2026-11-25T14:00:00Z")!
+
+    func unlocked(_ server: FakeChronicles) async throws -> (ChroniclesClient, ChroniclesSession) {
+        let client = ChroniclesClient(transport: server)
+        guard case .unlocked(let s) = try await client.signIn(email: FakeChronicles.email, password: FakeChronicles.password) else {
+            Issue.record("expected unlock"); throw ChroniclesError.locked
+        }
+        return (client, s)
+    }
+
+    func fields(_ server: FakeChronicles, _ id: Int) -> JSONValue { server.decrypt(id)?.1["_customFields"] ?? [:] }
+
+    // MARK: storage
+
+    @Test func everyRecordGoesToAIMemoryTaggedForWhatItIs() {
+        var f = Fact(text: "Enjoys long walks", category: .aboutYou, source: .noticed, confirmed: true, at: now)
+        f.tags = ["interest", "walking"]
+        let records: [SmithRecord] = [
+            .fact(f),
+            .letter(Letter(date: now, yourMessage: nil, text: "Dear you")),
+            .conversation(ConversationSummary(day: "2026-11-25", text: "Talked about walks.", at: now)),
+            .reminder(Reminder(text: "Call back", day: nil, time: nil, at: now)),
+        ]
+        #expect(records.allSatisfy { $0.topic == SmithTopics.aiMemory })
+        let tags = records.map { EntryTags.of($0.entry(topicID: 1).metadata["_customFields"]) }
+        #expect(tags == [["interest", "walking"], ["letter"], ["conversation", "summary"], ["reminder"]])
+    }
+
+    @Test func entriesTheyWriteInAIMemoryAreReadByTheirTags() throws {
+        func read(_ tags: [String]) -> SmithRecord? {
+            SmithRecord.from(content: "<p>Something</p>", metadata: ["_taxonomyId": 18, "_customFields": ["tags": .array(tags.map { .string($0) })]],
+                             topic: SmithTopics.aiMemory, entryID: 5, updatedAt: now)
+        }
+        guard case .letter = read(["letter"]) else { Issue.record("not a letter"); return }
+        guard case .reminder = read(["reminder"]) else { Issue.record("not a reminder"); return }
+        guard case .conversation = read(["conversation", "summary"]) else { Issue.record("not a summary"); return }
+        guard case .fact(let f) = read(["conversation", "project"]) else { Issue.record("not a memory"); return }
+        #expect(f.tags == ["conversation", "project"])
+        // Records of plan changes are for reading in Chronicles, not kept on the device
+        #expect(read(["change"]) == nil)
+        #expect(SmithRecord.from(content: "<p>Plan</p>", metadata: ["_taxonomyId": 18, "_customFields": ["smithKind": "planChange"]],
+                                 topic: SmithTopics.aiMemory, entryID: 6, updatedAt: now) == nil)
+    }
+
+    @Test func anOlderUntaggedNoteComesBackTheSame() throws {
+        let f = Fact(text: "Likes tea", category: .likes, source: .noticed, confirmed: true, at: now)
+        let entry = SmithRecord.fact(f).entry(topicID: 18)
+        // In Chronicles it carries the tag its kind gives it, for filtering there
+        #expect(EntryTags.of(entry.metadata["_customFields"]) == ["preference"])
+        guard case .fact(let back)? = SmithRecord.from(content: entry.content, metadata: entry.metadata, topic: SmithTopics.aiMemory,
+                                                      entryID: 1, updatedAt: now) else { Issue.record("not read"); return }
+        #expect(back.tags == nil && back.allTags == ["preference"])
+    }
+
+    @Test func whatIsInAnOldTopicIsMarkedToMoveAndCounted() async throws {
+        let server = try seededServer()
+        let id = UUID()
+        try server.put(entry: 70, content: "<p>Likes rain</p>", metadata: ["_taxonomyId": 20, "_customFields": [
+            "smithKind": "fact", "smithId": .string(id.uuidString), "category": "likes"]])
+        try server.put(entry: 71, content: "<p>Written by them</p>", metadata: ["_taxonomyId": 20])
+        try server.put(entry: 72, content: "<p>Smith changed the plan</p>", metadata: ["_taxonomyId": 21, "_customFields": ["smithKind": "planChange"]])
+        let (client, session) = try await unlocked(server)
+        let r = try await ChroniclesLiveSync(client: client, session: session).refresh(now: now)
+        let mine = try #require(r.smithRecords.first { $0.entryID == 70 })
+        #expect(mine.misplaced && mine.owned && mine.oldTopic == SmithTopics.memories)
+        let theirs = try #require(r.smithRecords.first { $0.entryID == 71 })
+        #expect(theirs.misplaced && !theirs.owned)
+        #expect(r.legacyChanges == [72])
+        #expect(r.legacyLeft == [SmithTopics.memories: 2, SmithTopics.changes: 1])
+        #expect(r.smithTopicIDs[SmithTopics.aiMemory] == 18)
+
+        // Moving: theirs stays theirs, in AI Memory now, with the tag its kind gives it
+        let writer = ChroniclesWriter(client: client, session: session)
+        try await writer.updateSmithRecord(entryID: 71, theirs.record, topicID: 18, theirs: true, move: true)
+        #expect(server.decrypt(71)?.1["_taxonomyId"]?.int == 18)
+        #expect(fields(server, 71)["smithKind"] == nil)
+        try await writer.moveChangeRecord(entryID: 72, topicID: 18)
+        #expect(server.decrypt(72)?.1["_taxonomyId"]?.int == 18)
+        #expect(EntryTags.of(fields(server, 72)) == ["change"])
+        let again = try await ChroniclesLiveSync(client: client, session: session).refresh(now: now)
+        #expect(again.legacyLeft == [SmithTopics.memories: 1, SmithTopics.changes: 0])
+        #expect(again.smithRecords.first { $0.entryID == 71 }?.misplaced == false)
+    }
+
+    // MARK: the memory store
+
+    @Test func associatingLinksEachWayAndSupersedingKeepsTheOld() {
+        var a = AboutYouStore()
+        let x = a.remember("Works in a garden studio", category: .aboutYou)
+        let y = a.remember("Prefers mornings for writing", category: .aboutYou)
+        #expect(a.associate([x.id, y.id]) == 2)
+        #expect(a.associate([x.id, y.id]) == 0)
+        #expect(a.facts.first { $0.id == x.id }?.metadata?.relatedIDs == [y.id])
+        let z = a.remember("Works from a shared office now", category: .aboutYou)
+        a.supersede(x.id, by: z.id)
+        let old = a.facts.first { $0.id == x.id }
+        #expect(old?.metadata?.state == .superseded && old?.text == "Works in a garden studio")
+        a.setTags(z.id, ["Background", "work", "background"])
+        #expect(a.facts.first { $0.id == z.id }?.tags == ["background", "work"])
+    }
+
+    @Test func searchFiltersByTagSubjectAndStateAndReadGivesWholeRecords() throws {
+        var a = AboutYouStore()
+        let walk = a.remember("Walks by the river most evenings", category: .aboutYou)
+        a.setTags(walk.id, ["routine", "walking"])
+        var mine = MemoryMetadata(); mine.subject = .companion
+        let own = a.remember("I have grown curious about river ecology", category: .smith, metadata: mine)
+        a.setTags(own.id, ["interest"])
+        var past = MemoryMetadata(); past.state = .historical
+        let gone = a.remember("Used to walk by the canal", category: .aboutYou, metadata: past)
+        a.setTags(gone.id, ["routine", "walking"])
+
+        let walking: Set<UUID> = Set(MemoryRecall.select(a, .init(tags: ["walking"])).map(\.id))
+        #expect(walking == [walk.id, gone.id])
+        #expect(MemoryRecall.select(a, .init(text: "river", subject: .companion)).map(\.id) == [own.id])
+        #expect(MemoryRecall.select(a, .init(tags: ["walking"], state: .historical)).map(\.id) == [gone.id])
+
+        a.associate([walk.id, own.id])
+        let read = try JSONValue.parse(Data(MemoryRecall.read(store: a, conversations: [], refs: [AboutYouStore.shortID(walk), "nothing-like-it"]).utf8))
+        let record = try #require(read["records"]?.array?.first)
+        #expect(record["text"]?.string == walk.text)
+        #expect(record["tags"]?.array?.compactMap(\.string) == ["routine", "walking"])
+        #expect(record["linked"]?.array?.first?["id"]?.string == AboutYouStore.shortID(own))
+        #expect(read["not_found"]?.array?.compactMap(\.string) == ["nothing-like-it"])
+    }
+
+    // MARK: the summary
+
+    @Test func theSummaryIsShownOnlyWhileItsMemoriesAreUnchanged() {
+        var a = AboutYouStore()
+        let job = a.remember("Works as a carpenter", category: .aboutYou)
+        a.setTags(job.id, ["background"])
+        let style = a.remember("Likes short replies", category: .aboutYou)
+        a.setTags(style.id, ["interaction"])
+        var cache = MemorySummary.Cache()
+        #expect(Set(cache.stale(a)) == [.background, .interaction])
+        cache.apply([.background: "Works as a carpenter.", .interaction: "Prefers short replies."], store: a)
+        #expect(cache.stale(a).isEmpty)
+        #expect(cache.current(a).map(\.section) == [.background, .interaction])
+
+        // A correction makes its section stale: no longer shown, to be written again
+        a.revise(job.id, text: "Works as a cabinetmaker")
+        #expect(cache.stale(a) == [.background])
+        #expect(cache.current(a).map(\.section) == [.interaction])
+
+        // A deletion: the section whose memories are all gone is dropped
+        a.delete(style.id)
+        cache.apply([:], store: a)
+        #expect(cache.sections[MemorySummary.Section.interaction.rawValue] == nil)
+    }
+
+    @Test func aSectionWrittenFromMemoriesThatChangedMeanwhileStaysStale() {
+        var a = AboutYouStore()
+        let job = a.remember("Works as a carpenter", category: .aboutYou)
+        a.setTags(job.id, ["background"])
+        let asked = a
+        a.revise(job.id, text: "Works as a cabinetmaker")
+        var cache = MemorySummary.Cache()
+        cache.apply([.background: "Works as a carpenter."], from: asked, now: a)
+        #expect(cache.current(a).isEmpty && cache.stale(a) == [.background])
+    }
+
+    @Test func memoriesGoToTheSectionsTheyBelongIn() {
+        func section(_ text: String, _ tags: [String], subject: MemoryMetadata.Subject? = nil, state: MemoryMetadata.State? = nil) -> MemorySummary.Section? {
+            var f = Fact(text: text, category: .aboutYou, source: .noticed, confirmed: true)
+            f.tags = tags
+            if subject != nil || state != nil { var m = MemoryMetadata(); m.subject = subject; m.state = state; f.metadata = m }
+            return MemorySummary.section(of: f)
+        }
+        #expect(section("x", ["interaction"]) == .interaction)
+        #expect(section("x", ["project", "smith"]) == .endeavors)
+        #expect(section("x", ["interest"], subject: .companion) == .companion)
+        #expect(section("x", ["preference"]) == .preferences)
+        #expect(section("x", ["idea"], state: .unresolved) == .circumstances)
+        #expect(section("x", ["preference"], state: .superseded) == nil)
+    }
+
+    @Test func theSummaryRequestHoldsOnlyTheStaleSectionsAndParsesBack() throws {
+        var a = AboutYouStore()
+        let job = a.remember("Works as a carpenter", category: .aboutYou)
+        a.setTags(job.id, ["background"])
+        let req = try #require(MemorySummary.request(a, sections: [.background], model: .sonnet, name: "Sam"))
+        #expect(req.countsRefusals == false)
+        let parsed = MemorySummary.parse(#"{"sections":[{"section":"background","text":"Works as a carpenter."},{"section":"interests","text":"Not asked."}]}"#,
+                                         asked: [.background])
+        #expect(parsed == [.background: "Works as a carpenter."])
+        #expect(MemorySummary.instructions(name: "Sam").contains("Use only information supported by the supplied memories."))
+    }
+
+    @Test func theFoundationalPromptDescribesAIMemory() {
+        #expect(PersonaPrompt.sharedInstructions.contains("You have persistent memory through the AI Memory topic in Chronicles."))
+        #expect(PersonaPrompt.sharedInstructions.contains("rather than information collection for its own sake"))
+        // The tool says how, not why
+        let description = MemoryTool { _ in "" }.description
+        #expect(description.contains("\"associate\" links related memories"))
+        #expect(!description.contains("no quota"))
+    }
+}

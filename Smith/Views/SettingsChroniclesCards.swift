@@ -85,10 +85,28 @@ struct SettingsDevicesCard: View {
 
     var body: some View {
         GlassCard(title: "Your devices") {
-            Text("Memories, letters and conversation summaries are kept in Chronicles, sealed with your Chronicles key, so every device you sign in on has the same ones.")
+            Text("Memories, conversation summaries, letters, reminders and records of plan changes are kept in Chronicles, sealed with your Chronicles key, so every device you sign in on has the same ones.")
                 .font(Theme.rounded(13)).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
-            Text("In Chronicles they're the topics \(SmithTopics.all.map { "“\($0)”" }.joined(separator: ", ")). You can read and edit them there too.")
+            Text("In Chronicles they're all in the topic “\(SmithTopics.aiMemory)”, told apart by their tags. You can search, edit and delete them there.")
                 .font(Theme.rounded(13)).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
+            let left = app.chronicles.cloud.legacyLeft.sorted { $0.key < $1.key }
+            let empty = left.filter { $0.value == 0 }.map(\.key)
+            let waiting = left.filter { $0.value > 0 }
+            let theirs = app.chronicles.cloud.legacyTheirs.filter { $0.value > 0 }.sorted { $0.key < $1.key }
+            if !theirs.isEmpty {
+                Text("Entries you wrote yourself can only be moved by you: " + theirs.map { "\($0.value) in “\($0.key)”" }.joined(separator: ", ")
+                     + ". Move them to “\(SmithTopics.aiMemory)” in Chronicles; a tag such as “letter” or “reminder” tells \(app.store.settings.name) what each one is.")
+                    .font(Theme.rounded(13)).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
+            }
+            if !waiting.isEmpty {
+                Text("Still moving to “\(SmithTopics.aiMemory)”: " + waiting.map { "\($0.value) in “\($0.key)”" }.joined(separator: ", ") + ".")
+                    .font(Theme.rounded(13)).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
+            }
+            if !empty.isEmpty {
+                Text("Empty now, so you can delete \(empty.count == 1 ? "it" : "them") in Chronicles: " + empty.map { "“\($0)”" }.joined(separator: ", ")
+                     + ". Entries you keep from AI aren't seen or moved, so check \(empty.count == 1 ? "it's" : "they're") empty there first.")
+                    .font(Theme.rounded(13)).foregroundStyle(Theme.teal).fixedSize(horizontal: false, vertical: true)
+            }
             if let p = app.chronicles.cloud.lastProblem {
                 Text("Last sync problem: \(p)").font(Theme.rounded(12)).foregroundStyle(Theme.rose)
             }

@@ -1,5 +1,7 @@
 # Smith expression and memory implementation
 
+> The memory parts below describe the design before AI Memory (December 2026). For memory as it works now, see [MEMORY.md](MEMORY.md).
+
 ## Inspected architecture
 
 The native macOS and iOS app uses SmithSettings for encrypted local configuration. SmithBrain builds a SmithContext, caches its system instructions, and sends ClaudeRequest values through ChatRunner. Anthropic receives native system blocks. OpenAI and Gemini receive translated messages through OpenAIFormat. Bedrock receives ConverseFormat instructions. ChatRunner copies a request across tool continuations.

@@ -97,13 +97,14 @@ final class SmithBrain {
 
 
     /// What goes in front of him from memory with this message: at the start of a conversation, the
-    /// opening block (his own views, how they like him to be, open threads, meaningful moments,
-    /// recent conversations); with every message, notes that share its words and haven't come up yet.
+    /// opening block (the memory summary, open threads, meaningful moments, recent conversations);
+    /// with every message, notes that share its words or meaning and haven't come up yet.
     private func memoryForTurn(message: String) -> String? {
         guard store.settings.memoryEnabled else { return nil }
         var shown = memoryShown ?? []
         var parts: [String] = []
-        if memoryShown == nil, let opening = MemoryDigest.opening(store: store.aboutYou, conversations: store.conversations) {
+        let summary = MemorySummary.contextText(store.memorySummary, store: store.aboutYou, name: CompanionName.resolved(store.settings.name))
+        if memoryShown == nil, let opening = MemoryDigest.opening(store: store.aboutYou, conversations: store.conversations, summary: summary) {
             parts.append(opening.text)
             shown.formUnion(opening.noteIDs); shown.formUnion(opening.summaryIDs)
         }
@@ -116,11 +117,6 @@ final class SmithBrain {
         return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
     }
 
-    /// What Smith remembers that matches some words (or everything, with none): for the memory tool.
-    private func recall(_ words: String) -> String {
-        guard store.settings.memoryEnabled else { return "Memory is off in Settings." }
-        return MemoryRecall.text(store: store.aboutYou, conversations: store.conversations, query: words)
-    }
 
     /// The day's overview for the screen. Building the whole context (concerns, the
     /// journal digest, what Smith knows) is slow, and the home screen redraws many
@@ -414,9 +410,9 @@ final class SmithBrain {
         }
         for rule in safety.extraRules { after += "\n\n" + rule.text }
         if SmithContext.personaSent, store.settings.memoryEnabled {
-            after += "\n\nFrom Smith's memory, when there is any: with the first message of a conversation, a short block "
-                + "of his own interests and views, how you like him to be, open threads, meaningful moments and the last few "
-                + "conversation summaries; with every message, notes that share its words and haven't come up yet. "
+            after += "\n\nFrom Smith's memory, when there is any: with the first message of a conversation, the memory "
+                + "summary, open threads, meaningful moments and the last few conversation summaries; with every message, "
+                + "memories that share its words or meaning and haven't come up yet. "
                 + "Private notes are never included. Each reply's \"What was sent\" shows exactly what went."
         }
         let web = Self.toolsOn && APIKeys.provider(store.settings).hasWebSearch
@@ -1050,7 +1046,7 @@ final class SmithBrain {
         let began = startedAt ?? conversationBegan
         // An ongoing transcript can contain erased knowledge. It must not regenerate it
         // as a summary or a newly suggested note after a deletion in that conversation.
-        guard !store.aboutYou.tombstones.contains(where: { $0.deletedAt >= began }) else { return }
+        guard !store.aboutYou.erased.contains(where: { $0.deletedAt >= began }) else { return }
         // Locked: the conversation stays where it is, in memory; nothing about it is sent anywhere
         guard store.settings.memoryEnabled, chronicles.isUnlocked else { return }
         // (The per-turn notes are Smith's own, not part of what was said)
@@ -1066,14 +1062,11 @@ final class SmithBrain {
             }
         }
         guard let result else { return }
-        guard !store.aboutYou.tombstones.contains(where: { $0.deletedAt >= began }) else { return }
-        // Facts they stated, then the companion's own views and the threads left open
-        let added = store.aboutYou.suggest(result.facts) + store.aboutYou.suggestNotes(result.notes)
-        noted.append(contentsOf: added)
-        if !messages.isEmpty { conversationNotes.formUnion(added.map(\.id)) }
+        guard !store.aboutYou.erased.contains(where: { $0.deletedAt >= began }) else { return }
+        // Only the summary: the memories themselves he formed during the conversation
         if !result.summary.isEmpty {
             // The summary records the notes of its conversation, so deleting one hides it (and only it)
-            let drewOn = Array((notes ?? conversationNotes).union(added.map(\.id)))
+            let drewOn = Array(notes ?? conversationNotes)
             // The same conversation keeps one summary, brought up to date
             if let earlier, store.conversations.contains(where: { $0.id == earlier }) {
                 store.editConversation(earlier, text: result.summary, noteIDs: drewOn)
@@ -1083,6 +1076,55 @@ final class SmithBrain {
                 if !messages.isEmpty { summaryID = s.id }
             }
         }
+        await maintainMemory()
+        await refreshMemorySummary()
+    }
+
+    /// Memory upkeep (see `MemoryMaintenance`): at most weekly, when memory changed, and only while
+    /// he learns on his own. Proposals are checked before anything changes.
+    @ObservationIgnored private var maintaining = false
+    func maintainMemory() async {
+        guard store.settings.memoryEnabled, !store.aboutYou.paused, chronicles.isUnlocked, !maintaining,
+              APIKeys.ready(store.settings), MemoryMaintenance.due(store.aboutYou) else { return }
+        maintaining = true
+        defer { maintaining = false }
+        let asked = store.aboutYou
+        guard let req = MemoryMaintenance.request(asked, model: store.settings.model, name: CompanionName.resolved(store.settings.name)) else { return }
+        let r = ChatRunner(transport: APIKeys.transport(store.settings), tools: [])
+        guard let text = try? await r.complete(req) else { return }
+        // Memory changed while it was read (a conversation, a sync): left for the next time
+        guard store.aboutYou == asked else { return }
+        let ops = MemoryMaintenance.validated(text, store: asked)
+        var about = store.aboutYou
+        MemoryMaintenance.apply(ops, to: &about)
+        store.aboutYou = about
+    }
+
+    /// Writes again the sections of the memory summary whose memories changed. Not with every
+    /// message: after a conversation's summary, and when the memory page is opened.
+    @ObservationIgnored private var summaryRefreshing = false
+    func refreshMemorySummary() async {
+        guard store.settings.memoryEnabled, chronicles.isUnlocked, !summaryRefreshing, APIKeys.ready(store.settings) else { return }
+        let stale = store.memorySummary.stale(store.aboutYou)
+        guard !stale.isEmpty else {
+            // Sections whose memories are all gone are dropped (nothing else to write)
+            var cache = store.memorySummary; cache.apply([:], store: store.aboutYou)
+            if cache != store.memorySummary { store.memorySummary = cache }
+            return
+        }
+        summaryRefreshing = true
+        defer { summaryRefreshing = false }
+        let name = CompanionName.resolved(store.settings.name)
+        let asked = store.aboutYou
+        guard let req = MemorySummary.request(asked, sections: stale, model: store.settings.model, name: name) else { return }
+        let r = ChatRunner(transport: APIKeys.transport(store.settings), tools: [])
+        guard let text = try? await r.complete(req) else { return }
+        let written = MemorySummary.parse(text, asked: stale)
+        // Written from the memories as they were when asked: a section whose memories changed
+        // meanwhile is left stale (and written next time), never stored as current
+        var cache = store.memorySummary
+        cache.apply(written, from: asked, now: store.aboutYou)
+        store.memorySummary = cache
     }
 
     // MARK: home screen
@@ -1149,69 +1191,104 @@ final class SmithBrain {
             return fact
         }
         func tag(_ f: Fact) -> String { "[\(AboutYouStore.shortID(f))]" }
-        /// Saved notes that already say much the same, said instead of saving a second copy.
-        func already(_ save: MemoryTool.Save) -> String? {
-            // "Keep it as well" is for something different that shares words, never a note saved twice
-            let distinct = save.metadata?.kinds?.contains("episodic") == true || save.metadata?.evidence == .reflection
-            let candidates = save.alsoKeep || distinct ? store.aboutYou.repeats(of: save.text) : store.aboutYou.similar(to: save.text)
+        func describe(_ f: Fact) -> String {
+            "\(tag(f)) \"\(f.text)\"" + (f.allTags.isEmpty ? "" : " (" + f.allTags.joined(separator: ", ") + ")")
+        }
+        /// Saved memories that already say much the same, said instead of saving a second copy.
+        func already(_ save: MemoryTool.Save, companion: Bool) -> String? {
+            // An event or a reflection is its own record even when it shares words with another
+            let distinct = save.tags.contains { EntryTags.same($0, "event") || EntryTags.same($0, "reflection") }
+                || save.metadata.evidence == .reflection || save.supersedes != nil
+            let candidates = distinct ? store.aboutYou.repeats(of: save.text) : store.aboutYou.similar(to: save.text)
             let same = candidates.filter { fact in
-                fact.category != .sensitive && fact.aboutSmith == save.aboutSmith
-                    && (!distinct || (fact.metadata?.occurredAt == save.metadata?.occurredAt
+                fact.category != .sensitive && fact.aboutSmith == companion && !MemoryDigest.isPast(fact)
+                    && (!distinct || (fact.metadata?.occurredAt == save.metadata.occurredAt
                         && AboutYouStore.plainTextMatches(fact.text, save.text)))
             }
             guard !same.isEmpty else { return nil }
-            return "Not saved: already in memory, much the same: "
-                + same.prefix(3).map { "\(tag($0)) \"\($0.text)\" (\($0.sectionName))" }.joined(separator: "; ") + "."
+            return "Not saved: already in memory, much the same: " + same.prefix(3).map(describe).joined(separator: "; ")
+                + ". Use update with its id to extend or change it."
         }
         switch action {
-        case .recall(let words): return recall(words)
-        case .note(let save):
-            guard validMemoryLinks(save.metadata) else { return "A linked source record is unavailable. Recall existing records first." }
-            if let same = already(save) { return same }
-            guard let fact = store.aboutYou.note(save.text, category: save.aboutSmith ? .smith : .aboutYou, section: save.section, day: today, metadata: save.metadata) else {
-                return store.aboutYou.paused ? "Learning is paused, so nothing was saved." : "Already known."
+        case .search(let query):
+            return MemoryRecall.text(store: store.aboutYou, conversations: store.conversations, query)
+        case .read(let refs):
+            return MemoryRecall.read(store: store.aboutYou, conversations: store.conversations, refs: refs)
+        case .create(let save):
+            var metadata = save.metadata
+            var related: [UUID] = []
+            for r in save.related {
+                guard let f = named(r) else { return "No memory \(r). Search for existing records first." }
+                related.append(f.id)
             }
-            noted.append(fact); conversationNotes.insert(fact.id)
-            return "Saved to memory \(tag(fact)) in \(fact.sectionName)."
-        case .remember(let save):
-            guard validMemoryLinks(save.metadata) else { return "A linked source record is unavailable. Recall existing records first." }
-            if let same = already(save) { return same }
-            let fact = store.aboutYou.remember(save.text, category: save.aboutSmith ? .smith : .aboutYou, section: save.section, metadata: save.metadata)
-            noted.append(fact); conversationNotes.insert(fact.id)
-            noteWrite()
-            return "Saved \(tag(fact)) in \(fact.sectionName)."
-        case .update(let ref, let text):
-            return memory(.revise(ref, text, MemoryMetadata()))
-        case .revise(let ref, let text, let metadata):
-            guard let f = named(ref) else { return "Nothing saved matches that." }
-            guard validMemoryLinks(metadata) else { return "A linked source record is unavailable." }
-            guard metadata.evidence != .reflection,
-                  f.metadata?.kinds?.contains("episodic") != true else {
-                return "Keep the original event. Save a new linked reflection or correction instead."
+            var replaced: Fact?
+            if let ref = save.supersedes {
+                guard let f = named(ref) else { return "No memory \(ref) to supersede. Search for existing records first." }
+                replaced = f
+                metadata.supersedesID = f.id
+                if !related.contains(f.id) { related.append(f.id) }
             }
-            if (f.metadata?.evidence == .explicit || f.source == .addedByYou || f.source == .editedByYou || f.source == .saidInChat) && metadata.evidence != .explicit {
-                return "This record is explicit information. Save an inference separately, or supply an explicit correction."
+            if !related.isEmpty { metadata.relatedIDs = related }
+            let companion = metadata.subject == .companion
+            if metadata.subject == nil { metadata.subject = .user }
+            if let same = already(save, companion: companion) { return same }
+            let category: Fact.Category = companion ? .smith : .aboutYou
+            let fact: Fact
+            if save.explicit {
+                fact = store.aboutYou.remember(save.text, category: category, metadata: metadata)
+                noteWrite()
+            } else {
+                guard let f = store.aboutYou.note(save.text, category: category, day: today, metadata: metadata) else {
+                    return store.aboutYou.paused ? "Automatic memory is off, so nothing was saved. (A memory they ask for is saved with explicit: true.)" : "Already known."
+                }
+                fact = f
+            }
+            store.aboutYou.setTags(fact.id, save.tags)
+            if let replaced { store.aboutYou.supersede(replaced.id, by: fact.id) }
+            let saved = store.aboutYou.facts.first { $0.id == fact.id } ?? fact
+            noted.append(saved); conversationNotes.insert(saved.id)
+            return "Saved \(describe(saved))." + (replaced.map { " \(tag($0)) is kept, marked superseded." } ?? "")
+        case .update(let change):
+            guard let f = named(change.ref) else { return "No memory matches \(change.ref)." }
+            let isEvent = f.tagged("event") || f.metadata?.kinds?.contains("episodic") == true
+            if change.text != nil {
+                guard change.metadata.evidence != .reflection, !isEvent else {
+                    return "Keep the original event as it is. Save the later understanding as a new memory linked to it (create with related_ids)."
+                }
+                let stated = f.metadata?.evidence == .explicit || f.source == .addedByYou || f.source == .editedByYou || f.source == .saidInChat
+                if stated && change.metadata.evidence != .explicit {
+                    return "This memory is something they said. Save an inference as a separate memory, or update with evidence explicit when they corrected it."
+                }
             }
             noteWrite()
             conversationNotes.insert(f.id)
-            let old = store.aboutYou.revise(f.id, text: text) ?? f.text
-            if let index = store.aboutYou.facts.firstIndex(where: { $0.id == f.id }) {
-                var revised = f.metadata ?? MemoryMetadata()
-                revised.evidence = metadata.evidence ?? .observed
-                if let state = metadata.state { revised.state = state }
-                store.aboutYou.facts[index].metadata = revised
+            var out: [String] = []
+            if let text = change.text {
+                let old = store.aboutYou.revise(f.id, text: text) ?? f.text
+                out.append("\"\(old)\" is now \"\(text)\"")
             }
-            return "Updated \(tag(f)): \"\(old)\" is now \"\(text)\"."
-        case .move(let ref, let section, let aboutSmith):
-            guard let f = named(ref) else { return "Nothing saved matches that." }
+            if let tags = change.tags {
+                store.aboutYou.setTags(f.id, tags)
+                out.append("tags: " + (tags.isEmpty ? "none" : tags.joined(separator: ", ")))
+            }
+            if let index = store.aboutYou.facts.firstIndex(where: { $0.id == f.id }) {
+                var revised = store.aboutYou.facts[index].metadata ?? MemoryMetadata()
+                if let e = change.metadata.evidence { revised.evidence = e; out.append("evidence: \(e.rawValue)") }
+                else if change.text != nil { revised.evidence = .observed }
+                if let s = change.metadata.state { revised.state = s; out.append("state: \(s.rawValue)") }
+                if let d = change.metadata.occurredAt { revised.occurredAt = d }
+                store.aboutYou.facts[index].metadata = revised
+                store.aboutYou.facts[index].updatedAt = Date()
+            }
+            return "Updated \(tag(f)): " + out.joined(separator: "; ") + "."
+        case .associate(let refs):
+            var ids: [UUID] = [], missing: [String] = []
+            for r in refs { if let f = named(r) { ids.append(f.id) } else { missing.append(r) } }
+            guard ids.count >= 2 else { return "Need two memories that exist to associate." + (missing.isEmpty ? "" : " Not found: " + missing.joined(separator: ", ") + ".") }
             noteWrite()
-            store.aboutYou.move(f.id, section: section, aboutSmith: aboutSmith)
-            let now = store.aboutYou.facts.first { $0.id == f.id } ?? f
-            return "\(tag(f)) \"\(f.text)\" is now in \(now.sectionName), about \(now.aboutSmith ? "you" : "them")."
-        case .renameSection(let old, let new):
-            noteWrite()
-            let n = store.aboutYou.renameSection(old, to: new)
-            return n == 0 ? "No section called \(old)." : "Renamed \(old) to \(new) (\(n) note\(n == 1 ? "" : "s"))."
+            let n = store.aboutYou.associate(ids)
+            conversationNotes.formUnion(ids)
+            return (n == 0 ? "Already linked." : "Linked \(ids.count) memories.") + (missing.isEmpty ? "" : " Not found: " + missing.joined(separator: ", ") + ".")
         case .remove(let refs):
             noteWrite()
             var gone: [String] = [], missing: [String] = []
@@ -1228,10 +1305,5 @@ final class SmithBrain {
         store.updateLocalSettings { s in for c in concernsShown { s.concerns.dismissed[c.id] = today } }
     }
 
-    private func validMemoryLinks(_ metadata: MemoryMetadata?) -> Bool {
-        let deleted = Set(store.aboutYou.tombstones.map(\.id))
-        let available = Set(store.aboutYou.facts.filter { $0.category != .sensitive && !deleted.contains($0.id) }.map(\.id))
-        return (metadata?.relatedIDs ?? []).allSatisfy { available.contains($0) }
-    }
 }
 

@@ -203,7 +203,7 @@ nonisolated enum EncryptedFile {
 
     static let personalFiles: Set<String> = ["chronicles.smith", "journal-vault.smith", "about-you.smith",
                                              "conversations.smith", "letters.smith", "smith-cloud.smith",
-                                             "reminders.smith", RequestLogStore.file]
+                                             "reminders.smith", "memory-summary.smith", RequestLogStore.file]
     private static let vaultLock = NSLock()
     nonisolated(unsafe) private static var vault: SymmetricKey?
 

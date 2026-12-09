@@ -138,7 +138,8 @@ import Testing
         #expect(result.keepFor == planUndoWindow)
         let recordID = try #require(server.created.last)
         let record = try #require(server.decrypt(recordID))
-        #expect(record.1["_taxonomyId"]?.int == 18)
+        #expect(record.1["_taxonomyId"]?.int == 18)   // AI Memory
+        #expect(EntryTags.of(record.1["_customFields"]) == ["change"])
         for part in ["Smith changed the plan: This week cleared for the shop", "Why: They asked for room to work on the launch.",
                      "Changed (6):", "What depended on it:", "Left alone:", "To undo:"] {
             #expect(record.0.contains(part), "record lacks: \(part)")

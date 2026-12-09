@@ -198,23 +198,34 @@ import Testing
         let box = Box()
         let tool = MemoryTool { action in
             switch action {
+            case .search(let q): box.last = "search \(q.text) \(q.tags) \(q.subject?.rawValue ?? "-") \(q.state?.rawValue ?? "-")"
+            case .read(let ids): box.last = "read \(ids)"
+            case .create(let save):
+                box.last = "create \(save.text) \(save.tags) \(save.metadata.subject?.rawValue ?? "-") \(save.metadata.evidence?.rawValue ?? "-") \(save.explicit) \(save.supersedes ?? "-") \(save.related)"
+            case .update(let c): box.last = "update \(c.ref) \(c.text ?? "-") \(c.tags.map { "\($0)" } ?? "-") \(c.metadata.state?.rawValue ?? "-")"
+            case .associate(let ids): box.last = "associate \(ids)"
             case .remove(let ids): box.last = "remove \(ids)"
-            case .move(let r, let s, let me): box.last = "move \(r) \(s ?? "-") \(me.map { "\($0)" } ?? "-")"
-            case .renameSection(let o, let n): box.last = "rename \(o) \(n)"
-            case .note(let save): box.last = "note \(save.text) \(save.aboutSmith) \(save.section ?? "-") \(save.alsoKeep)"
-            default: box.last = "other"
             }
             return "ok"
         }
-        _ = try await tool.run(["action": "remove", "ids": ["a1b2c3d4", "e5f6a7b8"]])
+        _ = try await tool.run(["operation": "remove", "ids": ["a1b2c3d4", "e5f6a7b8"]])
         #expect(box.last == "remove [\"a1b2c3d4\", \"e5f6a7b8\"]")
-        _ = try await tool.run(["action": "move", "fact": "a1b2c3d4", "section": "Music", "about": "me"])
-        #expect(box.last == "move a1b2c3d4 Music true")
-        _ = try await tool.run(["action": "rename_section", "fact": "Music", "new_text": "Sound"])
-        #expect(box.last == "rename Music Sound")
-        _ = try await tool.run(["action": "note", "fact": "I like rain", "about": "me", "section": "Weather", "also_keep": true])
-        #expect(box.last == "note I like rain true Weather true")
-        #expect(try await tool.run(["action": "update", "fact": "a1b2c3d4"]) == "No new_text given.")
+        _ = try await tool.run(["operation": "search", "query": "rain", "tags": ["Weather", "weather"], "subject": "companion"])
+        #expect(box.last == "search rain [\"weather\"] companion -")
+        _ = try await tool.run(["operation": "read", "ids": ["a1b2c3d4"]])
+        #expect(box.last == "read [\"a1b2c3d4\"]")
+        _ = try await tool.run(["operation": "create", "content": "I like rain", "subject": "companion", "tags": ["preference"],
+                                "supersedes": "e5f6a7b8", "related_ids": ["a1b2c3d4"]])
+        #expect(box.last == "create I like rain [\"preference\"] companion observed false e5f6a7b8 [\"a1b2c3d4\"]")
+        _ = try await tool.run(["operation": "create", "content": "Call me Alex", "explicit": true])
+        #expect(box.last == "create Call me Alex [] - explicit true - []")
+        _ = try await tool.run(["operation": "update", "ids": ["a1b2c3d4"], "state": "historical"])
+        #expect(box.last == "update a1b2c3d4 - - historical")
+        _ = try await tool.run(["operation": "associate", "ids": ["a1b2c3d4", "e5f6a7b8"]])
+        #expect(box.last == "associate [\"a1b2c3d4\", \"e5f6a7b8\"]")
+        #expect(try await tool.run(["operation": "update", "ids": ["a1b2c3d4"]]) == "Nothing to change given.")
+        #expect(try await tool.run(["operation": "associate", "ids": ["a1b2c3d4"]]) == "Give two or more ids to associate.")
+        #expect(try await tool.run(["operation": "create"]) == "No content given.")
     }
 }
 

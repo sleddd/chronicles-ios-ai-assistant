@@ -145,9 +145,10 @@ import Testing
     }
 
     @Test func wrapUpParsing() {
-        let r = WrapUp.parse(#"{"summary":"Talked about the launch.","facts":[{"text":"Loves Sunday hikes","category":"likes"},{"text":"x","category":"bogus"}]}"#)
-        #expect(r?.summary == "Talked about the launch.")
-        #expect(r?.facts.map(\.text) == ["Loves Sunday hikes"])
+        // Only the summary: anything else the model sends back is ignored
+        let r = WrapUp.parse(#"{"summary":" Talked about the launch. ","facts":[{"text":"Loves Sunday hikes","category":"likes"}]}"#)
+        #expect(r == WrapUpResult(summary: "Talked about the launch."))
+        #expect(WrapUp.parse("not json") == nil)
         let t = WrapUp.transcript([["role": "user", "content": "hi"],
                                    ["role": "assistant", "content": [["type": "thinking", "thinking": "secret"], ["type": "text", "text": "Hello."]]]])
         #expect(t == "Them: hi\nSam: Hello.")

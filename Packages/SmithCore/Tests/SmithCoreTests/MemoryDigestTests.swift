@@ -85,17 +85,11 @@ import Testing
         #expect(c.noteIDs == [id])
     }
 
-    @Test func wrapUpKeepsOwnViewsAndThreadsTagged() throws {
-        let r = try #require(WrapUp.parse(#"{"summary":"Talked about bridges.","facts":[],"own":["I like suspension bridges best"],"threads":["Unfinished: which bridge to sketch"]}"#))
-        var a = AboutYouStore()
-        let added = a.suggestNotes(r.notes)
-        #expect(added.count == 2)
-        let own = try #require(added.first { $0.aboutSmith })
-        #expect(own.metadata?.evidence == .explicit && own.metadata?.kinds == ["autobiographical"])
-        let thread = try #require(added.first { !$0.aboutSmith })
-        #expect(thread.metadata?.state == .unresolved && thread.sectionName == "Unfinished threads")
-        // Said again in other words: not saved twice
-        #expect(a.suggestNotes(r.notes).isEmpty)
+    @Test func wrapUpOnlySummarizes() throws {
+        let r = try #require(WrapUp.parse(#"{"summary":"Talked about bridges; left open which one to sketch."}"#))
+        #expect(r.summary == "Talked about bridges; left open which one to sketch.")
+        // The schema asks for the summary alone: memories are formed during the conversation
+        #expect(WrapUp.schema["properties"]?.object?.keys.sorted() == ["summary"])
         #expect(WrapUp.instructions(name: "Alex").contains("AI companion, Alex"))
         #expect(!WrapUp.instructions(name: "Alex").contains("assistant"))
     }

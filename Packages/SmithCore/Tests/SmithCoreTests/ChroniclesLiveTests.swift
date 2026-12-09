@@ -102,7 +102,7 @@ final class FakeChronicles: ChroniclesTransport, @unchecked Sendable {
             entries[id] = .object(row); created.append(id)
             return HTTPResponse(status: 201, body: .object(row))
         case ("GET", "/api/topics"):
-            let names = [1: "Task", 2: "Journal", 3: "Meals", 4: "Medication", 5: "Habits", 6: "Therapy notes", 7: "Idea", 8: "Events", 9: "Priorities", 11: "Wins", 12: "Shopping list", 13: "Exercise Routine", 14: "Exercise", 15: "Media", 16: "Goal", 17: "Milestone", 18: "Smith changes", 19: "Recipe"]
+            let names = [1: "Task", 2: "Journal", 3: "Meals", 4: "Medication", 5: "Habits", 6: "Therapy notes", 7: "Idea", 8: "Events", 9: "Priorities", 11: "Wins", 12: "Shopping list", 13: "Exercise Routine", 14: "Exercise", 15: "Media", 16: "Goal", 17: "Milestone", 18: "AI Memory", 19: "Recipe", 20: "Smith memories", 21: "Smith changes"]
             return HTTPResponse(status: 200, body: .array(try names.sorted { $0.key < $1.key }.map { id, name in
                 let s = try ChroniclesCrypto.sealRecord(kind: "topic", id: String(id), record: ["name": .string(name), "icon": .null], key: mk)
                 return ["id": .number(Double(id)), "payload": .string(s.payload), "iv": .string(s.iv), "color": .null]

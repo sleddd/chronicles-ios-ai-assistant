@@ -3,7 +3,7 @@ import Foundation
 /// What Smith has in front of him from memory, without looking it up: a short block at the start
 /// of a conversation (his own interests and views, how they like him to be, open threads,
 /// meaningful moments, recent conversations) and, with each message, the notes that share its
-/// words. Local selection only: no index, no embeddings, no other service.
+/// words or are close to it in meaning. Local selection only: no index, no other service.
 public enum MemoryDigest {
     /// Notes Smith may use now: not private, not deleted, not built on something deleted.
     static func available(_ store: AboutYouStore) -> [Fact] {
@@ -19,8 +19,9 @@ public enum MemoryDigest {
     /// them is deleted (`SummaryLinks` adds a deleted note it resembles to it). An older summary,
     /// recording none, is hidden once anything was deleted after it.
     public static func visibleSummaries(_ summaries: [ConversationSummary], store: AboutYouStore) -> [ConversationSummary] {
-        let deleted = Set(store.tombstones.map(\.id))
-        let lastDeletion = store.tombstones.map(\.deletedAt).max()
+        let erased = store.erased
+        let deleted = Set(erased.map(\.id))
+        let lastDeletion = erased.map(\.deletedAt).max()
         return summaries.filter { s in
             if let ids = s.noteIDs { return deleted.isDisjoint(with: ids) }
             return lastDeletion == nil || s.updatedAt > lastDeletion!
@@ -32,7 +33,10 @@ public enum MemoryDigest {
         + "Ids are for the memory tool."
 
     /// The block for the start of a conversation, and the ids of what it holds.
-    public static func opening(store: AboutYouStore, conversations: [ConversationSummary],
+    /// `summary`: the memory summary (`MemorySummary.contextText`). With it, the summary stands
+    /// for what it covers (their background, how they like you to be, your own interests) and
+    /// only open threads, meaningful moments and recent conversations are added, as records.
+    public static func opening(store: AboutYouStore, conversations: [ConversationSummary], summary: String? = nil,
                                maxCharacters: Int = 4000) -> (text: String, noteIDs: Set<UUID>, summaryIDs: Set<UUID>)? {
         let notes = available(store).filter { !isPast($0) || isOpen($0) }
         func ranked(_ list: [Fact]) -> [Fact] {
@@ -47,9 +51,10 @@ public enum MemoryDigest {
             used.formUnion(picked.map(\.id))
             return Array(picked)
         }
+        let summarized = summary != nil
         let groups: [(String, [Fact])] = [
-            ("Your own interests, views and ideas", take(notes.filter { $0.aboutSmith && !isPast($0) }, 12)),
-            ("How they like you to be", take(notes.filter { $0.category == .style && !isPast($0) }, 8)),
+            ("Your own interests, views and ideas", summarized ? [] : take(notes.filter { $0.aboutSmith && !isPast($0) }, 12)),
+            ("How they like you to be", summarized ? [] : take(notes.filter { ($0.category == .style || $0.tagged("interaction")) && !isPast($0) }, 8)),
             ("Open threads and intentions", take(notes.filter(isOpen), 6)),
             ("Meaningful moments and things to know", take(notes.filter { $0.metadata?.significance == .meaningful && !isPast($0) }, 8)),
         ]
@@ -57,6 +62,11 @@ public enum MemoryDigest {
 
         var remaining = maxCharacters
         var lines: [String] = []
+        if let summary {
+            let clipped = String(summary.prefix(remaining / 2))
+            remaining -= clipped.count
+            lines.append("Your memory summary (search memory for detail):\n" + clipped)
+        }
         var noteIDs = Set<UUID>()
         for (title, facts) in groups where !facts.isEmpty && remaining > 0 {
             var section: [String] = []
@@ -93,9 +103,12 @@ public enum MemoryDigest {
         }
         let notes = available(store)
         let byID = Dictionary(notes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        // Close in meaning though sharing no words: counted as one specific shared word. Only for a
+        // message with something to go on; a few words ("the blue one") are too vague
+        let close = words.count < 3 ? [] : Set(MemorySemantics.close(to: message, among: notes.filter { !excluding.contains($0.id) }.map { ($0.id, $0.text) }, limit: 3))
         var scored: [(fact: Fact, score: Int)] = []
         for f in notes where !excluding.contains(f.id) {
-            guard let n = relevant(f.text + " " + f.sectionName) else { continue }
+            guard let n = relevant(f.text + " " + f.allTags.joined(separator: " ")) ?? (close.contains(f.id) ? 1 : nil) else { continue }
             let bonus = (f.metadata?.significance == .meaningful ? 3 : 0) + (isPast(f) ? 0 : 2)
             scored.append((f, n * 10 + bonus))
         }
@@ -127,7 +140,7 @@ public enum MemoryDigest {
     }
 
     /// No longer current: replaced, or kept as history.
-    static func isPast(_ f: Fact) -> Bool { f.metadata?.state == .superseded || f.metadata?.state == .historical }
+    public static func isPast(_ f: Fact) -> Bool { f.metadata?.state == .superseded || f.metadata?.state == .historical }
     /// Something unfinished: an open question, a plan, something to come back to.
     static func isOpen(_ f: Fact) -> Bool {
         f.metadata?.state == .unresolved || (f.metadata?.kinds?.contains("prospective") == true && !isPast(f))
@@ -135,7 +148,7 @@ public enum MemoryDigest {
 
     static func describe(_ f: Fact) -> String {
         let day = String(ISO8601DateFormatter().string(from: f.metadata?.occurredAt ?? f.createdAt).prefix(10))
-        var tags = [f.sectionName, day]
+        var tags = f.allTags.prefix(4).map { $0 } + [day]
         if let e = f.metadata?.evidence, e == .inferred || e == .reflection { tags.append(e.rawValue) }
         if let s = f.metadata?.state, s != .active { tags.append(s.rawValue) }
         return "[\(AboutYouStore.shortID(f))] " + String(f.text.prefix(300)) + " (" + tags.joined(separator: ", ") + ")"

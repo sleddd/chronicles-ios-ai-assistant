@@ -431,7 +431,7 @@ final class ChroniclesConnection {
             for id in r.removedJournalIDs { merged[id] = nil }
             store.replaceChronicles(r.snapshot, journal: merged.values.sorted { $0.day < $1.day })
             // Memories, letters and summaries: the same on every device
-            await cloud.synced(remote: r.smithRecords, topics: r.smithTopicIDs)
+            await cloud.synced(remote: r.smithRecords, topics: r.smithTopicIDs, legacyChanges: r.legacyChanges, legacyLeft: r.legacyLeft)
             lastSync = Date()
             lastError = nil
             rekeying = false

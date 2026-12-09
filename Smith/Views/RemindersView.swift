@@ -87,7 +87,7 @@ struct RemindersView: View {
                         .buttonStyle(.tap).font(Theme.rounded(12, .medium)).foregroundStyle(Theme.dim)
                 }
             }
-            Text("Kept in Chronicles, in the topic “\(SmithTopics.reminders)”. One with a day notifies you on this device (at \(Reminder.defaultTime) when it has no time).")
+            Text("Kept in Chronicles, in the topic “\(SmithTopics.aiMemory)”, tagged “\(MemoryTags.reminder)”. One with a day notifies you on this device (at \(Reminder.defaultTime) when it has no time).")
                 .font(Theme.rounded(11)).foregroundStyle(Theme.faint).fixedSize(horizontal: false, vertical: true).padding(.top, 18)
         }
     }

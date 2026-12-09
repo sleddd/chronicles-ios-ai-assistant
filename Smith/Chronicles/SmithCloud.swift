@@ -2,9 +2,10 @@ import Foundation
 import Observation
 import SmithCore
 
-/// Keeps Smith's memories, letters and conversation summaries in Chronicles,
-/// so every device has the same ones. They're ordinary Chronicles entries in
-/// Smith's three topics, sealed with the account's key like the journal.
+/// Keeps Smith's memories, letters, conversation summaries and reminders in Chronicles,
+/// so every device has the same ones. They're ordinary Chronicles entries in one
+/// topic, AI Memory, told apart by their tags and sealed with the account's key like
+/// the journal. What's still in Smith's old topics is moved there.
 ///
 /// After every Chronicles sync, and a moment after anything changes here, it
 /// compares Chronicles, this device and what both agreed on last time
@@ -28,6 +29,14 @@ final class SmithCloud {
     private var remoteKnown = false
     /// A newer copy from Chronicles that arrived while a pass was under way.
     private var queued: (remote: [RemoteSmithRecord], topics: [String: Int])?
+    /// Plan-change records still in the old "Smith changes" topic.
+    private var legacyChanges: [Int] = []
+    /// Entries still in each of Smith's old topics, as of the last sync (for Settings). A topic
+    /// at 0 is empty: they can delete it in Chronicles.
+    private(set) var legacyLeft: [String: Int] = [:]
+    /// Entries they wrote themselves in an old topic that Chronicles won't let Smith move: they
+    /// move them to AI Memory in Chronicles.
+    private(set) var legacyTheirs: [String: Int] = [:]
     private var running = false
     private var again = false
     private var pending: Task<Void, Never>?
@@ -64,8 +73,10 @@ final class SmithCloud {
     }
 
     /// After a Chronicles sync: what Chronicles has now.
-    func synced(remote: [RemoteSmithRecord], topics: [String: Int]) async {
+    func synced(remote: [RemoteSmithRecord], topics: [String: Int], legacyChanges: [Int] = [], legacyLeft: [String: Int] = [:]) async {
         remoteKnown = true
+        self.legacyChanges = legacyChanges
+        self.legacyLeft = legacyLeft
         if running { queued = (remote, topics); again = true; return }
         await reconcile(remote: remote, topics: topics)
     }
@@ -79,12 +90,12 @@ final class SmithCloud {
         pending?.cancel(); pending = nil
         epoch += 1
         state = State(); lastRemote = []; topicIDs = [:]
-        remoteKnown = false; queued = nil
+        remoteKnown = false; queued = nil; legacyChanges = []; legacyLeft = [:]; legacyTheirs = [:]
     }
 
     func signedOut() {
         lastRemote = []; topicIDs = [:]
-        remoteKnown = false; queued = nil
+        remoteKnown = false; queued = nil; legacyChanges = []; legacyLeft = [:]; legacyTheirs = [:]
         state = State(); stateLoaded = false
         epoch += 1
         pending?.cancel(); pending = nil
@@ -131,15 +142,16 @@ final class SmithCloud {
             problem = "One you wrote in Chronicles can only be changed there, so it’s back as it was."
         }
 
-        // A topic is made the first time something needs to go in it
-        func topicID(for record: SmithRecord) async -> Int? {
-            if let id = topicIDs[record.topic] { return id }
+        // AI Memory is made the first time something needs to go in it
+        func aiMemoryTopic() async -> Int? {
+            if let id = topicIDs[SmithTopics.aiMemory] { return id }
             do {
-                let id = try await writer.createTopic(named: record.topic, taken: await takenTopicIDs().union(topicIDs.values))
-                topicIDs[record.topic] = id
+                let id = try await writer.createTopic(named: SmithTopics.aiMemory, taken: await takenTopicIDs().union(topicIDs.values))
+                topicIDs[SmithTopics.aiMemory] = id
                 return id
             } catch { problem = error.localizedDescription; return nil }
         }
+        func topicID(for record: SmithRecord) async -> Int? { await aiMemoryTopic() }
 
         for rec in plan.create {
             guard let topic = await topicID(for: rec) else { continue }
@@ -180,13 +192,31 @@ final class SmithCloud {
             base[r.record.id] = state.base[r.record.id] ?? r.record.fingerprint
         }
 
-        // Smith's letters still in the old "Letters" topic move to "Smith letters" (once each)
+        // What's still in Smith's old topics (and its letters in the old "Letters") moves to AI
+        // Memory, once each. One they wrote themselves stays theirs; it only changes topic.
         let touched = Set(plan.update.map(\.entryID)).union(deleted)
-        for r in remote where r.misplaced && r.owned && !touched.contains(r.entryID) {
+        var moved: [String: Int] = [:]
+        var theirsLeft: [String: Int] = [:]
+        for r in remote where r.misplaced && !touched.contains(r.entryID) {
             guard let topic = await topicID(for: r.record) else { break }
-            do { try await writer.updateSmithRecord(entryID: r.entryID, r.record, topicID: topic) }
-            catch { problem = error.localizedDescription }   // still read where it is; tried again next time
+            do {
+                try await writer.updateSmithRecord(entryID: r.entryID, r.record, topicID: topic, theirs: !r.owned, move: true)
+                if let name = r.oldTopic { moved[name, default: 0] += 1 }
+            } catch ChroniclesError.refused where !r.owned {
+                // Theirs, and only they can move it: Settings says so (not a sync problem)
+                if let name = r.oldTopic { theirsLeft[name, default: 0] += 1 }
+            } catch { problem = error.localizedDescription }   // still read where it is; tried again next time
         }
+        legacyTheirs = theirsLeft
+        let changesTopic = legacyChanges.isEmpty ? nil : await aiMemoryTopic()
+        if let topic = changesTopic {
+            for entryID in legacyChanges {
+                do { try await writer.moveChangeRecord(entryID: entryID, topicID: topic); moved[SmithTopics.changes, default: 0] += 1 }
+                catch { problem = error.localizedDescription }
+            }
+            legacyChanges = []
+        }
+        for (name, n) in moved { if let left = legacyLeft[name] { legacyLeft[name] = max(0, left - n) } }
 
         // Erased or signed out while this was under way: nothing from it is applied
         guard epoch == self.epoch else { return }

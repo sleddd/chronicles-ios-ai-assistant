@@ -55,7 +55,9 @@ struct SettingsView: View {
         let store = app.store
         let s = store.settings
         GlassCard(title: "Memory and concerns") {
-            Toggle("Remember conversations as summaries", isOn: store.setting(\.memoryEnabled))
+            Toggle("Memory", isOn: store.setting(\.memoryEnabled))
+            Button("See what \(s.name) remembers") { app.page = .me }
+                .buttonStyle(.tap).foregroundStyle(Theme.violet).font(Theme.rounded(13, .medium))
             Text("\(s.name) may mention a concern at most once a week:").font(Theme.rounded(13)).foregroundStyle(Theme.dim)
             ForEach(Concern.Area.allCases, id: \.self) { area in
                 Toggle(area.label, isOn: Binding(get: { !s.concerns.disabledAreas.contains(area) },

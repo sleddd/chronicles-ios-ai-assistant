@@ -451,6 +451,11 @@ public actor ChroniclesLiveSync {
         public var smithRecords: [RemoteSmithRecord] = []
         /// Smith's topics that exist, by name.
         public var smithTopicIDs: [String: Int] = [:]
+        /// Plan-change records still in the old "Smith changes" topic, to move to AI Memory.
+        public var legacyChanges: [Int] = []
+        /// How many entries are still in each of Smith's old topics (only those that exist).
+        /// One at 0 is empty and can be deleted in Chronicles.
+        public var legacyLeft: [String: Int] = [:]
         /// The sealed "Don't share with AI" choices now believed, for the app to keep.
         public var sealedPrivacy: JSONValue?
         public var aiConfigRev: Double = 0
@@ -640,16 +645,25 @@ public actor ChroniclesLiveSync {
         result.aiConfigRev = aiConfigRev
         let smithTopic = Dictionary(result.smithTopicIDs.map { ($0.value, $0.key) }, uniquingKeysWith: { a, _ in a })
         let legacyLetters = Set(topicNames.filter { sealedTopicIDs.contains($0.key) && SmithTopics.isLegacyLetters($0.value) }.keys)
+        for (name, _) in result.smithTopicIDs where SmithTopics.isLegacy(name) { result.legacyLeft[name] = 0 }
+        for e in entries.values {
+            guard let t = ExportParser.topicNumber(e.metadata), let name = smithTopic[t], SmithTopics.isLegacy(name) else { continue }
+            result.legacyLeft[name, default: 0] += 1
+            if name == SmithTopics.changes { result.legacyChanges.append(e.id) }
+        }
         result.smithRecords = entries.values.compactMap { e -> (Date, RemoteSmithRecord)? in
             guard let t = ExportParser.topicNumber(e.metadata) else { return nil }
             // In the old "Letters" topic only what Smith itself made is Smith's; the rest is the person's own
-            let misplaced = smithTopic[t] == nil && legacyLetters.contains(t)
+            let inLetters = smithTopic[t] == nil && legacyLetters.contains(t)
                 && e.metadata["_customFields"]?["smithKind"]?.string == "letter"
-            guard let topic = smithTopic[t] ?? (misplaced ? SmithTopics.letters : nil) else { return nil }
+            guard let topic = smithTopic[t] ?? (inLetters ? SmithTopics.letters : nil) else { return nil }
+            // Anything still in one of Smith's old topics moves to AI Memory
+            let misplaced = inLetters || SmithTopics.isLegacy(topic)
             let updated = SmithRecord.date(.string(e.updatedAt)) ?? SmithRecord.date(.string(e.createdAt)) ?? .distantPast
             guard let rec = SmithRecord.from(content: e.content, metadata: e.metadata, topic: topic, entryID: e.id, updatedAt: updated) else { return nil }
             let owned = e.metadata["_customFields"]?["smithKind"]?.string != nil
-            return (updated, RemoteSmithRecord(entryID: e.id, record: rec, owned: owned, misplaced: misplaced))
+            return (updated, RemoteSmithRecord(entryID: e.id, record: rec, owned: owned, misplaced: misplaced,
+                                                oldTopic: misplaced ? (inLetters ? SmithTopics.legacyLetters : topic) : nil))
         }.sorted { $0.0 > $1.0 }.map(\.1)
         return result
     }

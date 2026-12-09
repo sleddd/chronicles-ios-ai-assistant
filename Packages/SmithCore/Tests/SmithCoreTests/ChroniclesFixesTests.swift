@@ -419,9 +419,14 @@ import Testing
         let fact = Fact(id: id, text: "Likes green tea", category: .aboutYou, source: .addedByYou, confirmed: true, at: now)
         try await ChroniclesWriter(client: client, session: session).updateSmithRecord(entryID: 60, .fact(fact), topicID: 7)
         let cf = fields(server, 60)
-        #expect(cf["tags"]?.array?.compactMap(\.string) == ["keep"])
+        // An untagged older note keeps the tags on the entry and adds the one for its kind
+        #expect(cf["tags"]?.array?.compactMap(\.string) == ["keep", "background"])
         #expect(cf["confirmed"]?.bool == true && cf["smithId"]?.string == id.uuidString)
         #expect(server.decrypt(60)?.0 == "<p>Likes green tea</p>")
+        // A note with tags of its own: they are its tags (a tag removed in Smith goes)
+        var tagged = fact; tagged.tags = ["preference", "tea"]
+        try await ChroniclesWriter(client: client, session: session).updateSmithRecord(entryID: 60, .fact(tagged), topicID: 7)
+        #expect(fields(server, 60)["tags"]?.array?.compactMap(\.string) == ["preference", "tea"])
     }
 
     @Test func namesFromAFileAreCapped() throws {

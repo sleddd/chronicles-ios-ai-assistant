@@ -24,6 +24,10 @@ final class SmithStore {
     }
     private(set) var conversations: [ConversationSummary] = []
     private(set) var conversationTombstones: [Tombstone] = []
+    /// The memory summary as last written (derived from `aboutYou`; see `MemorySummary`).
+    var memorySummary = MemorySummary.Cache() {
+        didSet { if memorySummary != oldValue { save(memorySummary, "memory-summary.smith") } }
+    }
     private(set) var letters: [Letter] = []
     private(set) var letterTombstones: [Tombstone] = []
     /// Kept in Chronicles ("Smith reminders"); this is the device's copy.
@@ -119,6 +123,7 @@ final class SmithStore {
         conversations = convs?.items ?? []; conversationTombstones = convs?.tombstones ?? []
         letters = lets?.items ?? []; letterTombstones = lets?.tombstones ?? []
         reminders = rems ?? []
+        memorySummary = EncryptedFile.read(MemorySummary.Cache.self, "memory-summary.smith") ?? MemorySummary.Cache()
         aboutYou.keepAll()
         RequestLogStore.open()
     }
@@ -148,6 +153,7 @@ final class SmithStore {
         letters = []; letterTombstones = []
         // The list leaves memory; notifications already set still arrive while Smith is locked
         reminders = []
+        memorySummary = MemorySummary.Cache()
         RequestLogStore.close()
         smithRecordsUnreadable = false
     }
@@ -221,7 +227,8 @@ final class SmithStore {
     /// Notes deleted since `old` (here, or on another device): the summaries that resemble one
     /// are linked to it, so they stay out of what Smith sees while it is deleted.
     private func linkSummaries(toDeletedSince old: AboutYouStore) {
-        let marked = Set(aboutYou.tombstones.map(\.id))
+        // A duplicate merged into another isn't gone from memory: its summaries stay as they are
+        let marked = Set(aboutYou.erased.map(\.id))
         let present = Set(aboutYou.facts.map(\.id))
         let gone = old.facts.filter { marked.contains($0.id) && !present.contains($0.id) }
         guard !gone.isEmpty else { return }
@@ -346,10 +353,11 @@ final class SmithStore {
         defer { applyingFromChronicles = false }
         snapshot = nil; journal = []; aboutYou = AboutYouStore(); conversations = []; letters = []
         conversationTombstones = []; letterTombstones = []; reminders = []; settings = SmithSettings()
+        memorySummary = MemorySummary.Cache()
         onRemindersChanged?()
         // Last, so the saves the lines above trigger don't put files back
         for f in ["chronicles.smith", "journal-vault.smith", "about-you.smith", "conversations.smith", "letters.smith",
-                  "reminders.smith", "settings.smith", "smith-cloud.smith"] {
+                  "reminders.smith", "settings.smith", "smith-cloud.smith", "memory-summary.smith"] {
             EncryptedFile.delete(f)
         }
         RequestLogStore.erase()

@@ -1,16 +1,26 @@
 import Foundation
 
 // Smith's own data lives in Chronicles as ordinary entries, end-to-end
-// encrypted like everything else, in three topics Smith creates:
-// "Smith memories" (what Smith knows, and the "don't learn" markers),
-// "Smith letters", and "Smith conversations" (summaries). Every device reads and
-// writes the same entries, so the Mac and the iPad always agree.
+// encrypted like everything else, in one topic Smith creates: "AI Memory".
+// Memories, conversation summaries, letters, reminders and the records of plan
+// changes all live there, told apart by their tags (and `smithKind`). Every device
+// reads and writes the same entries, so the Mac and the iPad always agree.
 // Entries Smith made carry `smithKind` and `smithId`; ones the person adds in
 // Chronicles themselves are read too (they're the person's to edit there).
 
 public enum SmithTopics {
+    /// The one topic: everything Smith keeps.
+    public static let aiMemory = "AI Memory"
+
+    // The topics Smith used before AI Memory. Read only so what's in them moves to AI Memory;
+    // nothing new goes in them, and once empty the person deletes them in Chronicles.
     public static let memories = "Smith memories"
     public static let letters = "Smith letters"
+    public static let conversations = "Smith conversations"
+    /// The record of each plan Smith changed: what, why, what depended on it, what was left alone.
+    public static let changes = "Smith changes"
+    public static let reminders = "Smith reminders"
+    public static let legacy = [memories, letters, conversations, changes, reminders]
     /// What the letters topic was first called. Too ordinary a name: a "Letters" topic
     /// of the person's own would have been read as Smith's. Only entries Smith itself
     /// made there (they carry `smithKind`) are still read, and they are moved across.
@@ -19,17 +29,66 @@ public enum SmithTopics {
     public static func isLegacyLetters(_ name: String?) -> Bool {
         name?.trimmingCharacters(in: .whitespaces).lowercased() == legacyLetters.lowercased()
     }
-    public static let conversations = "Smith conversations"
-    /// The record of each plan Smith changed: what, why, what depended on it, what was left alone.
-    /// Plain entries to read in Chronicles; Smith doesn't read them back.
-    public static let changes = "Smith changes"
-    public static let reminders = "Smith reminders"
-    public static let all = [memories, letters, conversations, changes, reminders]
+
+    /// Every topic name Smith treats as its own: AI Memory, then the old ones.
+    public static let all = [aiMemory] + legacy
 
     /// Which of Smith's topics this is, if any.
     public static func which(_ name: String?) -> String? {
         guard let n = name?.trimmingCharacters(in: .whitespaces).lowercased() else { return nil }
         return all.first { $0.lowercased() == n }
+    }
+
+    public static func isLegacy(_ name: String?) -> Bool { which(name).map { $0 != aiMemory } ?? false }
+}
+
+/// The tags that say what kind of record an AI Memory entry is. Sam adds tags of his own
+/// (subjects, people, projects) alongside them.
+public enum MemoryTags {
+    // Generated records
+    public static let conversation = "conversation"
+    public static let summary = "summary"
+    public static let transcript = "transcript"
+    public static let letter = "letter"
+    public static let change = "change"
+    public static let reminder = "reminder"
+
+    /// Foundational classifications for memories, with what each means (shown to the model).
+    public static let foundational: [(tag: String, meaning: String)] = [
+        ("background", "personal and professional history"),
+        ("personality", "characteristics and dispositions"),
+        ("values", "principles and perspectives"),
+        ("interest", "intellectual or recreational interests"),
+        ("preference", "likes and dislikes"),
+        ("interaction", "how they like conversation to go: tone, words, boundaries"),
+        ("event", "experiences and incidents"),
+        ("project", "projects and endeavors"),
+        ("conversation", "conversational continuity"),
+        ("idea", "concepts and intellectual explorations"),
+        ("reflection", "developed understanding"),
+        ("relationship", "shared experiences and familiarity"),
+    ]
+
+    /// The tags that mark a record as something other than a memory.
+    static let recordKinds = [letter, reminder, change]
+
+    /// A memory's tags as kept: tidy, each once, at most as many as an entry holds.
+    public static func clean(_ tags: [String]) -> [String] {
+        tags.reduce(into: [String]()) { out, t in out = EntryTags.adding(t.lowercased(), to: out) }
+    }
+
+    /// A tag for a note saved before tags: from the kind of note it was.
+    static func from(_ category: Fact.Category) -> String? {
+        switch category {
+        case .aboutYou: "background"
+        case .people: "people"
+        case .likes, .dislikes: "preference"
+        case .routines: "routine"
+        case .style: "interaction"
+        case .updates: "event"
+        case .sensitive: "private"
+        case .smith: nil
+        }
     }
 }
 
@@ -51,12 +110,17 @@ public enum SmithRecord: Equatable, Sendable {
         }
     }
 
-    public var topic: String {
+    /// Every record lives in AI Memory; its tags say what it is.
+    public var topic: String { SmithTopics.aiMemory }
+
+    /// The tags written on the entry: what kind of record it is, and a memory's own tags.
+    public var tags: [String] {
         switch self {
-        case .fact, .dontLearn: SmithTopics.memories
-        case .letter: SmithTopics.letters
-        case .conversation: SmithTopics.conversations
-        case .reminder: SmithTopics.reminders
+        case .fact(let f): f.allTags
+        case .dontLearn: []
+        case .letter: [MemoryTags.letter]
+        case .conversation: [MemoryTags.conversation, MemoryTags.summary]
+        case .reminder: [MemoryTags.reminder]
         }
     }
 
@@ -98,11 +162,14 @@ public enum SmithRecord: Equatable, Sendable {
     /// Every custom-field key `entryFields()` can write, for any kind. When one of Smith's
     /// entries is saved again these are replaced; any other field on the entry stays.
     static let fieldKeys: Set<String> = ["smithKind", "smithId", "category", "section", "source", "confirmed", "createdAt", "lastSeen",
-                                         "date", "yourMessage", "favorite", "day", "time", "done", "memoryMetadata", "memoryRevisions", "noteIds"]
+                                         "date", "yourMessage", "favorite", "day", "time", "done", "memoryMetadata", "memoryRevisions", "noteIds",
+                                         "tags"]
 
     /// Everything but the text, kept in the entry's custom fields.
     func entryFields() -> [String: JSONValue] {
         var cf: [String: JSONValue] = ["smithKind": .string(kind), "smithId": .string(id.uuidString)]
+        // Chronicles' own tags, so the entries can be filtered by them there
+        if !tags.isEmpty { cf["tags"] = .array(tags.map { .string($0) }) }
         switch self {
         case .fact(let f):
             cf["category"] = .string(f.category.rawValue)
@@ -161,10 +228,20 @@ public enum SmithRecord: Equatable, Sendable {
         guard !text.isEmpty else { return nil }
         let id = cf["smithId"]?.string.flatMap(UUID.init(uuidString:)) ?? UUID.fromEntry(entryID)
         let created = date(cf["createdAt"]) ?? updatedAt
+        let tags = EntryTags.of(cf)
+        func tagged(_ t: String) -> Bool { tags.contains { EntryTags.same($0, t) } }
         // Smith's change records are for reading in Chronicles; they are not kept on the device
-        if topic == SmithTopics.changes { return nil }
-        let byTopic = topic == SmithTopics.letters ? "letter" : topic == SmithTopics.conversations ? "conversation"
-            : topic == SmithTopics.reminders ? "reminder" : "fact"
+        if topic == SmithTopics.changes || cf["smithKind"]?.string == "planChange" || tagged(MemoryTags.change) { return nil }
+        // An entry they wrote themselves: in AI Memory its tags say what it is; in an old topic, the topic
+        let byTopic: String = switch topic {
+        case SmithTopics.letters: "letter"
+        case SmithTopics.conversations: "conversation"
+        case SmithTopics.reminders: "reminder"
+        case SmithTopics.aiMemory:
+            tagged(MemoryTags.letter) ? "letter" : tagged(MemoryTags.reminder) ? "reminder"
+                : tagged(MemoryTags.conversation) && tagged(MemoryTags.summary) ? "conversation" : "fact"
+        default: "fact"
+        }
         switch cf["smithKind"]?.string ?? byTopic {
         case "reminder":
             // One line, as a reminder is; one they wrote in Chronicles themselves has only its words
@@ -197,6 +274,9 @@ public enum SmithRecord: Equatable, Sendable {
             if let data = try? cf["memoryRevisions"]?.encoded() {
                 f.revisions = try? JSONDecoder().decode([MemoryRevision].self, from: data)
             }
+            // Its tags as they are in Chronicles, where they may have been changed. Ones that are
+            // only what an untagged older note is given (see `allTags`) leave it untagged
+            if cf["tags"] != nil, MemoryTags.clean(tags) != f.allTags { f.tags = MemoryTags.clean(tags) }
             return .fact(f)
         }
     }
@@ -220,10 +300,12 @@ public struct RemoteSmithRecord: Equatable, Sendable {
     public var record: SmithRecord
     /// Made by Smith (so Smith may edit or delete it); otherwise the person's own.
     public var owned: Bool
-    /// One of Smith's letters still in the old "Letters" topic, to be moved to "Smith letters".
+    /// Still in one of Smith's old topics (or its letters in the old "Letters"), to be moved to AI Memory.
     public var misplaced = false
-    public init(entryID: Int, record: SmithRecord, owned: Bool, misplaced: Bool = false) {
-        self.entryID = entryID; self.record = record; self.owned = owned; self.misplaced = misplaced
+    /// The old topic it's in, when misplaced.
+    public var oldTopic: String? = nil
+    public init(entryID: Int, record: SmithRecord, owned: Bool, misplaced: Bool = false, oldTopic: String? = nil) {
+        self.entryID = entryID; self.record = record; self.owned = owned; self.misplaced = misplaced; self.oldTopic = oldTopic
     }
 }
 

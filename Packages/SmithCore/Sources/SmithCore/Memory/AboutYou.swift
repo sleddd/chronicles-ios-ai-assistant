@@ -29,11 +29,25 @@ public struct Fact: Codable, Equatable, Sendable, Identifiable {
     public var section: String? = nil
     public var metadata: MemoryMetadata? = nil
     public var revisions: [MemoryRevision]? = nil
+    /// Its tags (Chronicles' own): what kind of memory it is and what it's about.
+    /// nil on notes saved before tags (`allTags` works one out from the kind of note).
+    public var tags: [String]? = nil
 
     /// Whom it is about: Smith himself, or them.
-    public var aboutSmith: Bool { category == .smith }
+    public var aboutSmith: Bool { category == .smith || metadata?.subject == .companion }
     /// The section it shows under.
     public var sectionName: String { section.flatMap { $0.isEmpty ? nil : $0 } ?? category.label }
+
+    /// The tags it carries: its own, or for a note from before tags, one from its kind and section.
+    public var allTags: [String] {
+        if let tags, !tags.isEmpty { return tags }
+        var out: [String] = []
+        if let t = MemoryTags.from(category) { out.append(t) }
+        if let s = section, !s.isEmpty { out = EntryTags.adding(s.lowercased(), to: out) }
+        return out
+    }
+
+    public func tagged(_ tag: String) -> Bool { allTags.contains { EntryTags.same($0, tag) } }
 
     public init(id: UUID = UUID(), text: String, category: Category, source: Source, confirmed: Bool, at: Date = Date()) {
         self.id = id; self.text = text; self.category = category; self.source = source; self.confirmed = confirmed
@@ -69,6 +83,17 @@ public struct AboutYouStore: Codable, Equatable, Sendable {
     public var tombstones: [Tombstone] = []
     public var paused = false
     public var shareWithHenry = false
+    /// When memory upkeep last ran (see `MemoryMaintenance`).
+    public var lastMaintained: Date? = nil
+    /// What the last upkeep changed, in words (for the memory page).
+    public var lastMaintenance: [String]? = nil
+
+    /// Deletions that took something out of memory: every deletion but a duplicate merged into
+    /// a memory that is kept (on any device; the merge is recorded on the kept one).
+    public var erased: [Tombstone] {
+        let merged = Set(facts.flatMap { $0.metadata?.mergedIDs ?? [] })
+        return merged.isEmpty ? tombstones : tombstones.filter { !merged.contains($0.id) }
+    }
     public init() {}
 
     public static let maxInContext = 40
@@ -223,6 +248,43 @@ public struct AboutYouStore: Codable, Equatable, Sendable {
     public mutating func keepAll() {
         guard facts.contains(where: { !$0.confirmed }) else { return }
         for i in facts.indices { facts[i].confirmed = true }
+    }
+
+    /// A memory's tags, replaced.
+    public mutating func setTags(_ id: UUID, _ tags: [String], at: Date = Date()) {
+        guard let i = facts.firstIndex(where: { $0.id == id }) else { return }
+        facts[i].tags = MemoryTags.clean(tags)
+        facts[i].updatedAt = at
+    }
+
+    /// Links memories to one another (each to every other), keeping the links they had.
+    /// Returns how many links were new.
+    @discardableResult
+    public mutating func associate(_ ids: [UUID], at: Date = Date()) -> Int {
+        var added = 0
+        for id in ids {
+            guard let i = facts.firstIndex(where: { $0.id == id }) else { continue }
+            var metadata = facts[i].metadata ?? MemoryMetadata()
+            var related = metadata.relatedIDs ?? []
+            for other in ids where other != id && !related.contains(other) { related.append(other); added += 1 }
+            guard related != (metadata.relatedIDs ?? []) else { continue }
+            metadata.relatedIDs = related
+            facts[i].metadata = metadata
+            facts[i].updatedAt = at
+        }
+        return added
+    }
+
+    /// A memory no longer current: kept as it was, marked superseded by `by`.
+    public mutating func supersede(_ id: UUID, by newer: UUID, at: Date = Date()) {
+        guard let i = facts.firstIndex(where: { $0.id == id }) else { return }
+        var metadata = facts[i].metadata ?? MemoryMetadata()
+        metadata.state = .superseded
+        var related = metadata.relatedIDs ?? []
+        if !related.contains(newer) { related.append(newer) }
+        metadata.relatedIDs = related
+        facts[i].metadata = metadata
+        facts[i].updatedAt = at
     }
 
     /// Smith moving a note: to another section, and/or to being about himself or about them.

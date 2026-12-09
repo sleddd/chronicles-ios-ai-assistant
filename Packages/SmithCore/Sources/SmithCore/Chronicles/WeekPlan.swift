@@ -9,7 +9,7 @@ import Foundation
 //    Smith keeps no copy of the plan.
 // 2. A plan is one change: checked whole before anything is saved, applied
 //    together, taken back together.
-// 3. Every plan leaves a record in Chronicles ("Smith changes"): what changed,
+// 3. Every plan leaves a record in Chronicles (AI Memory, tagged "change"): what changed,
 //    why, what depended on it, what was left alone and how to undo it.
 
 /// Where something stands, in Chronicles' own terms.
@@ -229,7 +229,7 @@ public struct ApplyPlanTool: LocalTool {
     public var changesData: Bool { true }
     public var name: String { "apply_plan" }
     public var description: String {
-        "Change several things in their plan as ONE change: move or reschedule tasks, change their priority or where they stand, move events, and update the roadmap (a goal's or milestone's status and dates). Everything is checked first; if any item can't be done, nothing is changed. Applied together, undone together with undo_change, and recorded in Chronicles (topic \"Smith changes\") with what changed, why, what depended on it and what was left alone. With explicit=false nothing is saved and the plan comes back as text."
+        "Change several things in their plan as ONE change: move or reschedule tasks, change their priority or where they stand, move events, and update the roadmap (a goal's or milestone's status and dates). Everything is checked first; if any item can't be done, nothing is changed. Applied together, undone together with undo_change, and recorded in Chronicles (topic \"AI Memory\", tagged \"change\") with what changed, why, what depended on it and what was left alone. With explicit=false nothing is saved and the plan comes back as text."
     }
     public var inputSchema: JSONValue {
         ["type": "object", "properties": [
@@ -339,7 +339,7 @@ public struct ApplyPlanTool: LocalTool {
         let record = ChroniclesShapes.html((head + text + [howTo]).joined(separator: "\n"))
         var recorded = false
         if let topic = await changesTopic(writer) {
-            let meta: JSONValue = ["_taxonomyId": .number(Double(topic)), "_customFields": ["smithKind": "planChange"]]
+            let meta: JSONValue = ["_taxonomyId": .number(Double(topic)), "_customFields": ["smithKind": "planChange", "tags": [.string(MemoryTags.change)]]]
             if let id = try? await writer.createEntry(content: record, metadata: meta, owned: true, now: ctx.now()) {
                 recorded = true
                 let undone = ChroniclesShapes.html((["UNDONE. Smith put all of this back as it was."] + head + text).joined(separator: "\n"))
@@ -351,16 +351,16 @@ public struct ApplyPlanTool: LocalTool {
         let summary = "Changed the plan: \(title) (\(steps.count) \(steps.count == 1 ? "item" : "items"))."
         await ctx.didWrite(WriteResult(summary: summary, undo: .all(undos), keepFor: planUndoWindow))
         return ([summary] + text + [
-            recorded ? "Recorded in Chronicles under \"\(SmithTopics.changes)\"." : "The record couldn't be saved in Chronicles; the changes themselves are saved.",
+            recorded ? "Recorded in Chronicles under \"\(SmithTopics.aiMemory)\", tagged \"\(MemoryTags.change)\"." : "The record couldn't be saved in Chronicles; the changes themselves are saved.",
             "One undo takes all of it back (undo_change), while Smith stays unlocked.",
         ]).joined(separator: "\n")
     }
 
-    /// "Smith changes", made the first time a plan needs it.
+    /// AI Memory, where the record goes (tagged "change"), made the first time anything needs it.
     func changesTopic(_ writer: ChroniclesWriter) async -> Int? {
         // Kept from AI: no record is written there (the changes themselves are still saved)
-        if let id = await ctx.topicID([SmithTopics.changes]) { return await ctx.isKeptFromAI(topic: id) ? nil : id }
-        return try? await writer.createTopic(named: SmithTopics.changes, taken: await ctx.takenTopicIDs())
+        if let id = await ctx.topicID([SmithTopics.aiMemory]) { return await ctx.isKeptFromAI(topic: id) ? nil : id }
+        return try? await writer.createTopic(named: SmithTopics.aiMemory, taken: await ctx.takenTopicIDs())
     }
 
     struct Problem: Error { var text: String }

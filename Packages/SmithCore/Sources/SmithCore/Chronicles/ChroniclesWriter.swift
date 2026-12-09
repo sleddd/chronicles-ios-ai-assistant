@@ -162,22 +162,45 @@ public struct ChroniclesWriter: Sendable {
     }
 
     /// `theirs`: an entry the person wrote in Chronicles. Its text and Smith's fields are
-    /// updated; everything else on it (its topic, its own fields) stays, and it stays theirs.
-    public func updateSmithRecord(entryID: Int, _ record: SmithRecord, topicID: Int, theirs: Bool = false) async throws {
+    /// updated; everything else on it (its own fields) stays, and it stays theirs. Its topic
+    /// stays too, unless `move`: then it goes to `topicID` (from one of Smith's old topics).
+    public func updateSmithRecord(entryID: Int, _ record: SmithRecord, topicID: Int, theirs: Bool = false, move: Bool = false) async throws {
         let e = record.entry(topicID: topicID)
         _ = try await updateEntry(id: entryID) { content, meta in
+            let before = EntryTags.of(meta["_customFields"])
+            // A memory with tags of its own: those are its tags (read from here, changed by Smith or
+            // by them). Anything else (an older untagged note, a letter, summary or reminder) only
+            // adds what it needs alongside the tags already on the entry
+            let tags = { () -> [String] in
+                if case .fact(let f) = record, f.tags != nil { return record.tags }
+                return record.tags.reduce(before) { EntryTags.adding($1, to: $0) }
+            }()
             if theirs {
                 if SmithRecord.text(fromHTML: content) != record.text { content = e.content }
                 var cf = meta["_customFields"]?.object ?? [:]
                 for (k, v) in e.metadata["_customFields"]?.object ?? [:] where k != "smithKind" && k != "smithId" { cf[k] = v }
+                cf["tags"] = tags.isEmpty ? nil : .array(tags.map { .string($0) })
                 meta["_customFields"] = .object(cf)
+                if move { meta["_taxonomyId"] = .number(Double(topicID)) }
                 return
             }
             content = e.content
-            // Keep whatever else Chronicles stored on the entry (tags they added, say); replace Smith's fields
+            // Keep whatever else Chronicles stored on the entry; replace Smith's fields
             meta["_taxonomyId"] = .number(Double(topicID))
             var cf = (meta["_customFields"]?.object ?? [:]).filter { !SmithRecord.fieldKeys.contains($0.key) }
             for (k, v) in e.metadata["_customFields"]?.object ?? [:] { cf[k] = v }
+            cf["tags"] = tags.isEmpty ? nil : .array(tags.map { .string($0) })
+            meta["_customFields"] = .object(cf)
+        }
+    }
+
+    /// A record of a plan change, from the old "Smith changes" topic to AI Memory, tagged as one.
+    public func moveChangeRecord(entryID: Int, topicID: Int) async throws {
+        _ = try await updateEntry(id: entryID) { _, meta in
+            meta["_taxonomyId"] = .number(Double(topicID))
+            var cf = meta["_customFields"]?.object ?? [:]
+            if cf["smithKind"] == nil { cf["smithKind"] = "planChange" }
+            cf["tags"] = .array(EntryTags.adding(MemoryTags.change, to: EntryTags.of(meta["_customFields"])).map { .string($0) })
             meta["_customFields"] = .object(cf)
         }
     }

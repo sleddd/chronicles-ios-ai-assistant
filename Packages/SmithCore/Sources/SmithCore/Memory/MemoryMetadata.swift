@@ -15,6 +15,9 @@ public struct MemoryMetadata: Codable, Equatable, Sendable {
     public var state: State?
     public var relatedIDs: [UUID]?
     public var supersedesID: UUID?
+    /// Memories merged into this one as duplicates (by memory upkeep). Their deletion isn't a
+    /// correction: what they said lives on here.
+    public var mergedIDs: [UUID]?
     public init() {}
 }
 

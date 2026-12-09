@@ -1,105 +1,82 @@
 import SwiftUI
 import SmithCore
 
-/// Me: everything Smith knows about you, to view, edit, confirm, add or delete.
+/// Me: what Smith remembers and understands, as a summary written from his memories.
+/// The memories themselves are in Chronicles (AI Memory), to search, edit and delete there.
 struct AboutYouView: View {
     @Environment(AppModel.self) private var app
-    @State private var search = ""
-    @State private var editing: Fact?
-    @State private var adding = false
-    @State private var undo: Fact?
     @State private var confirmClear = false
-    @State private var editingSummary: ConversationSummary?
+    @State private var refreshing = false
 
     var body: some View {
         @Bindable var store = app.store
         let name = store.settings.name
-        GlassSheet(title: "About you") {
-            SearchPill(text: $search, prompt: "Search what \(name) knows")
-            HStack {
-                Button { adding = true } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "plus").foregroundStyle(Theme.teal)
-                        Text("Add something about me").foregroundStyle(Theme.text)
-                    }
-                    .font(Theme.rounded(14, .medium)).padding(.horizontal, 16).frame(height: 38)
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(.white.opacity(0.13)))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.tap)
-                Spacer()
-                Toggle("Learning", isOn: Binding(get: { !store.aboutYou.paused }, set: { store.aboutYou.paused = !$0 }))
+        let current = store.memorySummary.current(store.aboutYou)
+        let stale = store.memorySummary.stale(store.aboutYou)
+        GlassSheet(title: "Memory") {
+            Text("What \(name) remembers and understands about you.")
+                .font(Theme.rounded(14)).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 18) {
+                Toggle("Memory", isOn: store.setting(\.memoryEnabled))
                     .toggleStyle(.switch).font(Theme.rounded(12)).fixedSize()
+                Toggle("Learn on its own", isOn: Binding(get: { !store.aboutYou.paused }, set: { store.aboutYou.paused = !$0 }))
+                    .toggleStyle(.switch).font(Theme.rounded(12)).fixedSize()
+                    .disabled(!store.settings.memoryEnabled)
+                    .help("Off: \(name) only remembers what you ask him to.")
+                Spacer()
             }
             .padding(.top, 10)
 
-            // In the sections Smith keeps them in: about you first, then his own
-            let shown = store.aboutYou.facts.filter { search.isEmpty || $0.text.localizedCaseInsensitiveContains(search) }
-            ForEach([false, true], id: \.self) { his in
-                let mine = shown.filter { $0.aboutSmith == his }
-                let sections = Array(Set(mine.map(\.sectionName))).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
-                ForEach(sections, id: \.self) { section in
-                    SectionLabel(his ? "\(name)'s own · \(section)" : section)
-                    VStack(spacing: 24) { ForEach(mine.filter { $0.sectionName == section }) { f in factRow(f) } }
-                }
+            if !store.settings.memoryEnabled {
+                Text("Memory is off: \(name) doesn't remember anything new or bring up what he remembers.")
+                    .font(Theme.rounded(13)).foregroundStyle(Theme.dim).padding(.top, 8)
             }
-            if store.aboutYou.facts.isEmpty {
-                Text("Nothing yet. \(name) learns from what you say, and you can add things yourself.")
+
+            ForEach(current, id: \.section) { item in
+                SectionLabel(item.section.title(name: name))
+                Text(item.text).font(Theme.rounded(14)).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+            }
+            if current.isEmpty && stale.isEmpty {
+                Text("Nothing yet. \(name) remembers what comes up as you talk, and anything you ask him to.")
                     .foregroundStyle(Theme.dim).font(Theme.rounded(14)).padding(.top, 16)
             }
 
-            SectionLabel("Conversations")
-            if store.conversations.isEmpty { Text("No conversation summaries yet.").foregroundStyle(Theme.dim).font(Theme.rounded(13)) }
-            // Built as they scroll into view: the summaries are never pruned
-            LazyVStack(spacing: 24) {
-                ForEach(store.conversations.reversed()) { c in
-                    GlassCard {
-                        HStack { Caption(Day.short(c.day), size: 8.5); Spacer()
-                            Button("Edit") { editingSummary = c }.buttonStyle(.tap).foregroundStyle(Theme.violet)
-                            Button { store.deleteConversation(c.id) } label: { Image(systemName: "trash") }.buttonStyle(.tap).foregroundStyle(Theme.dim)
-                                .help("Delete this summary").accessibilityLabel("Delete this summary")
-                        }.font(Theme.rounded(12, .medium))
-                        Text(c.text).font(Theme.rounded(14))
-                    }
+            HStack {
+                if refreshing {
+                    Caption("Updating the summary…", size: 9, color: Theme.faint)
+                } else if !stale.isEmpty {
+                    Caption("\(stale.count) section\(stale.count == 1 ? "" : "s") to update", size: 9, color: Theme.faint)
+                    Button("Update now") { refresh() }.buttonStyle(.tap).foregroundStyle(Theme.violet).font(Theme.rounded(12, .medium))
+                } else if let at = store.memorySummary.updatedAt(store.aboutYou) {
+                    Caption("Updated \(at.formatted(date: .abbreviated, time: .shortened))", size: 9, color: Theme.faint)
                 }
+                Spacer()
             }
+            .padding(.top, 14)
+
+            if let at = store.aboutYou.lastMaintained, let changes = store.aboutYou.lastMaintenance {
+                Caption("Tidied \(at.formatted(date: .abbreviated, time: .omitted)): " + (changes.isEmpty ? "nothing needed changing." : changes.joined(separator: " ")),
+                        size: 9, color: Theme.faint)
+                    .padding(.top, 4)
+            }
+
+            SectionLabel("Manage memories in Chronicles")
+            Text("Every memory, conversation summary, letter and reminder is an entry in the Chronicles topic “\(SmithTopics.aiMemory)”, with its tags, dates and links. Search, edit, retag or delete them there; \(name) and this summary follow. You can also just tell \(name) to remember, correct or forget something.")
+                .font(Theme.rounded(13)).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
 
             Button("Clear everything") { confirmClear = true }.buttonStyle(.tap).foregroundStyle(Theme.rose).font(Theme.rounded(13, .medium)).padding(.top, 24)
         }
-        .overlay(alignment: .bottom) {
-            if let u = undo {
-                HStack { Text("Deleted"); Button("Undo") { store.aboutYou.undoDelete(u); undo = nil }.foregroundStyle(Theme.violet) }
-                    .font(Theme.rounded(13, .medium)).padding(.horizontal, 16).padding(.vertical, 10)
-                    .background(.ultraThinMaterial, in: Capsule()).padding(.bottom, 20)
-                    .task(id: u.id) { try? await Task.sleep(for: .seconds(5)); if undo?.id == u.id { undo = nil } }
-            }
-        }
-        .sheet(item: $editing) { FactEditor(fact: $0).environment(\.pageClose, nil) }
-        .sheet(isPresented: $adding) { FactEditor(fact: nil).environment(\.pageClose, nil) }
-        .sheet(item: $editingSummary) { s in SummaryEditor(summary: s).environment(\.pageClose, nil) }
-        .alert("Clear everything \(store.settings.name) knows about you?", isPresented: $confirmClear) {
-            Button("Clear", role: .destructive) { store.aboutYou.clearAll(); store.clearConversations() }
+        .task { if !stale.isEmpty { refresh() } }
+        .alert("Clear everything \(name) remembers?", isPresented: $confirmClear) {
+            Button("Clear", role: .destructive) { store.aboutYou.clearAll(); store.clearConversations(); store.memorySummary = MemorySummary.Cache() }
             Button("Cancel", role: .cancel) {}
-        } message: { Text("This deletes every fact and conversation summary on this device and, after the next sync, on the other.") }
+        } message: { Text("This deletes every memory and conversation summary on this device and, after the next sync, in Chronicles. Letters and reminders stay.") }
     }
 
-    private func factRow(_ f: Fact) -> some View {
-        @Bindable var store = app.store
-        return HStack(alignment: .top, spacing: 10) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(f.text).font(Theme.rounded(14, .regular)).lineSpacing(3)
-                Caption("\(f.sourceLabel), \(f.updatedAt.formatted(.dateTime.day().month(.abbreviated)))", size: 8, color: Theme.faint)
-            }
-            Spacer()
-            Button { editing = f } label: { Image(systemName: "pencil") }.buttonStyle(.tap).foregroundStyle(Theme.dim)
-                .help("Edit").accessibilityLabel("Edit")
-            Button { undo = store.aboutYou.delete(f.id) } label: { Image(systemName: "trash") }.buttonStyle(.tap).foregroundStyle(Theme.dim)
-                .help("Delete").accessibilityLabel("Delete")
-        }
-        .padding(.horizontal, 20).padding(.vertical, 16)
-        .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .background(.ultraThinMaterial.opacity(0.5), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
-            .stroke(.white.opacity(0.09)))
+    private func refresh() {
+        guard !refreshing else { return }
+        refreshing = true
+        Task { await app.brain.refreshMemorySummary(); refreshing = false }
     }
 }
