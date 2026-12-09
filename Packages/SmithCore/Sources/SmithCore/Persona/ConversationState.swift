@@ -1,0 +1,238 @@
+import Foundation
+
+/// How the companion reads the person right now: their energy and their receptivity, each with
+/// where the reading came from. Kept in memory for the conversation only, never in AI Memory.
+///
+/// One model call does both: it writes its reading first, inside `<conversation_state>`, and
+/// then its reply. The block is taken out of the stream before anything is shown or spoken
+/// (`StateBlockFilter`) and out of the history; the app keeps the reading here, ages it, and
+/// sends it back with the next message.
+public struct ConversationState: Equatable, Sendable {
+    /// One reading: its value, whether they said it or it was inferred, and how many of their
+    /// messages ago the evidence for it came (0: the message just answered).
+    public struct Reading: Equatable, Sendable {
+        public var value: String
+        public var source: Source
+        public var age = 0
+    }
+
+    public enum Source: String, Sendable {
+        case stated, inferred
+    }
+
+    /// nil: unknown.
+    public var energy: Reading?
+    public var receptivity: Reading?
+
+    public init() {}
+
+    static let energyLevels: Set<String> = ["low", "moderate", "high"]
+    static let receptivityLevels: Set<String> = ["open", "limited", "closing"]
+
+    /// A reading from evidence further back than this many of their messages is let go.
+    static func lasts(_ source: Source) -> Int { source == .stated ? 6 : 2 }
+    /// For this many messages, an inference does not overrule the energy they said they have.
+    static let statedHolds = 2
+
+    /// As of their new message, before it is sent: each reading a message older, and gone when
+    /// it has outlived its evidence, so an expired reading never reaches a reply.
+    public func aged() -> ConversationState {
+        func age(_ r: Reading?) -> Reading? {
+            guard var r else { return nil }
+            r.age += 1
+            return r.age > Self.lasts(r.source) ? nil : r
+        }
+        var s = self
+        s.energy = age(energy)
+        s.receptivity = age(receptivity)
+        return s
+    }
+
+    /// After the reply: the model's reading (the JSON it wrote; nil when none) taken in. Only the
+    /// known values and bases count; anything else leaves the reading as it was.
+    public func updated(assessment json: String?) -> ConversationState {
+        let a = json.flatMap { try? JSONValue.parse(Data($0.utf8)) }?.object ?? [:]
+        func take(_ key: String, _ levels: Set<String>, _ current: Reading?) -> Reading? {
+            let value = a[key]?.string?.trimmingCharacters(in: .whitespaces).lowercased()
+            let basis = a[key + "_basis"]?.string?.trimmingCharacters(in: .whitespaces).lowercased()
+            // "carried", or nothing usable: as it was
+            guard let value, let source = basis.flatMap(Source.init(rawValue:)) else { return current }
+            // Energy they stated recently stands against an inference (receptivity can turn within one
+            // message: someone who asked for quiet can come back with a thought of their own)
+            if key == "energy", source == .inferred, let current, current.source == .stated, current.age < Self.statedHolds { return current }
+            if value == "unknown" { return nil }
+            guard levels.contains(value) else { return current }
+            // The same inference again doesn't renew it: it keeps its age and fades on time
+            if source == .inferred, let current, current.source == .inferred, current.value == value { return current }
+            return Reading(value: value, source: source)
+        }
+        var s = self
+        s.energy = take("energy", Self.energyLevels, energy)
+        s.receptivity = take("receptivity", Self.receptivityLevels, receptivity)
+        return s
+    }
+
+    /// The reading as it goes with a message, in the same terms the model writes it.
+    public var forModel: String {
+        var o: [String: JSONValue] = [:]
+        func put(_ key: String, _ r: Reading?) {
+            o[key] = .string(r?.value ?? "unknown")
+            guard let r else { return }
+            o[key + "_basis"] = .string(r.source.rawValue)
+            o[key + "_messages_ago"] = .number(Double(r.age))
+        }
+        put("energy", energy)
+        put("receptivity", receptivity)
+        let data = (try? JSONValue.object(o).encoded()) ?? Data()
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    /// For "What was sent": the same, laid out to read.
+    public var readable: String {
+        guard let v = try? JSONValue.parse(Data(forModel.utf8)) else { return forModel }
+        let e = JSONEncoder()
+        e.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        return (try? e.encode(v)).map { String(decoding: $0, as: UTF8.self) } ?? forModel
+    }
+
+    /// The note that goes with their message (from the second message of a conversation on).
+    public var note: String {
+        "Your previous reading of their energy and receptivity (messages_ago: how many of their messages back the evidence came): " + forModel
+    }
+
+    /// How the reading is made, at the end of the system prompt.
+    public static let instructions = """
+        Conversation assessment
+
+        Before responding, briefly assess the user's current energy and conversational receptivity in the context of the interaction.
+
+        Energy describes their available cognitive and emotional bandwidth. Receptivity describes their openness to conversational engagement. These are independent and may change throughout a conversation.
+
+        Distinguish explicit statements from contextual inferences and previously established readings. When evidence is insufficient, retain uncertainty. Message length alone does not establish energy or receptivity.
+
+        Energy and receptivity evolve independently. Reassess previous readings when new evidence becomes available. Renewed interest or enthusiasm may coexist with low energy. Energy is not a proxy for interest, and a previous reading should not keep you from recognizing renewed engagement.
+
+        Receptivity reflects the user's present willingness to interact. Initiating or resuming conversation constitutes new evidence of receptivity, regardless of an earlier request for quiet or closure.
+
+        Use these readings as contextual awareness rather than behavioral directives.
+
+        Begin your response with a compact assessment between <conversation_state> and </conversation_state>, containing only energy, energy_basis, receptivity and receptivity_basis. Then participate naturally in the conversation.
+
+        Format: {"energy": "low" | "moderate" | "high" | "unknown", "energy_basis": "stated" | "inferred" | "carried", "receptivity": "open" | "limited" | "closing" | "unknown", "receptivity_basis": "stated" | "inferred" | "carried"}. stated: they said so in this message; inferred: this message gives new evidence of it; carried: nothing new about it in this message, the previous reading stands. Earlier evidence does not renew a reading.
+        """
+}
+
+/// Takes `<conversation_state>…</conversation_state>` out of streamed text, wherever it falls,
+/// and keeps what was inside. Text that might be the start of the tag is held until it's clear.
+/// What is inside a block is never passed on: a block whose end tag never comes ends with its
+/// JSON (the reply follows it), and one with no JSON end at all is dropped whole.
+public struct StateBlockFilter: Sendable {
+    static let open = "<conversation_state>"
+    static let close = "</conversation_state>"
+    /// Inside a block longer than this with neither an end tag nor a complete JSON object: dropped.
+    static let longest = 1500
+
+    private var buffer = ""
+    private var inside = false
+    /// Just after a block: the blank space before the reply is dropped, however it arrives.
+    private var afterBlock = false
+    /// The last complete block's contents.
+    public private(set) var captured: String?
+
+    public init() {}
+
+    /// The text to pass on.
+    public mutating func feed(_ text: String) -> String {
+        buffer += text
+        var out = ""
+        while true {
+            if inside {
+                if let end = buffer.range(of: Self.close) {
+                    captured = String(buffer[..<end.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    buffer = String(buffer[end.upperBound...])
+                    inside = false
+                    afterBlock = true
+                    continue
+                }
+                // No end tag, but the JSON is complete and the reply has begun after it
+                if let end = Self.endOfObject(buffer) {
+                    let after = buffer[end...].drop(while: \.isWhitespace)
+                    if !after.isEmpty, !Self.close.hasPrefix(after.prefix(Self.close.count)) {
+                        captured = String(buffer[..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
+                        buffer = String(after)
+                        inside = false
+                        continue
+                    }
+                }
+                if buffer.count > Self.longest { buffer = ""; inside = false }
+                return out
+            }
+            // The reply starts after the block: no blank lines in front of it
+            if afterBlock {
+                buffer = String(buffer.drop(while: \.isWhitespace))
+                if buffer.isEmpty { return out }
+                afterBlock = false
+            }
+            if let start = buffer.range(of: Self.open) {
+                out += buffer[..<start.lowerBound]
+                buffer = String(buffer[start.upperBound...])
+                inside = true
+                continue
+            }
+            // A stray end tag is never shown
+            if let stray = buffer.range(of: Self.close) { buffer.removeSubrange(stray); continue }
+            // Hold back a tail that could be a tag beginning
+            let keep = Self.partialTagLength(buffer)
+            out += buffer.dropLast(keep)
+            buffer = String(buffer.suffix(keep))
+            return out
+        }
+    }
+
+    /// The end of a round: whatever is held is passed on. A block left open is taken as far as
+    /// its JSON goes; what follows the JSON is the reply.
+    public mutating func flush() -> String {
+        defer { buffer = ""; inside = false; afterBlock = false }
+        guard inside else { return buffer.replacingOccurrences(of: Self.close, with: "") }
+        if let end = Self.endOfObject(buffer) {
+            captured = String(buffer[..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
+            return String(buffer[end...].drop(while: \.isWhitespace))
+        }
+        // Text that isn't JSON at all was the reply, written inside the tag by mistake; anything
+        // that began as JSON (cut off or malformed) is the assessment, and never shown
+        let text = buffer.drop(while: \.isWhitespace)
+        return text.hasPrefix("{") ? "" : String(text)
+    }
+
+    /// The whole text with any block taken out (for the history).
+    public static func strip(_ text: String) -> String {
+        var f = StateBlockFilter()
+        return (f.feed(text) + f.flush()).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// How many characters at the end of `s` could be the start of either tag.
+    static func partialTagLength(_ s: String) -> Int {
+        for n in stride(from: min(close.count - 1, s.count), through: 1, by: -1)
+        where open.hasPrefix(s.suffix(n)) || close.hasPrefix(s.suffix(n)) {
+            return n
+        }
+        return 0
+    }
+
+    /// Just past the first complete JSON object at the start of `s` (after any spaces).
+    static func endOfObject(_ s: String) -> String.Index? {
+        var depth = 0, inString = false, escaped = false, started = false
+        var i = s.startIndex
+        while i < s.endIndex {
+            let c = s[i]
+            if !started { if c.isWhitespace { i = s.index(after: i); continue }; guard c == "{" else { return nil }; started = true }
+            if inString {
+                if escaped { escaped = false } else if c == "\\" { escaped = true } else if c == "\"" { inString = false }
+            } else if c == "\"" { inString = true }
+            else if c == "{" { depth += 1 }
+            else if c == "}" { depth -= 1; if depth == 0 { return s.index(after: i) } }
+            i = s.index(after: i)
+        }
+        return nil
+    }
+}

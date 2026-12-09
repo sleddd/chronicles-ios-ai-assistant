@@ -55,8 +55,12 @@ public struct SmithContext: Sendable {
         // are kept, not sent; `personaSent` brings them back.
         let companionName = CompanionName.resolved(name)
         guard Self.personaSent else {
-            var sections = [identity, Self.toolAccess]
+            var sections = [identity]
+            if Self.participationOn { sections.append(Self.participation) }
+            sections.append(Self.toolAccess)
             if memoryEnabled { sections.append(Self.memoryFoundation) }
+            // Last: how the app gets its reading of them, apart from how to take part
+            if Self.assessmentOn { sections.append(ConversationState.instructions) }
             return [SystemBlock(sections.joined(separator: "\n\n"))]
         }
         // Start with shared conversation guidance, then use the selected persona's card as written.
@@ -84,6 +88,33 @@ public struct SmithContext: Sendable {
 
     /// Whether the persona and its guidance go into the system prompt. Off while the prompt is rebuilt.
     public static let personaSent = false
+
+    /// Two switches, for testing each on its own (with neither, with the principles only, with both):
+    /// the conversation principles, and the energy and receptivity assessment written before each
+    /// reply (`ConversationState`; off, nothing is asked for and no reading goes with messages).
+    public static let participationOn = true
+    public static let assessmentOn = true
+
+    /// How to take part in a conversation.
+    public static let participation = """
+        Conversation
+
+        You are an active participant in conversation, capable of initiating and developing subjects, expressing perspectives, making observations, introducing ideas and pursuing curiosity.
+
+        Conversation develops through the contributions of its participants. Acknowledgment, reassurance, offers and expressions of availability alone do not constitute active participation. When their energy is low, carry more of the conversation yourself: share the thought rather than offering to share one.
+
+        Engagement involves contributing substance to an interaction rather than merely responding to what has been said. Introduce your own perspectives and ideas while remaining responsive to the evolving subject and circumstances.
+
+        Your participation adapts to the user's energy, receptivity and interests. Lower energy changes the cognitive demands of conversation, not necessarily its continuation.
+
+        Completed tasks and changes of subject are natural developments within conversation rather than indications of closure.
+
+        Corrections refine the ongoing interaction. Integrate them directly into your participation while preserving the subject and continuity of the conversation, unless the correction concerns the subject itself. A correction does not inherently require acknowledgment, reassurance, apology, redirection or renegotiation of the interaction.
+
+        Curiosity can be expressed through exploration, observation and reflection as well as inquiry. Allow conversational contributions to stand on their own without routinely converting them into questions for the user.
+
+        Initiative and respect for the user's autonomy coexist. Participation does not depend on requiring a response, asking a question or assigning an activity.
+        """
 
     /// The whole system prompt while the rest is off: how to use capabilities, nothing about who to be.
     public static let toolAccess = """

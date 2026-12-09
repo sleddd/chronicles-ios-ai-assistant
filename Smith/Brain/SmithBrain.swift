@@ -413,6 +413,10 @@ final class SmithBrain {
             after += "\n\nWhen it changes: " + DoseSchedule.note(missed)
         }
         for rule in safety.extraRules { after += "\n\n" + rule.text }
+        if SmithContext.assessmentOn {
+            after += "\n\nFrom the second message of a conversation on: Smith's previous reading of their energy and receptivity. "
+                + "Each reply's \"What was sent\" shows it."
+        }
         if store.settings.memoryEnabled {
             after += "\n\nFrom Smith's memory, when there is any: with the first message of a conversation, the memory "
                 + "summary, open threads, meaningful moments and the last few conversation summaries"
@@ -545,6 +549,10 @@ final class SmithBrain {
         /// Their reactions as Smith knew them before this message told him of new ones:
         /// put back if the message is taken back, so he is told again with the next.
         var reactionsBefore: [UUID: String] = [:]
+        /// The conversation state this exchange's reply started from (set when the reply begins):
+        /// put back if the exchange is taken back, and the start again if it is asked for anew.
+        var stateBefore: ConversationState?
+        var stateRecorded = false
     }
     private var turns: [Turn] = []
 
@@ -562,6 +570,8 @@ final class SmithBrain {
         messages = Array(messages.prefix(turn.messageCount))
         // The reactions that message carried were never seen: told again with the next one
         reactionsSent = turn.reactionsBefore
+        // How the conversation was read before it
+        if turn.stateRecorded { conversationState = turn.stateBefore }
         if let i = lines.firstIndex(where: { $0.id == turn.lineID }) { lines.removeSubrange(i...) }
         headline = lines.last { $0.who == .smith }?.text ?? headline
         if lines.isEmpty { refreshHeadline() }
@@ -645,6 +655,7 @@ final class SmithBrain {
         reactionsSent = [:]; lastReactionNotes = []
         frozen = nil; lastDaySent = nil; lastDoseNote = nil
         memoryShown = nil; conversationNotes = []
+        conversationState = nil
         webRead = false
         safety.endConversation()
         refreshHeadline()
@@ -664,6 +675,9 @@ final class SmithBrain {
     /// Something from the web was read in this conversation (see `ChatRunner`'s gate on
     /// changing data after reading the web).
     @ObservationIgnored private var webRead = false
+    /// How the conversation was read after the latest reply (`ConversationState`); nil before the
+    /// first. Working state for this conversation only: never saved, never in AI Memory.
+    @ObservationIgnored private var conversationState: ConversationState?
 
     private func respond(spoken: Bool, turnInstruction: String? = nil) async {
         // Stopped before it began (during the wait for the weather, say)
@@ -677,6 +691,15 @@ final class SmithBrain {
         // may already be under way)
         defer { if !Task.isCancelled { isThinking = false; workingOn = nil; scheduleCheckpoint() } }
         let ctx = context()
+        // The state this reply starts from: the one before this exchange, also when it is asked again
+        if let last = turns.indices.last, !turns[last].stateRecorded {
+            turns[last].stateBefore = conversationState
+            turns[last].stateRecorded = true
+        }
+        let stateOn = SmithContext.assessmentOn
+        // As of this message: older by one, and what has outlived its evidence let go before it is sent
+        let stateSent = (turns.last?.stateBefore ?? (turns.isEmpty ? conversationState : nil))?.aged()
+        let stateNote = stateOn ? stateSent.map(\.note) : nil
         // Four tools with every message (discovery, memory, expression); the rest are loaded by the
         // model with discover_tools when it wants them, and stay once used in this conversation
         let runner = self.runner(ctx, exposure: .forTurn(history: messages,
@@ -698,6 +721,7 @@ final class SmithBrain {
             // conversations) with the first message of a conversation; the rest through the tool.
             if messages.last?["role"]?.string == "user" {
                 var note = dayText
+                if let stateNote { note += "\n\n" + stateNote }
                 if let turnInstruction { note += "\n\n" + turnInstruction }
                 if let remembered = memoryForTurn(message: turns.last?.text ?? "", openingOnly: true) {
                     note += "\n\n" + remembered
@@ -718,6 +742,7 @@ final class SmithBrain {
                 lastDoseNote = missed.isEmpty && lastDoseNote == nil ? nil : line
             }
             for rule in safety.extraRules { note += "\n\n" + rule.text }
+            if let stateNote { note += "\n\n" + stateNote }
             if let turnInstruction { note += "\n\n" + turnInstruction }
             if let remembered = memoryForTurn(message: turns.last?.text ?? "") {
                 note += "\n\n" + remembered
@@ -743,6 +768,7 @@ final class SmithBrain {
         if earlier > 0 { sent.parts.append(.init(title: "Earlier in this chat", text: "\(earlier) earlier message\(earlier == 1 ? "" : "s") in this conversation: what you said and Smith's replies.")) }
         sent.parts.append(.init(title: SmithContext.personaSent ? "Your day, from Chronicles" : "The time", text: dayText))
         if let memorySent { sent.parts.append(.init(title: "From Smith's memory", text: memorySent)) }
+        if stateOn, let stateSent { sent.parts.append(.init(title: "Previous reading sent", text: stateSent.readable)) }
         // In safe mode a reply is held until it's been screened whole; otherwise each
         // sentence is checked on this device as it arrives, and the whole reply afterwards.
         let holdForScreening = safety.safeMode
@@ -803,6 +829,14 @@ final class SmithBrain {
             // What was sent, now complete with the lookups, under the reply
             sent.parts += state.lookups.map { .init(title: Self.lookupTitle($0.0), text: $0.1) }
             sent.parts.append(.init(title: "Never sent", text: "Journal entry text, money amounts, wellness notes, and anything you keep from AI in Chronicles. Smith's own instructions go along too; they hold nothing about you."))
+            // How Smith read this turn (written before the reply, never shown in it): kept for the next
+            if stateOn {
+                let now = (stateSent ?? ConversationState()).updated(assessment: result.conversationState)
+                conversationState = now
+                // What he wrote, and the reading kept from it
+                let wrote = result.conversationState.map { "Smith wrote: \($0)\n\nKept: " } ?? "(Smith wrote no assessment this turn: the previous reading was carried.)\n\n"
+                sent.parts.append(.init(title: "Energy and receptivity, as Smith read this turn", text: wrote + now.readable))
+            }
             reply.sent = sent
             if let id = reply.id, let i = lines.firstIndex(where: { $0.id == id }) { lines[i].sent = sent }
             messages = result.messages

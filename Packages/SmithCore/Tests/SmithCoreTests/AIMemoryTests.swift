@@ -24,9 +24,12 @@ import Testing
                                freshnessNote: nil, privateBillIDs: [])
         let who = "You are \(CompanionName.fallback). You are interacting with the user."
         #expect(ctx.identity == who)
-        #expect(ctx.stableBlocks(spoken: false).map(\.text) == [who + "\n\n" + SmithContext.toolAccess])
+        // The conversation principles come between who is who and the tools; the assessment comes last
+        let talk = SmithContext.participationOn ? "\n\n" + SmithContext.participation : ""
+        let reading = SmithContext.assessmentOn ? "\n\n" + ConversationState.instructions : ""
+        #expect(ctx.stableBlocks(spoken: false).map(\.text) == [who + talk + "\n\n" + SmithContext.toolAccess + reading])
         ctx.memoryEnabled = true
-        #expect(ctx.stableBlocks(spoken: false).map(\.text) == [who + "\n\n" + SmithContext.toolAccess + "\n\n" + SmithContext.memoryFoundation])
+        #expect(ctx.stableBlocks(spoken: false).map(\.text) == [who + talk + "\n\n" + SmithContext.toolAccess + "\n\n" + SmithContext.memoryFoundation + reading])
     }
 
     @Test func identityNamesBothCompanionAndUser() {

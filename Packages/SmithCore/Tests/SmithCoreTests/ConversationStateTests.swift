@@ -1,0 +1,140 @@
+import Foundation
+import Testing
+@testable import SmithCore
+
+@Suite struct ConversationStateTests {
+    static let block = #"<conversation_state>{"energy":"low","energy_basis":"stated","receptivity":"open","receptivity_basis":"inferred"}</conversation_state>"#
+
+    @Test func filterTakesTheBlockOutWhateverTheChunks() {
+        let whole = Self.block + "\nHello there. How are you?"
+        // Every split point, including inside the tags
+        for cut in 1..<whole.count {
+            var f = StateBlockFilter()
+            let i = whole.index(whole.startIndex, offsetBy: cut)
+            let out = f.feed(String(whole[..<i])) + f.feed(String(whole[i...])) + f.flush()
+            #expect(out == "Hello there. How are you?", "cut at \(cut)")
+            #expect(f.captured?.hasPrefix("{\"energy\"") == true)
+        }
+    }
+
+    @Test func textWithoutABlockPassesUnchanged() {
+        var f = StateBlockFilter()
+        let out = f.feed("A < b, and <conv") + f.feed("ersation is fine.") + f.flush()
+        #expect(out == "A < b, and <conversation is fine.")
+        #expect(f.captured == nil)
+    }
+
+    @Test func anUnclosedBlockKeepsTheReplyAfterItsJSON() {
+        var f = StateBlockFilter()
+        let out = f.feed(#"<conversation_state>{"energy":"high","note":"a } in a string"} The reply."#) + f.flush()
+        #expect(out == "The reply.")
+        #expect(f.captured == #"{"energy":"high","note":"a } in a string"}"#)
+    }
+
+    @Test func runnerHidesTheBlockAndReturnsIt() async throws {
+        let raw = "<conversation_state>{\"energy\":\"low\",\"energy_basis\":\"stated\"}</conversation_state>\nThat sounds like a long day."
+        let transport = RecordingTransport(replies: [SSE.textReply(raw, chunks: 9)])
+        let runner = ChatRunner(transport: transport, tools: [])
+        let shown = SentenceBox()
+        let r = try await runner.run(ClaudeRequest(model: .opus, system: [], messages: [["role": "user", "content": "hi"]])) { e in
+            if case .sentence(let s) = e { shown.append(s) }
+        }
+        #expect(shown.all == ["That sounds like a long day."])
+        #expect(r.text == "That sounds like a long day.")
+        #expect(r.conversationState == #"{"energy":"low","energy_basis":"stated"}"#)
+        let echoed = r.messages.last?["content"]?.array?.compactMap { $0["text"]?.string }
+        #expect(echoed == ["That sounds like a long day."])
+    }
+
+    static func reading(_ energy: String, _ eb: String, _ rec: String = "unknown", _ rb: String = "carried") -> String {
+        #"{"energy":"\#(energy)","energy_basis":"\#(eb)","receptivity":"\#(rec)","receptivity_basis":"\#(rb)"}"#
+    }
+
+    /// One exchange: the reading aged for their message, then what the model wrote taken in.
+    static func turn(_ s: ConversationState, _ json: String?) -> ConversationState { s.aged().updated(assessment: json) }
+
+    @Test func readingsStartUnknownAndTakeOnlyKnownValues() {
+        #expect(ConversationState().forModel == #"{"energy":"unknown","receptivity":"unknown"}"#)
+        var s = Self.turn(ConversationState(), Self.reading("exhausted", "stated", "open", "inferred"))
+        #expect(s.energy == nil)
+        #expect(s.receptivity == .init(value: "open", source: .inferred))
+        s = Self.turn(s, Self.reading("low", "felt like it"))
+        #expect(s.energy == nil)
+        s = Self.turn(s, "not json")
+        #expect(s.receptivity?.age == 2)
+        #expect(s.aged().receptivity == nil, "an inference from more than two messages back is not sent")
+    }
+
+    @Test func whatTheySaidOutweighsAnInferenceForAWhile() {
+        var s = Self.turn(ConversationState(), Self.reading("low", "stated"))
+        // The next message reads livelier, but they said they were tired just before
+        s = Self.turn(s, Self.reading("high", "inferred"))
+        #expect(s.energy?.value == "low" && s.energy?.source == .stated)
+        // Two messages on, the inference may take over
+        s = Self.turn(s, Self.reading("high", "inferred"))
+        #expect(s.energy == .init(value: "high", source: .inferred))
+        // And something they say replaces it at once
+        s = Self.turn(s, Self.reading("moderate", "stated"))
+        #expect(s.energy == .init(value: "moderate", source: .stated))
+    }
+
+    @Test func readingsFadeBeforeTheMessageTheyWouldBeStaleFor() {
+        var s = Self.turn(ConversationState(), Self.reading("low", "stated", "open", "inferred"))
+        for _ in 0..<2 { s = Self.turn(s, Self.reading("low", "carried", "open", "carried")) }
+        // The inference is now from two messages back; with the next message it is too old to send
+        #expect(s.receptivity != nil)
+        #expect(s.aged().receptivity == nil)
+        #expect(s.aged().energy?.age == 3)
+        for _ in 0..<3 { s = Self.turn(s, Self.reading("low", "carried")) }
+        #expect(s.energy?.age == 5)
+        #expect(s.aged().aged().energy == nil)
+        #expect(s.aged().forModel.contains(#""energy_basis":"stated""#))
+        #expect(s.aged().forModel.contains(#""energy_messages_ago":6"#))
+    }
+
+    @Test func aBlockNeverLeaksWhateverGoesWrong() {
+        // No end tag: the JSON ends it, and the reply follows
+        var f = StateBlockFilter()
+        var out = f.feed(#"<conversation_state>{"energy":"low"} Hello there."#) + f.flush()
+        #expect(out == "Hello there.")
+        #expect(f.captured == #"{"energy":"low"}"#)
+        // Cut off in the middle of the JSON: nothing of it is shown
+        f = StateBlockFilter()
+        out = f.feed(#"<conversation_state>{"energy":"lo"#) + f.flush()
+        #expect(out == "")
+        // Far too long, never closed: dropped
+        f = StateBlockFilter()
+        out = f.feed("<conversation_state>{" + String(repeating: "x", count: 2000)) + f.feed(" more") + f.flush()
+        #expect(!out.contains("x") && !out.contains("{"))
+        // A stray end tag is never shown, even split across chunks
+        f = StateBlockFilter()
+        out = f.feed("Hi there.</conversation") + f.feed("_state> And more.") + f.flush()
+        #expect(out == "Hi there. And more.")
+    }
+
+    @Test func promptCarriesThePrinciplesAndTheAssessmentLast() {
+        let ctx = SmithContext(snapshot: nil, journalDigest: nil, aboutYou: nil, recentConversations: [], concerns: [],
+                               freshnessNote: nil, privateBillIDs: [])
+        let sent = ctx.stableBlocks(spoken: false).map(\.text).joined()
+        #expect(sent.contains(SmithContext.participation) == SmithContext.participationOn)
+        #expect(sent.hasSuffix(ConversationState.instructions) == SmithContext.assessmentOn)
+    }
+}
+
+final class SentenceBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [String] = []
+    func append(_ s: String) { lock.lock(); items.append(s); lock.unlock() }
+    var all: [String] { lock.lock(); defer { lock.unlock() }; return items }
+}
+
+@Suite struct AssessmentEvidenceTests {
+    @Test func theSameInferenceAgainDoesNotRenewIt() {
+        let low = #"{"energy":"low","energy_basis":"inferred","receptivity":"unknown","receptivity_basis":"carried"}"#
+        var s = ConversationState().aged().updated(assessment: low)
+        s = s.aged().updated(assessment: low)
+        s = s.aged().updated(assessment: low)
+        #expect(s.energy?.age == 2)
+        #expect(s.aged().energy == nil)
+    }
+}

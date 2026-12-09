@@ -53,6 +53,9 @@ public struct ChatTurnResult: Sendable {
     public var readTheWeb = false
     /// A tool that changes something (Chronicles, memory, reminders) ran in this turn.
     public var changedData = false
+    /// The model's assessment of the conversation (`ConversationState`), as the JSON it wrote
+    /// before its reply; nil when it wrote none. Never shown, spoken or kept in `messages`.
+    public var conversationState: String?
 }
 
 /// A turn that failed part-way, after its tools had already run. What those tools did
@@ -118,6 +121,8 @@ public struct ChatRunner: Sendable {
         var request = base
         var shown: [String] = []
         var splitter = SentenceSplitter()
+        // The hidden assessment the reply begins with comes out before anything else sees the text
+        var stateFilter = StateBlockFilter()
         // A tool has run in this reply (so what follows may repeat what was already said)
         var toolsRan = false
 
@@ -144,7 +149,8 @@ public struct ChatRunner: Sendable {
 
         var webOpen: Bool { readTheWebNow || webStillOpen }
         func result() -> ChatTurnResult {
-            ChatTurnResult(text: shown.joined(separator: " "), messages: request.messages, readTheWeb: webOpen, changedData: changedData)
+            ChatTurnResult(text: shown.joined(separator: " "), messages: request.messages, readTheWeb: webOpen, changedData: changedData,
+                           conversationState: stateFilter.captured)
         }
         /// A failure after tools ran keeps the conversation so far; any other is thrown as it is.
         func failure(_ error: any Error) -> any Error {
@@ -163,7 +169,7 @@ public struct ChatRunner: Sendable {
             do {
                 for try await e in transport.stream(request) {
                     switch try acc.consume(e) {
-                    case .text(let t): splitter.feed(t).forEach(emit)
+                    case .text(let t): splitter.feed(stateFilter.feed(t)).forEach(emit)
                     case .blockStarted(let type, let name) where type == "tool_use" || type == "server_tool_use":
                         onEvent(.working(name ?? type))
                     default: break
@@ -174,8 +180,9 @@ public struct ChatRunner: Sendable {
             } catch {
                 throw failure(error)
             }
+            splitter.feed(stateFilter.flush()).forEach(emit)
             splitter.flush().forEach(emit)
-            request.messages.append(["role": "assistant", "content": .array(Self.echo(acc.contentForEcho))])
+            request.messages.append(["role": "assistant", "content": .array(Self.echo(Self.withoutStateBlock(acc.contentForEcho)))])
 
             // Web searches: what was searched for (the results go to Claude from the search itself)
             if acc.content.contains(where: { ($0["type"]?.string ?? "").hasPrefix("server_tool_use") || ($0["type"]?.string ?? "").hasSuffix("_tool_result") }) {
@@ -288,6 +295,18 @@ public struct ChatRunner: Sendable {
             b["type"]?.string != "text" || !(b["text"]?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
         return hasSomething ? content : [["type": "text", "text": "(No answer.)"]]
+    }
+
+    /// The assistant turn with the hidden assessment taken out of its text (the next message
+    /// carries the state itself). A text block left empty goes: the API refuses empty ones.
+    static func withoutStateBlock(_ content: [JSONValue]) -> [JSONValue] {
+        content.compactMap { block in
+            guard block["type"]?.string == "text", let text = block["text"]?.string, text.contains(StateBlockFilter.open) else { return block }
+            let rest = StateBlockFilter.strip(text)
+            guard !rest.isEmpty, case .object(var o) = block else { return nil }
+            o["text"] = .string(rest)
+            return .object(o)
+        }
     }
 
     private func toolResult(_ id: String, _ content: String, error: Bool) -> JSONValue {
