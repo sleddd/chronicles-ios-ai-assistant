@@ -150,11 +150,17 @@ final class VoiceIO: NSObject {
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .allowBluetoothHFP, .duckOthers])
+        Self.preferExternalMicrophone(session)
         try? session.setActive(true, options: .notifyOthersOnDeactivation)
         #endif
 
+        var settling = false
         do {
             try startMicrophone()
+        } catch MicInput.Problem.settling {
+            // A Bluetooth microphone still coming on: listening begins (the orb shows it isn't
+            // hearing yet) and the microphone is started as soon as it has settled
+            settling = true
         } catch {
             permissionProblem = (error as? MicInput.Problem) == .noMicrophone ? "Smith can't find a microphone." : "Couldn't start the microphone."
             onFinal = nil
@@ -166,7 +172,29 @@ final class VoiceIO: NSObject {
         listenStarted = Date()
         startPiece()
         restartSilenceTimer(initial: true)
+        if settling { startMicrophoneWhenSettled() }
     }
+
+    /// Tries the microphone again every few tenths of a second while its input is changing,
+    /// for up to about four seconds; then gives up, saying so.
+    private func startMicrophoneWhenSettled(attempt: Int = 1) {
+        settleTask?.cancel()
+        settleTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled, let self, self.state == .listening, !self.mic.isRunning else { return }
+            do {
+                try self.startMicrophone()
+                // The wait for a first word runs from the microphone that works
+                if Self.join(self.committed, self.pieceText).isEmpty { self.restartSilenceTimer(initial: true) }
+            } catch MicInput.Problem.settling where attempt < 14 {
+                self.startMicrophoneWhenSettled(attempt: attempt + 1)
+            } catch {
+                self.deliver(Self.join(self.committed, self.pieceText).trimmingCharacters(in: .whitespacesAndNewlines),
+                             problem: "The microphone didn't come on in time. Tap to try again.")
+            }
+        }
+    }
+    private var settleTask: Task<Void, Never>?
 
     /// The tap (in the input's format as it is now) and the engine.
     private func startMicrophone() throws {
@@ -301,6 +329,7 @@ final class VoiceIO: NSObject {
     /// The microphone and the recognizer let go; who was waiting for the words is untouched.
     private func stopListening() {
         silenceTimer?.invalidate()
+        settleTask?.cancel(); settleTask = nil
         box.set(nil)
         task?.cancel(); task = nil
         request?.endAudio(); request = nil
@@ -314,18 +343,25 @@ final class VoiceIO: NSObject {
     /// The input changed under the engine, which stops itself when that happens.
     private func inputChanged() {
         guard state == .listening else { return }
-        // Well into listening: it ends here, with what was heard kept and sent
-        guard Date().timeIntervalSince(listenStarted) <= 2 else { finishListening(); return }
-        // In the first moment the change is usually the start itself (headphones switching
-        // to their microphone). Still running on the same format: nothing happened.
+        let nothingHeard = Self.join(committed, pieceText).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        // Well into listening, with words already heard: it ends here, and they are sent
+        guard nothingHeard || Date().timeIntervalSince(listenStarted) <= 2 else { finishListening(); return }
+        // Before any words the change is usually the start itself: headphones switching to
+        // their microphone, which for a Bluetooth one can take several seconds. Still running
+        // on the same format: nothing happened.
         guard !mic.isCurrent else { return }
         // Otherwise the engine has stopped and the tap's format is stale: both are put
         // back, so the microphone is never dead while the screen says "listening"
         inputRestarts += 1
         box.set(nil)
         var restarted = false
-        if inputRestarts <= 3 {
-            do { try startMicrophone(); restarted = true } catch {}
+        if inputRestarts <= 5 {
+            do { try startMicrophone(); restarted = true } catch MicInput.Problem.settling {
+                // Still changing: picked up again once it has settled
+                commitPiece(); startPiece()
+                startMicrophoneWhenSettled()
+                return
+            } catch {}
         }
         guard restarted else {
             deliver(Self.join(committed, pieceText).trimmingCharacters(in: .whitespacesAndNewlines),
@@ -335,7 +371,20 @@ final class VoiceIO: NSObject {
         // A fresh request for the new format (the old one's words are kept)
         commitPiece()
         startPiece()
+        // Nothing said yet: the wait for a first word starts again from the microphone that works
+        if nothingHeard { restartSilenceTimer(initial: true) }
     }
+
+    #if os(iOS)
+    /// A Bluetooth, USB or wired microphone, when one is connected, rather than the iPad's own
+    /// (as dictation does). The listening category allows Bluetooth; this asks for it by name.
+    static func preferExternalMicrophone(_ session: AVAudioSession) {
+        let order: [AVAudioSession.Port] = [.bluetoothHFP, .usbAudio, .headsetMic, .carAudio]
+        let inputs = session.availableInputs ?? []
+        guard let pick = order.lazy.compactMap({ port in inputs.first { $0.portType == port } }).first else { return }
+        if session.preferredInput?.uid != pick.uid { try? session.setPreferredInput(pick) }
+    }
+    #endif
 
     // MARK: speaking
 
@@ -664,9 +713,8 @@ final class VoiceIO: NSObject {
             MainActor.assumeIsolated { self?.outputWentAway() }
         }
         #endif
-        center.addObserver(forName: .AVAudioEngineConfigurationChange, object: mic.engine, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.inputChanged() }
-        }
+        // The microphone watches whichever engine it has now (it replaces a stale one)
+        mic.onConfigurationChange = { [weak self] in self?.inputChanged() }
     }
 
     private func interrupted() {
