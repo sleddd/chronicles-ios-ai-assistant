@@ -77,11 +77,39 @@ public struct PhraseGuard: Sendable {
     /// Removes banned phrases and tidies the leftovers. A reply streams out sentence by
     /// sentence, so this is how one is kept out of the chat; a letter, written whole, is
     /// drafted again instead (see the letter writer).
-    public func scrub(_ text: String) -> String {
+    ///
+    /// A phrase goes with the clause it sits in (up to the nearest comma, dash or sentence end):
+    /// taking out only the word leaves a hole ("the soundtrack — lovely choice" would read
+    /// "the soundtrack — choice"). If that would leave nothing at all: with `dropEmpty`, nothing
+    /// is what's left (a streamed sentence is then just not said); otherwise only the phrase goes.
+    public func scrub(_ text: String, dropEmpty: Bool = false) -> String {
+        let byClause = tidy(removing(text, clause: true))
+        return byClause.isEmpty && !dropEmpty ? tidy(removing(text, clause: false)) : byClause
+    }
+
+    private static let clauseEnds = Set(".!?;:,—–\n".unicodeScalars.map { unichar($0.value) })
+
+    private func removing(_ text: String, clause: Bool) -> String {
         var s = text
         for (_, re) in ordered {
-            s = re.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: "")
+            guard clause else {
+                s = re.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: "")
+                continue
+            }
+            let ns = NSMutableString(string: s)
+            for m in re.matches(in: s, range: NSRange(location: 0, length: ns.length)).reversed() {
+                var start = m.range.location, end = m.range.location + m.range.length
+                while start > 0, !Self.clauseEnds.contains(ns.character(at: start - 1)) { start -= 1 }
+                while end < ns.length, !Self.clauseEnds.contains(ns.character(at: end)) { end += 1 }
+                ns.replaceCharacters(in: NSRange(location: start, length: end - start), with: "")
+            }
+            s = ns as String
         }
+        return s
+    }
+
+    private func tidy(_ text: String) -> String {
+        var s = text
         let tidy: [(String, String)] = [
             (#"(?m)^[ \t]*[,;:—–-]+[ \t]*"#, ""),
             (#"([.!?])[ \t]*[,;:—–-]+[ \t]*"#, "$1 "),

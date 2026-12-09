@@ -35,7 +35,7 @@ The old topics (`Smith memories`, `Smith letters`, `Smith conversations`, `Smith
 
 ## Formation
 
-Sam forms memories during conversation with the `memory` tool. The foundational memory prompt (in `PersonaPrompt`) says why; the tool says how:
+Sam forms memories during conversation with the `memory` tool. The foundational memory section (`SmithContext.memoryFoundation`, right after the tool instructions in the system prompt, only while memory is on) says what memory is for; the tool says how:
 
 | Operation | |
 |---|---|
@@ -52,8 +52,8 @@ At the end of a conversation (and each 10-minute pause) **WrapUp** writes only i
 
 ## Retrieval
 
-- **Start of a conversation**: the memory summary, open threads, meaningful moments and the last few conversation summaries (`MemoryDigest.opening`).
-- **Every message**: memories sharing its words, or close in meaning, that haven't come up yet, with linked ones (`MemoryDigest.matches`).
+- **Start of a conversation**: the memory summary, open threads, meaningful moments and the last few conversation summaries (`MemoryDigest.opening`), as a system note with the first message. It stays in the history for the rest of the conversation. The system prompt itself doesn't change, so it stays cached.
+- **Every message** (only while the full persona prompt is sent, `SmithContext.personaSent`): memories sharing its words, or close in meaning, that haven't come up yet, with linked ones (`MemoryDigest.matches`).
 - **On demand**: `search` and `read`.
 - Everything else in Chronicles (media, planning, wellness, journal) is reached through its own tools.
 
@@ -61,7 +61,7 @@ Meaning comes from Apple's on-device sentence embedding (`MemorySemantics`), cac
 
 ## The summary
 
-`MemorySummary` derives readable sections from the memories: background, personality and values, interests, preferences, conversation, current endeavors, ongoing circumstances, shared experiences, and Sam's own interests and perspectives. Each section records the fingerprint of the memories it was written from and is shown only while they're unchanged. A correction or deletion makes it stale; stale sections are rewritten (one model call for all of them) after a conversation summary and when the Memory page opens. A section whose memories changed while it was being written stays stale. The cache is encrypted on the device (`memory-summary.smith`), cleared on lock and erase.
+`MemorySummary` derives readable sections from the memories: background, personality and values, interests, preferences, conversation, current endeavors, ongoing circumstances, shared experiences, and Sam's own interests and perspectives. Each section records the fingerprint of the memories it was written from and is shown only while they're unchanged. A correction or deletion makes it stale; stale sections are rewritten (one model call for all of them) after a conversation summary, when a new chat begins, and from the Memory page. A section whose memories changed while it was being written stays stale. The cache is encrypted on the device (`memory-summary.smith`), cleared on lock and erase.
 
 ## Maintenance
 

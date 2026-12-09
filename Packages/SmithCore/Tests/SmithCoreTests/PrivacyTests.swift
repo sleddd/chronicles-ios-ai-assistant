@@ -127,6 +127,11 @@ struct FakeSummarizer: JournalSummarizer {
     @Test func scrubsAndTidies() {
         #expect(g.scrub("Haha, that's great news.") == "That's great news.")
         #expect(g.scrub("Well done. The deck is at ten.") == "The deck is at ten.")
+        // The clause goes with the phrase, so no sentence is left with a hole in it
+        #expect(g.scrub("Ah, the soundtrack— lovely choice for a work night.") == "Ah, the soundtrack.")
+        #expect(g.scrub("That one is lovely, and it suits the evening.") == "And it suits the evening.")
+        #expect(g.scrub("That one is lovely.") == "That one is.")
+        #expect(g.scrub("That one is lovely.", dropEmpty: true) == "")
     }
 
     @Test func repeatedGreetingIsRemovedBeforeStreamingToTheUI() async throws {

@@ -17,6 +17,40 @@ import Testing
 
     func fields(_ server: FakeChronicles, _ id: Int) -> JSONValue { server.decrypt(id)?.1["_customFields"] ?? [:] }
 
+    // MARK: the system prompt
+
+    @Test func memorySectionFollowsToolInstructionsOnlyWhenMemoryIsOn() {
+        var ctx = SmithContext(snapshot: nil, journalDigest: nil, aboutYou: nil, recentConversations: [], concerns: [],
+                               freshnessNote: nil, privateBillIDs: [])
+        let who = "You are \(CompanionName.fallback). You are interacting with the user."
+        #expect(ctx.identity == who)
+        #expect(ctx.stableBlocks(spoken: false).map(\.text) == [who + "\n\n" + SmithContext.toolAccess])
+        ctx.memoryEnabled = true
+        #expect(ctx.stableBlocks(spoken: false).map(\.text) == [who + "\n\n" + SmithContext.toolAccess + "\n\n" + SmithContext.memoryFoundation])
+    }
+
+    @Test func identityNamesBothCompanionAndUser() {
+        var snap = ChroniclesSnapshot(exportedAt: now)
+        snap.displayName = "Alex"
+        let ctx = SmithContext(name: "Nova", snapshot: snap, journalDigest: nil, aboutYou: nil, recentConversations: [],
+                               concerns: [], freshnessNote: nil, privateBillIDs: [])
+        #expect(ctx.identity == "You are Nova. Alex is the user with whom you are interacting.")
+        #expect(ctx.stableBlocks(spoken: false)[0].text.hasPrefix(ctx.identity + "\n\n"))
+    }
+
+    @Test func memoryInContextSaysWhomItIsAbout() throws {
+        var a = AboutYouStore()
+        a.remember("I find tidal patterns fascinating", category: .smith)
+        a.remember("Prefers short replies in the morning", category: .style)
+        let opening = try #require(MemoryDigest.opening(store: a, conversations: [], user: "Alex"))
+        #expect(opening.text.contains("How Alex likes you to be"))
+        #expect(opening.text.contains("(about you"))
+        #expect(opening.text.contains("(about Alex"))
+        #expect(MemorySummary.Section.background.contextTitle(user: "Alex") == "Alex's background")
+        #expect(MemorySummary.Section.background.contextTitle(user: nil) == "The user's background")
+        #expect(MemorySummary.Section.companion.contextTitle(user: "Alex") == "Your own interests and perspectives")
+    }
+
     // MARK: storage
 
     @Test func everyRecordGoesToAIMemoryTaggedForWhatItIs() {

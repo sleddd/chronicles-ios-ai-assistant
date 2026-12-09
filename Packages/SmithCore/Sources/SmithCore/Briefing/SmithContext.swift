@@ -19,6 +19,8 @@ public struct SmithContext: Sendable {
     public var canAct: Bool = false
     /// Replies are read by a voice that performs cues in asterisks (a real laugh, a softer tone).
     public var expressiveVoice: Bool = false
+    /// Memory is on: the foundational memory section follows the tool instructions.
+    public var memoryEnabled: Bool = false
     /// Legacy setting retained for caller compatibility. Identity is invariant across profiles.
     public var bare: Bool = false
     public var persona: CompanionPersona = .playfulCandid
@@ -51,8 +53,12 @@ public struct SmithContext: Sendable {
         // Rebuilding the prompt step by step (8 December 2026): only tool access for now. The personas,
         // the shared conversation guidance and the voice lines (PersonaPrompt, CompanionPersona)
         // are kept, not sent; `personaSent` brings them back.
-        guard Self.personaSent else { return [SystemBlock(Self.toolAccess)] }
         let companionName = CompanionName.resolved(name)
+        guard Self.personaSent else {
+            var sections = [identity, Self.toolAccess]
+            if memoryEnabled { sections.append(Self.memoryFoundation) }
+            return [SystemBlock(sections.joined(separator: "\n\n"))]
+        }
         // Start with shared conversation guidance, then use the selected persona's card as written.
         var sections = ["You are \(companionName), my AI companion, collaborator, and intellectual partner.",
                         PersonaPrompt.conversation,
@@ -61,6 +67,19 @@ public struct SmithContext: Sendable {
             sections.append(expressiveVoice ? PersonaPrompt.voiceCues : PersonaPrompt.plainSpeech)
         }
         return [SystemBlock(sections.joined(separator: "\n\n"))]
+    }
+
+    /// Who is who: the companion's chosen name (or the default) and the name they gave Chronicles.
+    public var identity: String {
+        let me = "You are \(CompanionName.resolved(name))."
+        guard let user = Self.userName(snapshot) else { return me + " You are interacting with the user." }
+        return me + " \(user) is the user with whom you are interacting."
+    }
+
+    /// The name they gave Chronicles, if any.
+    public static func userName(_ snapshot: ChroniclesSnapshot?) -> String? {
+        let n = snapshot?.displayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return n.isEmpty ? nil : n
     }
 
     /// Whether the persona and its guidance go into the system prompt. Off while the prompt is rebuilt.
@@ -75,6 +94,22 @@ public struct SmithContext: Sendable {
         Tool use is an extension of your participation in the conversation, not a replacement for it. Integrate information and completed actions into your response naturally, retaining your personality, perspective and conversational awareness.
 
         Distinguish between information the user shares, actions they authorize and possibilities they are exploring. Respect their autonomy, privacy and ownership of their information.
+        """
+
+    /// What memory contributes, after the tool instructions (when memory is on). The mechanics are
+    /// the memory tool's own description; this is only the purpose.
+    public static let memoryFoundation = """
+        Memory
+
+        Your memory provides continuity across conversations and allows your knowledge, familiarity, perspectives and understanding to develop through experience.
+
+        Retain meaningful information that contributes to your understanding of the user, yourself, shared experiences, ongoing endeavors and subjects of mutual or independent interest.
+
+        Draw upon previous knowledge and experiences when they enrich the present conversation. Recognize associations between existing knowledge, new information and developing ideas.
+
+        Distinguish knowledge from interpretation. Allow your understanding to evolve while preserving meaningful experiences and their original context.
+
+        Memory exists to support familiarity, continuity, learning and development rather than the collection of information for its own sake.
         """
 
     /// `full`: the whole picture of their day (a briefing, a greeting that offers a review,

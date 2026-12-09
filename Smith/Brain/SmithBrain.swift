@@ -91,6 +91,7 @@ final class SmithBrain {
         ctx.canAct = chronicles.isUnlocked
         // A voice that performs *laughs* and *warmly*: the prompt asks for them
         ctx.expressiveVoice = voice.smithVoice.performsEmotes
+        ctx.memoryEnabled = s.memoryEnabled
         ctx.persona = s.selectedPersona
         return ctx
     }
@@ -99,17 +100,20 @@ final class SmithBrain {
     /// What goes in front of him from memory with this message: at the start of a conversation, the
     /// opening block (the memory summary, open threads, meaningful moments, recent conversations);
     /// with every message, notes that share its words or meaning and haven't come up yet.
-    private func memoryForTurn(message: String) -> String? {
+    /// `openingOnly`: just the opening block, without the notes matched to each message.
+    private func memoryForTurn(message: String, openingOnly: Bool = false) -> String? {
         guard store.settings.memoryEnabled else { return nil }
         var shown = memoryShown ?? []
         var parts: [String] = []
-        let summary = MemorySummary.contextText(store.memorySummary, store: store.aboutYou, name: CompanionName.resolved(store.settings.name))
-        if memoryShown == nil, let opening = MemoryDigest.opening(store: store.aboutYou, conversations: store.conversations, summary: summary) {
+        let user = SmithContext.userName(store.snapshot)
+        let summary = MemorySummary.contextText(store.memorySummary, store: store.aboutYou, user: user)
+        if memoryShown == nil, let opening = MemoryDigest.opening(store: store.aboutYou, conversations: store.conversations,
+                                                                  summary: summary, user: user) {
             parts.append(opening.text)
             shown.formUnion(opening.noteIDs); shown.formUnion(opening.summaryIDs)
         }
-        if let related = MemoryDigest.matches(store: store.aboutYou, conversations: store.conversations,
-                                              message: message, excluding: shown) {
+        if !openingOnly, let related = MemoryDigest.matches(store: store.aboutYou, conversations: store.conversations,
+                                              message: message, excluding: shown, user: user) {
             parts.append(related.text)
             shown.formUnion(related.ids)
         }
@@ -409,10 +413,10 @@ final class SmithBrain {
             after += "\n\nWhen it changes: " + DoseSchedule.note(missed)
         }
         for rule in safety.extraRules { after += "\n\n" + rule.text }
-        if SmithContext.personaSent, store.settings.memoryEnabled {
+        if store.settings.memoryEnabled {
             after += "\n\nFrom Smith's memory, when there is any: with the first message of a conversation, the memory "
-                + "summary, open threads, meaningful moments and the last few conversation summaries; with every message, "
-                + "memories that share its words or meaning and haven't come up yet. "
+                + "summary, open threads, meaningful moments and the last few conversation summaries"
+                + (SmithContext.personaSent ? "; with every message, memories that share its words or meaning and haven't come up yet. " : ". ")
                 + "Private notes are never included. Each reply's \"What was sent\" shows exactly what went."
         }
         let web = Self.toolsOn && APIKeys.provider(store.settings).hasWebSearch
@@ -644,6 +648,9 @@ final class SmithBrain {
         webRead = false
         safety.endConversation()
         refreshHeadline()
+        // The next conversation opens with the memory summary: bring it up to date now if memories
+        // changed since (a sync from another device, say), rather than only after a conversation ends
+        Task { await refreshMemorySummary() }
     }
 
     @ObservationIgnored private var frozen: ConversationPromptSnapshot?
@@ -687,9 +694,15 @@ final class SmithBrain {
             // For now only the clock goes with the message (runtime context, not a tool call); doses
             // and memory are reached through the tools. A one-off instruction (a greeting, a
             // briefing) is what the button asked for.
+            // Memory: the opening block (the summary, open threads, meaningful moments, recent
+            // conversations) with the first message of a conversation; the rest through the tool.
             if messages.last?["role"]?.string == "user" {
                 var note = dayText
                 if let turnInstruction { note += "\n\n" + turnInstruction }
+                if let remembered = memoryForTurn(message: turns.last?.text ?? "", openingOnly: true) {
+                    note += "\n\n" + remembered
+                    memorySent = remembered
+                }
                 messages.append(["role": "system", "content": .string(note)])
             }
         } else if messages.last?["role"]?.string == "user" {

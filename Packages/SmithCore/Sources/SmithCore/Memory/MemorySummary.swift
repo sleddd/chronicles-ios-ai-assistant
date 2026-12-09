@@ -23,6 +23,24 @@ public enum MemorySummary {
             }
         }
 
+        /// The title in front of the companion, saying whose it is: `user` is their name
+        /// (nil: "the user"); the companion is "you".
+        public func contextTitle(user: String?) -> String {
+            let whose = user.map { "\($0)'s" } ?? "The user's"
+            let them = user ?? "the user"
+            switch self {
+            case .background: return "\(whose) background"
+            case .personality: return "\(whose) personality and values"
+            case .interests: return "\(whose) interests"
+            case .preferences: return "\(whose) preferences"
+            case .interaction: return "How \(them) likes conversation to go"
+            case .endeavors: return "\(whose) current endeavors"
+            case .circumstances: return "\(whose) ongoing circumstances"
+            case .shared: return "Shared experiences between you and \(them)"
+            case .companion: return "Your own interests and perspectives"
+            }
+        }
+
         /// What the section covers, for the writer.
         var covers: String {
             switch self {
@@ -203,7 +221,7 @@ public enum MemorySummary {
     }
 
     /// The summary for the start of a conversation: the current sections that matter in every one.
-    public static func contextText(_ cache: Cache, store: AboutYouStore, name: String, maxCharacters: Int = 2500) -> String? {
+    public static func contextText(_ cache: Cache, store: AboutYouStore, user: String?, maxCharacters: Int = 2500) -> String? {
         let current = Dictionary(cache.current(store).map { ($0.section, $0.text) }, uniquingKeysWith: { a, _ in a })
         var remaining = maxCharacters
         var parts: [String] = []
@@ -211,7 +229,7 @@ public enum MemorySummary {
             guard let t = current[s], remaining > 0 else { continue }
             let clipped = String(t.prefix(remaining))
             remaining -= clipped.count
-            parts.append(s.title(name: name) + ": " + clipped)
+            parts.append(s.contextTitle(user: user) + ": " + clipped)
         }
         return parts.isEmpty ? nil : parts.joined(separator: "\n")
     }
