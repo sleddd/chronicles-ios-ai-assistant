@@ -138,3 +138,23 @@ final class SentenceBox: @unchecked Sendable {
         #expect(s.aged().energy == nil)
     }
 }
+
+@Suite struct FilterRepairTests {
+    @Test func aMisspeltEndTagIsNeverShown() {
+        for cut in [5, 30, 52, 60] {
+            let whole = #"<conversation_state>{"energy":"low","energy_basis":"stated"}</conversation_t> Sounds like it."#
+            var f = StateBlockFilter()
+            let i = whole.index(whole.startIndex, offsetBy: cut)
+            let out = f.feed(String(whole[..<i])) + f.feed(String(whole[i...])) + f.flush()
+            #expect(out == "Sounds like it.", "cut at \(cut)")
+            #expect(f.captured == #"{"energy":"low","energy_basis":"stated"}"#)
+        }
+        var f = StateBlockFilter()
+        #expect(f.feed("Fine.</conversation> Really.") + f.flush() == "Fine. Really.")
+    }
+
+    @Test func aClauseTakenOutLeavesNoDoublePunctuation() {
+        let g = PhraseGuard(phrases: ["no more questions"])
+        #expect(g.scrub("Simpler: no more questions, and we can just talk.") == "Simpler, and we can just talk.")
+    }
+}

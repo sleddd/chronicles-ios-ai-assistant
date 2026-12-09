@@ -129,6 +129,8 @@ public struct ConversationState: Equatable, Sendable {
 public struct StateBlockFilter: Sendable {
     static let open = "<conversation_state>"
     static let close = "</conversation_state>"
+    /// Any end tag that starts like ours ("</conversation_t>", "</conversation>").
+    static let strayTag = #"</conversation[a-z_]{0,12}>"#
     /// Inside a block longer than this with neither an end tag nor a complete JSON object: dropped.
     static let longest = 1500
 
@@ -156,7 +158,20 @@ public struct StateBlockFilter: Sendable {
                 }
                 // No end tag, but the JSON is complete and the reply has begun after it
                 if let end = Self.endOfObject(buffer) {
-                    let after = buffer[end...].drop(while: \.isWhitespace)
+                    var after = buffer[end...].drop(while: \.isWhitespace)
+                    // A misspelt end tag ("</conversation_t>") still ends it, and is never shown
+                    if after.hasPrefix("</") {
+                        guard let gt = after.prefix(Self.close.count + 10).firstIndex(of: ">") else {
+                            if after.count < Self.close.count + 10 { return out }   // the tag is still arriving
+                            buffer = ""; inside = false; return out
+                        }
+                        captured = String(buffer[..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
+                        buffer = String(after[after.index(after: gt)...])
+                        inside = false
+                        afterBlock = true
+                        continue
+                    }
+                    after = after.drop(while: \.isWhitespace)
                     if !after.isEmpty, !Self.close.hasPrefix(after.prefix(Self.close.count)) {
                         captured = String(buffer[..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
                         buffer = String(after)
@@ -179,8 +194,10 @@ public struct StateBlockFilter: Sendable {
                 inside = true
                 continue
             }
-            // A stray end tag is never shown
-            if let stray = buffer.range(of: Self.close) { buffer.removeSubrange(stray); continue }
+            // A stray end tag, spelt right or not, is never shown
+            if let stray = buffer.range(of: Self.close) ?? buffer.range(of: Self.strayTag, options: .regularExpression) {
+                buffer.removeSubrange(stray); continue
+            }
             // Hold back a tail that could be a tag beginning
             let keep = Self.partialTagLength(buffer)
             out += buffer.dropLast(keep)
