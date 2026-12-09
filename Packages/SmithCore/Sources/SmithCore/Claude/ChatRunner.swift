@@ -56,6 +56,49 @@ public struct ChatTurnResult: Sendable {
     /// The model's assessment of the conversation (`ConversationState`), as the JSON it wrote
     /// before its reply; nil when it wrote none. Never shown, spoken or kept in `messages`.
     public var conversationState: String?
+    /// How long the parts of the reply took, from the request going out.
+    public var timing = ReplyTiming()
+}
+
+/// Where the time went in one reply (for "What was sent"): what the hidden assessment costs
+/// before the first sentence can be shown or spoken.
+public struct ReplyTiming: Sendable, Equatable {
+    /// The first text from the model (the assessment, when it writes one first).
+    public var firstText: Duration?
+    /// The assessment finished.
+    public var assessmentDone: Duration?
+    /// The first sentence of the reply ready to show and speak (before speech is made).
+    public var firstSentence: Duration?
+    /// The whole reply.
+    public var total: Duration?
+    /// The assessment's length in characters (about four to a token).
+    public var assessmentCharacters = 0
+    /// The model's own text as it arrived, before anything was taken out (its first 400 characters),
+    /// and how many tool steps came before its first text: when no assessment was found, these show
+    /// whether it wrote none or wrote one the app couldn't read.
+    public var rawStart = ""
+    public var toolStepsBeforeText = 0
+
+    public init() {}
+
+    public var summary: String {
+        func ms(_ d: Duration?) -> String {
+            guard let d else { return "–" }
+            let c = d.components
+            return "\(c.seconds * 1000 + c.attoseconds / 1_000_000_000_000_000) ms"
+        }
+        var lines = ["First text from the model: \(ms(firstText))"]
+        if let assessmentDone {
+            lines.append("Assessment finished: \(ms(assessmentDone)) (\(assessmentCharacters) characters, about \(assessmentCharacters / 4) tokens)")
+            if let firstText { lines.append("Time spent on the assessment: \(ms(assessmentDone - firstText))") }
+        } else {
+            lines.append("Assessment: none written")
+        }
+        if toolStepsBeforeText > 0 { lines.append("Tool steps before the first text: \(toolStepsBeforeText)") }
+        lines.append("First sentence ready to show or speak: \(ms(firstSentence))")
+        lines.append("Whole reply: \(ms(total))")
+        return lines.joined(separator: "\n")
+    }
 }
 
 /// A turn that failed part-way, after its tools had already run. What those tools did
@@ -123,6 +166,9 @@ public struct ChatRunner: Sendable {
         var splitter = SentenceSplitter()
         // The hidden assessment the reply begins with comes out before anything else sees the text
         var stateFilter = StateBlockFilter()
+        let clock = ContinuousClock()
+        let began = clock.now
+        var timing = ReplyTiming()
         // A tool has run in this reply (so what follows may repeat what was already said)
         var toolsRan = false
 
@@ -138,6 +184,7 @@ public struct ChatRunner: Sendable {
             // a sentence already said in this reply isn't shown or spoken a second time
             if toolsRan, shown.contains(where: { Self.sameSentence($0, clean) }) { return }
             shown.append(clean)
+            if timing.firstSentence == nil { timing.firstSentence = clock.now - began }
             onEvent(.sentence(clean))
         }
 
@@ -149,8 +196,11 @@ public struct ChatRunner: Sendable {
 
         var webOpen: Bool { readTheWebNow || webStillOpen }
         func result() -> ChatTurnResult {
-            ChatTurnResult(text: shown.joined(separator: " "), messages: request.messages, readTheWeb: webOpen, changedData: changedData,
-                           conversationState: stateFilter.captured)
+            var t = timing
+            t.total = clock.now - began
+            t.assessmentCharacters = stateFilter.captured?.count ?? 0
+            return ChatTurnResult(text: shown.joined(separator: " "), messages: request.messages, readTheWeb: webOpen, changedData: changedData,
+                                  conversationState: stateFilter.captured, timing: t)
         }
         /// A failure after tools ran keeps the conversation so far; any other is thrown as it is.
         func failure(_ error: any Error) -> any Error {
@@ -162,14 +212,21 @@ public struct ChatRunner: Sendable {
                                    changedData: changedData, readTheWeb: webOpen)
         }
 
+        var round = 0
         for _ in 0..<maxRounds {
+            defer { round += 1 }
             // A group asked for in the step before is offered from this one on
             if exposure != nil { request.tools = toolDefinitions(webSearch: true) }
             var acc = StreamAccumulator()
             do {
                 for try await e in transport.stream(request) {
                     switch try acc.consume(e) {
-                    case .text(let t): splitter.feed(stateFilter.feed(t)).forEach(emit)
+                    case .text(let t):
+                        if timing.firstText == nil { timing.firstText = clock.now - began; timing.toolStepsBeforeText = round }
+                        if timing.rawStart.count < 400 { timing.rawStart += t.prefix(400 - timing.rawStart.count) }
+                        let passed = stateFilter.feed(t)
+                        if timing.assessmentDone == nil, stateFilter.captured != nil { timing.assessmentDone = clock.now - began }
+                        splitter.feed(passed).forEach(emit)
                     case .blockStarted(let type, let name) where type == "tool_use" || type == "server_tool_use":
                         onEvent(.working(name ?? type))
                     default: break
@@ -180,7 +237,9 @@ public struct ChatRunner: Sendable {
             } catch {
                 throw failure(error)
             }
-            splitter.feed(stateFilter.flush()).forEach(emit)
+            let rest = stateFilter.flush()
+            if timing.assessmentDone == nil, stateFilter.captured != nil { timing.assessmentDone = clock.now - began }
+            splitter.feed(rest).forEach(emit)
             splitter.flush().forEach(emit)
             request.messages.append(["role": "assistant", "content": .array(Self.echo(Self.withoutStateBlock(acc.contentForEcho)))])
 

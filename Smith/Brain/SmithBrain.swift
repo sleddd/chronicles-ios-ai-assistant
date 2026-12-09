@@ -31,6 +31,8 @@ struct ChatLine: Identifiable, Equatable {
     var sent: SentInfo? = nil
     /// The emoji reaction on the bubble: on their messages, Smith's; on Smith's, theirs.
     var reaction: String? = nil
+    /// When it appeared: theirs when sent, Smith's when his first words showed.
+    var at = Date()
 }
 
 /// The live conversation. It exists only in memory; when it ends, Smith keeps
@@ -779,6 +781,7 @@ final class SmithBrain {
             // Shown like subtitles: as its audio starts (at once when muted or if speech can't play)
             let show = { [weak self] in
                 guard let self, self.turns.last?.lineID == turnID, !state.withheld else { return }
+                if state.firstShown == nil { state.firstShown = Date() }
                 if let id = reply.id, let i = self.lines.firstIndex(where: { $0.id == id }) { self.lines[i].text += " " + s }
                 else {
                     let line = ChatLine(who: .smith, text: s); reply.id = line.id; self.lines.append(line)
@@ -813,6 +816,7 @@ final class SmithBrain {
         do {
             // The gate on changing anything after reading the web lasts for the conversation:
             // it lifts when they themselves say yes
+            state.began = Date()
             let result = try await runner.run(request, readTheWeb: webRead, personSaidYes: GoAhead.isYes(lastUser)) { sink.yield($0) }
             webRead = result.readTheWeb
             sink.finish()
@@ -834,9 +838,19 @@ final class SmithBrain {
                 let now = (stateSent ?? ConversationState()).updated(assessment: result.conversationState)
                 conversationState = now
                 // What he wrote, and the reading kept from it
-                let wrote = result.conversationState.map { "Smith wrote: \($0)\n\nKept: " } ?? "(Smith wrote no assessment this turn: the previous reading was carried.)\n\n"
+                let t = result.timing
+                let none = "(No assessment found this turn: the previous reading was carried."
+                    + (t.toolStepsBeforeText > 0 ? " \(t.toolStepsBeforeText) tool step\(t.toolStepsBeforeText == 1 ? "" : "s") came before his first words." : "")
+                    + " His text began, exactly as it arrived:)\n«" + t.rawStart + "»\n\nKept: "
+                let wrote = result.conversationState.map { "Smith wrote: \($0)\n\nKept: " } ?? none
                 sent.parts.append(.init(title: "Energy and receptivity, as Smith read this turn", text: wrote + now.readable))
             }
+            // Where the time went, to weigh what the assessment costs before the first word
+            var timing = result.timing.summary
+            if let shown = state.firstShown {
+                timing += "\nFirst words " + (speak && !muted ? "spoken" : "on screen") + ": \(Int(shown.timeIntervalSince(state.began) * 1000)) ms"
+            }
+            sent.parts.append(.init(title: "Timing", text: timing))
             reply.sent = sent
             if let id = reply.id, let i = lines.firstIndex(where: { $0.id == id }) { lines[i].sent = sent }
             messages = result.messages
@@ -877,7 +891,11 @@ final class SmithBrain {
     /// Said instead of a reply that went somewhere harmful.
     static let withheldLine = "I won’t go into that one. I’d much rather hear how you’re doing."
 
-    final class ReplyState { var all: [String] = []; var withheld = false; var lookups: [(String, String)] = [] }
+    final class ReplyState {
+        var all: [String] = []; var withheld = false; var lookups: [(String, String)] = []
+        /// When the request went out, and when the first words appeared (as their audio started, when spoken).
+        var began = Date(); var firstShown: Date?
+    }
 
     static func lookupTitle(_ tool: String) -> String {
         switch tool {

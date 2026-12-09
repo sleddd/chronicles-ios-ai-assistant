@@ -135,8 +135,9 @@ struct ChatView: View {
             let isLast = line.id == app.brain.lastTurnLineID
             VStack(alignment: .trailing, spacing: 14) {
                 let rewriting = isLast && rewrite != nil
-                HStack {
+                HStack(alignment: .bottom, spacing: 10) {
                     Spacer(minLength: 50)
+                    if !rewriting { BubbleTime(at: line.at) }
                     if rewriting {
                         // Edited where it stands: the chat stays as it is until it is sent again
                         TextField("", text: Binding(get: { rewrite ?? "" }, set: { rewrite = $0 }), axis: .vertical)
@@ -229,6 +230,7 @@ struct ChatView: View {
                         .animation(.spring(response: 0.35, dampingFraction: 0.6), value: line.reaction)
                         .contextMenu { reactionMenu(line) }
                         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { bubbleWidths[line.id] = $0 }
+                    BubbleTime(at: line.at).padding(.leading, 10)
                     Spacer(minLength: 40)
                 }
                 // Hear it again (loading while the voice is made, Stop while it plays)
@@ -303,6 +305,19 @@ struct SmithBeside: View {
             .frame(width: ChatBubbleStyle.orbSize + 4, height: ChatBubbleStyle.orbSize + 4)
             .frame(width: ChatBubbleStyle.orbGutter, alignment: .leading)
             .padding(.bottom, 2)
+    }
+}
+
+/// When a message appeared, beside its bubble at the bottom, to the second (so the time between
+/// a message and the reply to it can be read off).
+private struct BubbleTime: View {
+    let at: Date
+    var body: some View {
+        Text(at, format: .dateTime.hour().minute().second())
+            .font(Theme.rounded(11)).foregroundStyle(Theme.faint)
+            .monospacedDigit().fixedSize()
+            .padding(.bottom, 4)
+            .accessibilityLabel(Text(at, format: .dateTime.hour().minute().second()))
     }
 }
 

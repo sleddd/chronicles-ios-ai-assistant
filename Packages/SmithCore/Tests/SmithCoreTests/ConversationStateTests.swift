@@ -128,6 +128,19 @@ final class SentenceBox: @unchecked Sendable {
     var all: [String] { lock.lock(); defer { lock.unlock() }; return items }
 }
 
+@Suite struct ReplyTimingTests {
+    @Test func theRunnerTimesTheAssessmentAndTheFirstSentence() async throws {
+        let raw = "<conversation_state>{\"energy\":\"low\"}</conversation_state>\nHello there. More."
+        let runner = ChatRunner(transport: RecordingTransport(replies: [SSE.textReply(raw, chunks: 6)]), tools: [])
+        let r = try await runner.run(ClaudeRequest(model: .opus, system: [], messages: [["role": "user", "content": "hi"]])) { _ in }
+        let t = r.timing
+        #expect(t.firstText != nil && t.assessmentDone != nil && t.firstSentence != nil && t.total != nil)
+        #expect(t.firstText! <= t.assessmentDone! && t.assessmentDone! <= t.firstSentence! && t.firstSentence! <= t.total!)
+        #expect(t.assessmentCharacters == #"{"energy":"low"}"#.count)
+        #expect(t.summary.contains("Time spent on the assessment"))
+    }
+}
+
 @Suite struct AssessmentEvidenceTests {
     @Test func theSameInferenceAgainDoesNotRenewIt() {
         let low = #"{"energy":"low","energy_basis":"inferred","receptivity":"unknown","receptivity_basis":"carried"}"#
@@ -136,6 +149,14 @@ final class SentenceBox: @unchecked Sendable {
         s = s.aged().updated(assessment: low)
         #expect(s.energy?.age == 2)
         #expect(s.aged().energy == nil)
+    }
+
+    @Test func theRawStartShowsWhatTheModelWrote() async throws {
+        let runner = ChatRunner(transport: RecordingTransport(replies: [SSE.textReply("No block here. Just words.")]), tools: [])
+        let r = try await runner.run(ClaudeRequest(model: .opus, system: [], messages: [["role": "user", "content": "hi"]])) { _ in }
+        #expect(r.conversationState == nil)
+        #expect(r.timing.rawStart == "No block here. Just words.")
+        #expect(r.timing.toolStepsBeforeText == 0)
     }
 }
 
