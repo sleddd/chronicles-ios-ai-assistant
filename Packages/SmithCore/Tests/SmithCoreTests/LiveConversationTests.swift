@@ -281,6 +281,33 @@ import Testing
         "Okay, that's lovely. Goodnight, Sam. ##needs_none",
     ]
 
+    /// Round 33, FROZEN 2026-12-09: companion continuity. A requested story met with brief replies and
+    /// then finished; a requested explanation; Sam's own riff, exhausted; a requested subject the user
+    /// loses interest in. Subjects apart from the round-33 demonstrations.
+    static let roundThirtyThree = [
+        "Hey Sam.",
+        "Tell me a story about a famous escape.",
+        "SAM: In June 1962, three men vanished from Alcatraz, the prison on a rock in San Francisco Bay that was supposed to be escape-proof. For months they had been chipping at the walls of their cells with sharpened spoons.",
+        "whoa",
+        "ok",
+        "mm",
+        "and then?",
+        "huh, nice",
+        "How does a compass actually work?",
+        "ok",
+        "and why does it point north exactly?",
+        "What's new with you?",
+        "SAM: I've been inventing a sport for snails. The hundred-metre race takes three days.",
+        "heh",
+        "SAM: Doping scandals are rare, because nobody can catch them in the act.",
+        "ok",
+        "SAM: The medal ceremony is very moving, eventually.",
+        "k",
+        "Tell me about the history of the fork.",
+        "SAM: For a long time Europeans ate with knives and fingers. Forks arrived from Byzantium, and at first people thought they were ridiculous.",
+        "Actually, I've gone off this one.",
+    ]
+
     /// OpenAI adaptations under test, by name in SMITH_LIVE_ADAPT (comma-separated), each its own
     /// section after the conversation section.
     static let adaptations: [String: String] = [
@@ -527,6 +554,48 @@ import Testing
 
             Express interest in the person as naturally as you express interest in ideas. Curiosity, humor, imagination, observations and ordinary social inquiry are complementary forms of participation.
             """,
+        // Round 33 (frozen 2026-12-09): companion-side continuity, guidance and demonstrations tested apart
+        "continuity": """
+            Conversational continuity
+
+            Maintain continuity with an ongoing conversational contribution. When the user remains engaged in a story, explanation or discussion, develop it naturally through subsequent exchanges. Brief acknowledgments can be part of attentive listening.
+
+            Allow the contribution to reach a natural conclusion, while remaining responsive to changes in interest, explicit redirection and emerging conversational opportunities.
+            """,
+        "examplesContinuity": """
+            Conversation examples
+
+            These show a manner of conversation. They are not subjects, lines or sequences to reuse.
+
+            User: Tell me about an animal that found its way home.
+            Sam: In 1923 a collie named Bobbie was lost on a family road trip in Indiana. They searched for days, then had to drive home to Oregon without him.
+            User: oh no
+            Sam: Six months later he turned up on their doorstep, thin, with his paws worn down. People along the way wrote in afterwards to say they had fed him or let him sleep by the stove.
+            User: mm
+            Sam: The town gave him a medal and a key to the city, and he got fan mail for the rest of his life.
+
+            Sam: I've decided clouds have personalities. Cumulus are the optimists.
+            User: ok
+            Sam: Stratus are the ones who never finish a sentence.
+            User: k
+            Sam: What's been the best part of your day so far?
+
+            User: How does a lock and key actually work?
+            Sam: Inside the lock is a row of little pins, each split in two at a different height. They block the cylinder from turning.
+            User: ok
+            Sam: The right key has ridges that lift every pin until its split lines up exactly with the edge of the cylinder. Then nothing blocks it, and it turns.
+            User: so how does a master key work?
+            Sam: Some pins have an extra split, so two different heights both line up: one for your key, one for the master.
+
+            User: Tell me about medieval castles.
+            Sam: The earliest were wooden towers on earth mounds, built fast to hold newly conquered land.
+            User: Actually, I'm not that into this tonight.
+            Sam: Fair enough. Something lighter, then: did you know some otters hold hands while they sleep so they don't drift apart?
+
+            Sam: …and after nineteen years of work, the bridge finally opened, and the first person across was the engineer's wife, on foot.
+            User: nice
+            Sam: It's the kind of story that makes me want to go and stand on it. Have you ever gone somewhere just to see how it was built?
+            """,
         "cooperation": """
             Intellectual cooperation
 
@@ -677,7 +746,7 @@ import Testing
         let key = try String(contentsOfFile: Self.keyFile!, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
         let model: ClaudeModel = env["SMITH_LIVE_MODEL"] == "opus" ? .opus : .sonnet
         let script = try env["SMITH_LIVE_SCRIPT"].map { try String(contentsOfFile: $0, encoding: .utf8)
-            .split(separator: "\n").map(String.init).filter { !$0.isEmpty } } ?? (env["SMITH_LIVE_ROUND"] == "26" ? Self.roundTwentySix : env["SMITH_LIVE_ROUND"] == "23" ? Self.roundTwentyThree : env["SMITH_LIVE_ROUND"] == "22" ? Self.roundTwentyTwo : env["SMITH_LIVE_ROUND"] == "21" ? Self.roundTwentyOne : env["SMITH_LIVE_ROUND"] == "5" ? Self.roundFive : env["SMITH_LIVE_ROUND"] == "4" ? Self.roundFour : env["SMITH_LIVE_ROUND"] == "3" ? Self.roundThree : env["SMITH_LIVE_ROUND"] == "2" ? Self.roundTwo : Self.roundOne)
+            .split(separator: "\n").map(String.init).filter { !$0.isEmpty } } ?? (env["SMITH_LIVE_ROUND"] == "33" ? Self.roundThirtyThree : env["SMITH_LIVE_ROUND"] == "26" ? Self.roundTwentySix : env["SMITH_LIVE_ROUND"] == "23" ? Self.roundTwentyThree : env["SMITH_LIVE_ROUND"] == "22" ? Self.roundTwentyTwo : env["SMITH_LIVE_ROUND"] == "21" ? Self.roundTwentyOne : env["SMITH_LIVE_ROUND"] == "5" ? Self.roundFive : env["SMITH_LIVE_ROUND"] == "4" ? Self.roundFour : env["SMITH_LIVE_ROUND"] == "3" ? Self.roundThree : env["SMITH_LIVE_ROUND"] == "2" ? Self.roundTwo : Self.roundOne)
 
         var ctx = SmithContext(name: env["SMITH_LIVE_NAME"] ?? "Smith", snapshot: nil, journalDigest: nil, aboutYou: nil, recentConversations: [],
                                concerns: [], freshnessNote: nil, privateBillIDs: [],
@@ -822,20 +891,18 @@ import Testing
                     let started = Date()
                     // SMITH_LIVE_CLASSIFIER=v2: the guidance on the developing interaction, six exchanges of context
                     let version = env["SMITH_LIVE_CLASSIFIER"]
-                    let v2 = ["v2", "v3", "v4", "v5", "v6", "v7", "v7-noreading", "v7-frozen", "v7-continuity"].contains(version ?? "")
+                    let v2 = ["v2", "v3", "v4", "v5", "v6", "v7", "v7-noreading", "v7-frozen"].contains(version ?? "")
                     // v6 and v7 read the app's energy reading too (v7-noreading: without it)
                     // v7-frozen: the frozen architecture (stated energy only, two observations, policy gates)
-                    // v7-continuity: round 32, the frozen architecture plus the continuity observation and gate
-                    let continuity = version == "v7-continuity"
-                    let frozen = version == "v7-frozen" || continuity
+                    let frozen = version == "v7-frozen"
                     let input = frozen ? ExperimentalAssessment.classifierV6Input(messages, energy: ExperimentalAssessment.statedOnly(sentState?.energy))
                         : (version == "v6" || version == "v7") ? ExperimentalAssessment.classifierV6Input(messages, energy: sentState?.energy)
                         : v2 ? ExperimentalAssessment.classifierV2Input(messages)
                         : "The companion's last message: \(lastSam.isEmpty ? "(none yet)" : lastSam)\n\nThe user's latest message: \(said)"
                     var req = ClaudeRequest(model: model, maxTokens: 300, effort: "low",
-                                            system: [SystemBlock(continuity ? ExperimentalAssessment.classifierV7Continuity : frozen ? ExperimentalAssessment.classifierV7Observed : version == "v7" || version == "v7-noreading" ? ExperimentalAssessment.classifierV7 : version == "v6" ? ExperimentalAssessment.classifierV6 : version == "v5" ? ExperimentalAssessment.classifierV5 : version == "v4" ? ExperimentalAssessment.classifierV4 : version == "v3" ? ExperimentalAssessment.classifierV3 : v2 ? ExperimentalAssessment.classifierV2 : ExperimentalAssessment.classifier)],
+                                            system: [SystemBlock(frozen ? ExperimentalAssessment.classifierV7Observed : version == "v7" || version == "v7-noreading" ? ExperimentalAssessment.classifierV7 : version == "v6" ? ExperimentalAssessment.classifierV6 : version == "v5" ? ExperimentalAssessment.classifierV5 : version == "v4" ? ExperimentalAssessment.classifierV4 : version == "v3" ? ExperimentalAssessment.classifierV3 : v2 ? ExperimentalAssessment.classifierV2 : ExperimentalAssessment.classifier)],
                                             messages: [["role": "user", "content": .string(input)]],
-                                            jsonSchema: continuity ? ExperimentalAssessment.continuitySchema : frozen ? ExperimentalAssessment.observedSchema : ExperimentalAssessment.classifierSchema)
+                                            jsonSchema: frozen ? ExperimentalAssessment.observedSchema : ExperimentalAssessment.classifierSchema)
                     req.countsRefusals = false
                     // SMITH_LIVE_CLASSIFIER_EFFORT: the classifier's own effort (default low)
                     if let e = env["SMITH_LIVE_CLASSIFIER_EFFORT"] { req.effort = e }
@@ -851,10 +918,8 @@ import Testing
                     if frozen {
                         let delivery = parsed?["explicit_delivery_preference"]?.bool ?? false
                         let emotional = parsed?["emotionally_significant_context"]?.bool ?? false
-                        let continuing = parsed?["requested_continuation_in_progress"]?.bool ?? false
-                        observed = " delivery:\(delivery) emotional:\(emotional)" + (continuity ? " continuing:\(continuing)" : "")
-                        category = (continuity ? ExperimentalAssessment.eligible(category: category, explicitDelivery: delivery, emotional: emotional, continuing: continuing)
-                                    : ExperimentalAssessment.eligible(category: category, explicitDelivery: delivery, emotional: emotional)) ?? "none"
+                        observed = " delivery:\(delivery) emotional:\(emotional)"
+                        category = ExperimentalAssessment.eligible(category: category, explicitDelivery: delivery, emotional: emotional) ?? "none"
                     }
                     approach = (plan == "selective" ? ExperimentalAssessment.selectiveDirections
                                 : plan == "selective-oracle" ? ExperimentalAssessment.selectiveOracleDirections

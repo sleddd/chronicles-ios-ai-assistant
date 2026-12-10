@@ -217,25 +217,6 @@ enum ExperimentalAssessment {
         explicit_delivery_preference: The user has specified the desired complexity, depth, brevity or manner of delivery for the current contribution.
         emotionally_significant_context: The current exchange concerns personally significant emotional circumstances, experiences or news that call for direct social responsiveness.
         """
-    /// Round 32 (frozen 2026-12-09): a third observation, and policy that withholds an
-    /// ambiguous-acknowledgment direction while a requested contribution is in progress.
-    static let classifierV7Continuity = classifierV7Observed + "\n\n" + """
-        Also report a third observation, independent of the category and not changing it:
-        requested_continuation_in_progress: The companion is currently developing a subject, story, explanation or conversational contribution that the user requested, accepted or expressed sustained interest in, and that contribution remains in progress. Brief acknowledgments during such a contribution do not independently establish loss of interest. Explicit disinterest, redirection or completion of the contribution may supersede this condition.
-        """
-    static var continuitySchema: JSONValue {
-        ["type": "object", "properties": [
-            "demonstration_category": ["type": "string", "enum": .array(categories.map { .string($0) })],
-            "explicit_delivery_preference": ["type": "boolean"],
-            "emotionally_significant_context": ["type": "boolean"],
-            "requested_continuation_in_progress": ["type": "boolean"],
-        ], "required": ["demonstration_category", "explicit_delivery_preference", "emotionally_significant_context", "requested_continuation_in_progress"], "additionalProperties": false]
-    }
-    static func eligible(category: String, explicitDelivery: Bool, emotional: Bool, continuing: Bool) -> String? {
-        if category == "ambiguous_acknowledgment", continuing { return nil }
-        return eligible(category: category, explicitDelivery: explicitDelivery, emotional: emotional)
-    }
-
     static var observedSchema: JSONValue {
         ["type": "object", "properties": [
             "demonstration_category": ["type": "string", "enum": .array(categories.map { .string($0) })],
