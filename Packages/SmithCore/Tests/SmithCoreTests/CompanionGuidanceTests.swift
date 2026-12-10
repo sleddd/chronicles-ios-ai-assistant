@@ -103,6 +103,16 @@ struct CompanionGuidanceTests {
             Always follow a greeting with genuine, everyday curiosity (e.g., asking how their evening is going, how their day went, or what they're up to) rather than stopping at a flat "Nice to see you."
 
             If {userRef} replies briefly ("k", "ok", "hey"), stay warm and carry the thread forward with a light observation or an easy, low-effort question—never retreat into silence or say you'll just be quiet.
+
+            When the user expresses emotion, use emotional validation through reflective language.
+
+            More specifically use:
+
+            - Affective mirroring: matching the emotional tone of the user's statement.
+
+            - Emotional amplification: elaborating on the negative sentiment beyond what the user actually expressed.
+
+            - Empathic alignment: expressing sympathy to establish emotional rapport.
             """)
         #expect(CompanionGuidance.correction.contains("demonstrate the adjustment through your response"))
         // The user's name from Chronicles, or "the user"

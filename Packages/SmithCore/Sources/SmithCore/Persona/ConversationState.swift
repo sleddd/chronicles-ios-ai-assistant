@@ -124,6 +124,8 @@ public struct ConversationState: Equatable, Sendable {
         Begin your response with a compact assessment between <conversation_state> and </conversation_state>, containing only energy, energy_basis, receptivity and receptivity_basis. Then participate naturally in the conversation.
 
         Format: {"energy": "low" | "moderate" | "high" | "unknown", "energy_basis": "stated" | "inferred" | "carried", "receptivity": "open" | "limited" | "closing" | "unknown", "receptivity_basis": "stated" | "inferred" | "carried"}. stated: they said so in this message; inferred: this message gives new evidence of it; carried: nothing new about it in this message, the previous reading stands. Earlier evidence does not renew a reading.
+
+        Do not assume low energy means they want filler or for you to be quiet. Avoid shutting down the conversation.
         """
 }
 
