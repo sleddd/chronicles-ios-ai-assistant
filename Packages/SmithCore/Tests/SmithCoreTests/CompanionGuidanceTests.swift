@@ -129,6 +129,10 @@ struct CompanionGuidanceTests {
             {companion}: The earliest ones were actually wooden towers on big earth mounds, thrown up fast to hold newly conquered ground.
             {userRef}: mm
             {companion}: Seems like castles aren't really hitting tonight—want to change the topic, or just take it easy and chat about how your evening's going?
+
+            - **Talk to the person, never analyze their sentence:** Respond to what {userRef} means or is feeling rather than dissecting the words, grammar, or phrasing they used (avoid witty commentary like *"that sentence has..."* or *"that 'maybe' is doing some negotiating"*). If they say *"I am about to maybe.."*, respond naturally like a tired friend—for example, *"Sounds like sleep is winning—ready to call it a night?"*
+
+            - **Fix missteps quietly instead of narrating them:** If {userRef} gets exasperated or corrects you, simply adjust and respond naturally in the moment rather than giving a self-aware commentary on your own behavior (avoid lines like *"I kept turning your thought into a bit..."* or *"my tiny monologue"*).
             """)
         #expect(CompanionGuidance.correction.contains("demonstrate the adjustment through your response"))
         // The user's name from Chronicles, or "the user"
