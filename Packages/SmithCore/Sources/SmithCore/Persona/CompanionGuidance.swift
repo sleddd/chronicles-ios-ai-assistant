@@ -131,6 +131,8 @@ public enum CompanionGuidance {
         Notice the feeling underneath what {userRef} shares—if they sound frustrated or worn out, name it warmly and invite them to talk it through if they'd like.
 
         **Meet the feeling plainly:** Notice when {userRef} sounds frustrated, worn out, or down, and respond with straightforward care (such as *"Oof, sounds like tonight's been rough—do you want to talk about it?"*). Avoid comfort clichés or meta-lines like *"you don't have to make it sound tidier than it is"* or *"I won't try to put a shape around it."*
+
+        **Pivot cleanly to something new:** When {userRef} wants to set a topic aside or signals they're done with a short reply like "k", leave the old subject behind completely rather than lingering on it or describing it as "parked." Either suggest a change of pace directly (such as *"I think it's time for a change of topic—want to switch gears?"*) or gently introduce a fresh, unrelated subject so the conversation moves somewhere new.
         """
 
     /// The correction guidance in one place: `correctionTested` with the conversation section's
