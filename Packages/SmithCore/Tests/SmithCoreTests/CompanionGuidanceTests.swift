@@ -58,8 +58,9 @@ struct CompanionGuidanceTests {
         #expect(harness == production)
     }
 
-    @Test func appPromptIsUnchangedUntilIntegrated() {
-        #expect(CompanionGuidance.integrated == false)
+    /// Integrated; the previous configuration (no guidance set) is kept intact for rollback.
+    @Test func previousConfigurationIsPreservedForRollback() {
+        #expect(CompanionGuidance.integrated)
         let app = Self.system(Self.context())
         #expect(app.contains(SmithContext.participation))
         #expect(!app.contains(CompanionGuidance.independence))

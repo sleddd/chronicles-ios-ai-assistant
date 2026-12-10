@@ -14,9 +14,10 @@ import Foundation
 /// Nothing here holds anything about the person. Demonstrations name the companion and the user
 /// through placeholders filled from the app's own names.
 public enum CompanionGuidance {
-    /// Whether the app sends the candidate guidance. Off until the candidate prompts are reviewed;
-    /// off, the app's prompt is exactly what it was (SmithContext.participation and nothing more).
-    public static let integrated = false
+    /// Whether the app sends the candidate guidance. On since 2026-12-09 (accepted provisionally).
+    /// Rollback: set to false, and the app's prompt is exactly what it was before (SmithContext.participation
+    /// and nothing more; commit 544f5c2 and earlier).
+    public static let integrated = true
 
     /// Which provider's validated overlays apply.
     public enum Profile: String, Sendable, CaseIterable {
