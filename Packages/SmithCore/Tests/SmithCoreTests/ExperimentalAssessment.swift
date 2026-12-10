@@ -133,6 +133,26 @@ enum ExperimentalAssessment {
         reciprocal_exploration: they develop an idea or observation of their own.
         none: none of these fits.
         """
+    /// Classifier v2 (round 21b), FROZEN 2026-12-09: the same categories, with the user's guidance on
+    /// reading the developing interaction, and the last six exchanges as context.
+    static let classifierV2 = classifier + """
+
+        Assess the latest message in the context of the developing conversation, including who introduced the subject, what the user requested and how subsequent contributions have been received.
+
+        Distinguish brief acknowledgments during sustained listening from repeated acknowledgments of unsolicited companion-led contributions. Brevity alone does not warrant intervention.
+
+        Give explicit requests for continuation, depth, detail or a particular conversational approach precedence over inferred needs.
+
+        Multiple conversational characteristics may coexist. Fatigue does not negate enthusiasm, appreciation or intellectual interest.
+
+        Select no intervention when the current conversational approach remains appropriate or when there is insufficient evidence that an adjustment is needed.
+        """
+    /// What v2 reads: the last six exchanges ("Them" is the user), the latest message last.
+    static func classifierV2Input(_ messages: [JSONValue]) -> String {
+        let said = messages.filter { $0["role"]?.string == "user" || $0["role"]?.string == "assistant" }
+        return "The recent conversation (\"Them\" is the user; the last line is their latest message):\n" + WrapUp.transcript(Array(said.suffix(12)), name: "Sam")
+    }
+
     static var classifierSchema: JSONValue {
         ["type": "object", "properties": ["demonstration_category": ["type": "string", "enum": .array(categories.map { .string($0) })]],
          "required": ["demonstration_category"], "additionalProperties": false]

@@ -703,8 +703,13 @@ import Testing
                 var took = ""
                 if plan == "classified" || plan == "selective" || plan == "selective-oracle" {
                     let started = Date()
-                    var req = ClaudeRequest(model: model, maxTokens: 300, effort: "low", system: [SystemBlock(ExperimentalAssessment.classifier)],
-                                            messages: [["role": "user", "content": .string("The companion's last message: \(lastSam.isEmpty ? "(none yet)" : lastSam)\n\nThe user's latest message: \(said)")]],
+                    // SMITH_LIVE_CLASSIFIER=v2: the guidance on the developing interaction, six exchanges of context
+                    let v2 = env["SMITH_LIVE_CLASSIFIER"] == "v2"
+                    let input = v2 ? ExperimentalAssessment.classifierV2Input(messages)
+                        : "The companion's last message: \(lastSam.isEmpty ? "(none yet)" : lastSam)\n\nThe user's latest message: \(said)"
+                    var req = ClaudeRequest(model: model, maxTokens: 300, effort: "low",
+                                            system: [SystemBlock(v2 ? ExperimentalAssessment.classifierV2 : ExperimentalAssessment.classifier)],
+                                            messages: [["role": "user", "content": .string(input)]],
                                             jsonSchema: ExperimentalAssessment.classifierSchema)
                     req.countsRefusals = false
                     let answer = try await ChatRunner(transport: transport, tools: []).complete(req)
