@@ -103,7 +103,7 @@ public struct SmithContext: Sendable {
     /// the conversation principles, and the energy and receptivity assessment written before each
     /// reply (`ConversationState`; off, nothing is asked for and no reading goes with messages).
     public static let participationOn = true
-    public static let assessmentOn = false
+    public static let assessmentOn = true
 
     /// How to take part in a conversation.
     public static let participation = """
