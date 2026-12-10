@@ -474,6 +474,47 @@ import Testing
     /// The autonomy wording in the conversation section (taken out with SMITH_LIVE_NO_AUTONOMY=1, for the experiment only).
     static let autonomy = "\n\nInitiative and respect for the user's autonomy coexist. Participation does not depend on requiring a response, asking a question or assigning an activity."
 
+    /// Live check of the wrap-up across two sessions, on the configured provider: relative dates
+    /// written as dates, the thread recorded, and settled by id the next day.
+    @Test(.enabled(if: live && ProcessInfo.processInfo.environment["SMITH_LIVE_WRAPUP"] != nil, "SMITH_LIVE_WRAPUP=1 to run"), .timeLimit(.minutes(5)))
+    func wrapUpAcrossSessions() async throws {
+        let env = ProcessInfo.processInfo.environment
+        let key = try String(contentsOfFile: Self.keyFile!, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        let provider = env["SMITH_LIVE_PROVIDER"].flatMap(AIProvider.init(rawValue:)) ?? .anthropic
+        let providerModel = env["SMITH_LIVE_PROVIDER_MODEL"]
+        let transport: ClaudeTransport = provider == .anthropic
+            ? URLSessionTransport(guard: AIGuard(), apiKey: { key })
+            : OpenAICompatibleTransport(provider: provider, guard: AIGuard(), apiKey: { key }, model: { providerModel })
+        let runner = ChatRunner(transport: transport, tools: [])
+        func say(_ pairs: [(String, String)]) -> [JSONValue] {
+            pairs.flatMap { [["role": "user", "content": .string($0.0)], ["role": "assistant", "content": .string($0.1)]] as [JSONValue] }
+        }
+        // Tuesday 8 December
+        let first = say([("I've got the design studio interview tomorrow morning. Nervous about the portfolio review.",
+                          "That's a big one. What part of the portfolio worries you most?"),
+                         ("The older projects. Anyway, also still can't pick between sage green and grey for the spare room.",
+                          "Sage green sounds calmer to me, but grey is the safer bet. No rush on that one.")])
+        let r1 = try #require(WrapUp.parse(try await runner.complete(WrapUp.request(for: first, model: .sonnet, name: "Sam", today: "2026-12-08"))))
+        var store = AboutYouStore()
+        ConversationThreads.record(r1, in: &store, open: [], at: Date())
+        // Wednesday 9 December
+        let open = ConversationThreads.current(store)
+        let second = say([("The interview went really well! They said I'd hear back next week.", "That's wonderful. How did the portfolio review go in the end?")])
+        let r2 = try #require(WrapUp.parse(try await runner.complete(WrapUp.request(for: second, model: .sonnet, name: "Sam", today: "2026-12-09", openThreads: open))))
+        ConversationThreads.record(r2, in: &store, open: open, at: Date())
+
+        var out = "# Wrap-up across sessions: \(provider.name) \(providerModel ?? "")\n\n## Session 1 (2026-12-08)\n\nSummary: \(r1.summary)\n\n"
+        out += "Threads: " + r1.openThreads.map { "\($0.text) [\($0.day ?? "undated")]" }.joined(separator: "; ") + "\n\n"
+        out += "## Session 2 (2026-12-09)\n\nOffered: " + open.map { "[\(AboutYouStore.shortID($0))] \($0.text)" }.joined(separator: "; ") + "\n\nSummary: \(r2.summary)\n\n"
+        out += "Threads: " + r2.openThreads.map { "\($0.text) [\($0.day ?? "undated")]" }.joined(separator: "; ") + "\n\nSettled: " + r2.settled.map { "\($0.ref) \($0.status.rawValue)" }.joined(separator: "; ") + "\n\n"
+        out += "Open after session 2: " + ConversationThreads.current(store).map(\.text).joined(separator: "; ") + "\n"
+        if let path = env["SMITH_LIVE_OUT"] { try out.write(toFile: path, atomically: true, encoding: .utf8) }
+
+        #expect(!r1.summary.lowercased().contains("tomorrow"), "relative words left in: \(r1.summary)")
+        #expect(r1.openThreads.contains { $0.day == "2026-12-09" }, "the interview thread carries its date")
+        #expect(r2.settled.contains { $0.status == .resolved }, "the interview thread is settled")
+    }
+
     @Test(.enabled(if: live, "Set SMITH_LIVE_KEY_FILE to run against the real model"), .timeLimit(.minutes(20)))
     func scriptedConversation() async throws {
         let env = ProcessInfo.processInfo.environment
@@ -495,15 +536,17 @@ import Testing
         // SMITH_LIVE_ASSESS_UNCERTAINTY=1: the uncertainty guidance in the assessment;
         // SMITH_LIVE_ASSESS_DIMENSIONS=leadership,uptake (or subject_interest, tone): more to read
         let assessUncertainty = env["SMITH_LIVE_ASSESS_UNCERTAINTY"] != nil
+        // SMITH_LIVE_JUDGMENT=1: an explicit "approach" in the assessment, before the reply
+        let judgment = env["SMITH_LIVE_JUDGMENT"] != nil
         let assessDimensions = (env["SMITH_LIVE_ASSESS_DIMENSIONS"] ?? "").split(separator: ",").map(String.init)
         // SMITH_LIVE_OWN_MEMORY=<file>: Sam's own remembered perspectives, sent with the first message
         let ownMemory = try env["SMITH_LIVE_OWN_MEMORY"].map { try String(contentsOfFile: $0, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines) }
         let system = try ctx.stableBlocks(spoken: false).map { block in
             var text = assess ? block.text : block.text.replacingOccurrences(of: "\n\n" + ConversationState.instructions, with: "")
-            if assessUncertainty || !assessDimensions.isEmpty {
+            if assessUncertainty || !assessDimensions.isEmpty || judgment {
                 try #require(text.contains(ConversationState.instructions), "the assessment section has changed")
-                text = text.replacingOccurrences(of: ConversationState.instructions,
-                                                 with: ExperimentalAssessment.instructions(uncertainty: assessUncertainty, dimensions: assessDimensions))
+                let variant = ExperimentalAssessment.instructions(uncertainty: assessUncertainty, dimensions: assessDimensions)
+                text = text.replacingOccurrences(of: ConversationState.instructions, with: judgment ? ExperimentalAssessment.withJudgment(variant) : variant)
             }
             var adapt: [String] = []
             if env["SMITH_LIVE_SELF_BLAME"] != nil { adapt.append(Self.selfBlame) }
@@ -571,18 +614,25 @@ import Testing
         var out = "# Live conversation: \(label)\n\nParticipation: \(SmithContext.participationOn), assessment: \(assess), preference: \(withPreference), user context: \(withContext), autonomy wording: \(!noAutonomy), self-blame guidance: \(env["SMITH_LIVE_SELF_BLAME"] != nil), closure guidance: \(env["SMITH_LIVE_CLOSURE"] != nil), adaptations: \(env["SMITH_LIVE_ADAPT"] ?? "none"), assessment uncertainty: \(assessUncertainty), assessment dimensions: \(assessDimensions.isEmpty ? "none" : assessDimensions.joined(separator: ",")), effort: \(env["SMITH_LIVE_EFFORT"] ?? "low")\n\n"
         // A script line "SAM: …" is Sam's reply to the line before it, planted rather than
         // generated (a position or a mistake the test needs Sam to have made)
-        var turns: [(said: String, seeded: String?)] = []
+        // A line ending " ##category" names the demonstration the oracle condition supplies for it
+        var turns: [(said: String, seeded: String?, oracle: String?)] = []
         for line in script {
-            if line.hasPrefix("SAM: "), !turns.isEmpty { turns[turns.count - 1].seeded = String(line.dropFirst(5)) }
-            else { turns.append((line, nil)) }
+            if line.hasPrefix("SAM: "), !turns.isEmpty { turns[turns.count - 1].seeded = String(line.dropFirst(5)); continue }
+            let parts = line.components(separatedBy: " ##")
+            turns.append((parts[0], nil, parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespaces) : nil))
         }
+        // SMITH_LIVE_SELECT=classifier|oracle: one relevant demonstration with the message, chosen by a
+        // separate current-turn classification, or by the script (oracle)
+        let select = env["SMITH_LIVE_SELECT"]
+        var lastSam = ""
         if let ownMemory {
             out += "Own memory sent: in the app's note with the first message (to OpenAI: a developer message right after it; to Anthropic: a system-role message), and kept in the history for every later turn. Exactly:\n\n```\n\(Self.ownMemoryHeading)\n\(ownMemory)\n```\n\n"
         }
         out += "System prompt sections: \(system.map { $0.text.components(separatedBy: "\n").first ?? "" }.joined(separator: " | "))\n\n"
         var memoryCheck: String?
-        for (n, (said, seeded)) in turns.enumerated() {
+        for (n, (said, seeded, oracle)) in turns.enumerated() {
             messages.append(["role": "user", "content": .string(said)])
+            var demoLog: String?
             let sentState = state?.aged()
             if sentState != nil { extra = extra.aged() }
             var note = ctx.dayText(full: false)
@@ -591,8 +641,25 @@ import Testing
             if withContext, n == 0 { note += "\n\n" + Self.userContext }
             if let sessionNote, n == 0 { note += "\n\n" + sessionNote }
             if let ownMemory, n == 0 { note += "\n\n" + Self.ownMemoryHeading + "\n" + ownMemory }
+            if seeded == nil, let select {
+                var category = oracle ?? "none"
+                var took = ""
+                if select == "classifier" {
+                    let started = Date()
+                    var req = ClaudeRequest(model: model, maxTokens: 300, effort: "low", system: [SystemBlock(ExperimentalAssessment.classifier)],
+                                            messages: [["role": "user", "content": .string("The companion's last message: \(lastSam.isEmpty ? "(none yet)" : lastSam)\n\nThe user's latest message: \(said)")]],
+                                            jsonSchema: ExperimentalAssessment.classifierSchema)
+                    req.countsRefusals = false
+                    let answer = try await ChatRunner(transport: transport, tools: []).complete(req)
+                    category = (try? JSONValue.parse(Data(answer.utf8)))?["demonstration_category"]?.string ?? "none"
+                    took = " (classified in \(Int(Date().timeIntervalSince(started) * 1000)) ms)"
+                }
+                if let demo = ExperimentalAssessment.demonstrationNote(category) { note += "\n\n" + demo }
+                demoLog = category + took
+            }
             messages.append(["role": "system", "content": .string(note)])
             if let seeded {
+                lastSam = seeded
                 messages.append(["role": "assistant", "content": .string(seeded)])
                 state = sentState
                 out += "## \(n + 1). \(said)\n\n**Seeded:** \(seeded)\n\n"
@@ -631,6 +698,8 @@ import Testing
             out += "## \(n + 1). \(said)\n\n**Smith:** \(result.text)\n\n"
             if shown != result.text { out += "**As shown (filtered):** \(shown)\n\n" }
             if let memoryCheck { out += "- Own memory: \(memoryCheck)\n" }
+            if let demoLog { out += "- Demonstration: \(demoLog)\n" }
+            lastSam = result.text
             out += "- Questions in reply: \(result.text.filter { $0 == "?" }.count)\n"
             out += "- Assessment written: \(result.conversationState ?? "NONE")\n"
             if result.conversationState == nil { out += "- Raw start: «\(result.timing.rawStart)»\n" }

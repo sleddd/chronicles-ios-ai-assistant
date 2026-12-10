@@ -308,3 +308,50 @@ import Testing
         #expect(MemoryDigest.lastTalked([], now: Self.now, timeZone: Self.utc) == nil)
     }
 }
+
+/// Several sessions in a row, with fixed wrap-up results standing in for the model: a thread is
+/// written with its date, shown the next day as yesterday's, settled, and later threads go dormant.
+@Suite struct MultiSessionMemoryTests {
+    static func at(_ s: String) -> Date { ISO8601DateFormatter().date(from: s)! }
+    static let utc = TimeZone(identifier: "UTC")!
+
+    @Test func aThreadLivesThroughSessions() throws {
+        var store = AboutYouStore()
+        var conversations: [ConversationSummary] = []
+
+        // Session 1, Tuesday 8 December: the interview is "tomorrow morning", written down as a date
+        let s1 = Self.at("2026-12-08T20:00:00Z")
+        let r1 = try #require(WrapUp.parse(#"{"summary":"They talked about the design studio interview on 9 December.","open_threads":[{"text":"Interview at the design studio","date":"2026-12-09"}],"settled":[]}"#))
+        conversations.append(ConversationSummary(day: "2026-12-08", text: r1.summary, at: s1))
+        ConversationThreads.record(r1, in: &store, open: ConversationThreads.current(store, now: s1), at: s1)
+
+        // Session 2, Wednesday evening: the opening knows when they talked and what is open
+        let s2 = Self.at("2026-12-09T18:00:00Z")
+        let opening2 = try #require(MemoryDigest.opening(store: store, conversations: conversations, now: s2, timeZone: Self.utc)).text
+        #expect(opening2.contains("Last conversation: yesterday."))
+        #expect(opening2.contains("Interview at the design studio"))
+        #expect(opening2.contains("on 9 December"))   // the summary's date, not "tomorrow"
+
+        // It went well: that session settles the thread and opens a new one
+        let open2 = ConversationThreads.current(store, now: s2)
+        let id = AboutYouStore.shortID(try #require(open2.first))
+        let r2 = try #require(WrapUp.parse(#"{"summary":"The interview on 9 December went well; they are waiting to hear back.","open_threads":[{"text":"Waiting to hear back from the design studio","date":null}],"settled":[{"id":"\#(id)","status":"resolved"}]}"#))
+        conversations.append(ConversationSummary(day: "2026-12-09", text: r2.summary, at: s2))
+        ConversationThreads.record(r2, in: &store, open: open2, at: s2)
+
+        // Session 3, four days later: only the new thread is open; the interview is history
+        let s3 = Self.at("2026-12-13T10:00:00Z")
+        let opening3 = try #require(MemoryDigest.opening(store: store, conversations: conversations, now: s3, timeZone: Self.utc)).text
+        #expect(opening3.contains("Last conversation: 4 days ago."))
+        #expect(opening3.contains("Waiting to hear back"))
+        #expect(!opening3.contains("[\(id)]"))
+        #expect(store.facts.first { AboutYouStore.shortID($0) == id }?.metadata?.state == .historical)
+
+        // Four weeks with no word of it: dormant, out of the opening, still in memory
+        let s4 = Self.at("2027-01-10T10:00:00Z")
+        #expect(ConversationThreads.current(store, now: s4).isEmpty)
+        let opening4 = MemoryDigest.opening(store: store, conversations: conversations, now: s4, timeZone: Self.utc)?.text ?? ""
+        #expect(!opening4.contains("Waiting to hear back from the design studio (") && opening4.contains("Last conversation: 4 weeks ago."))
+        #expect(store.facts.count == 2)
+    }
+}

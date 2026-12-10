@@ -53,6 +53,55 @@ enum ExperimentalAssessment {
             .replacingOccurrences(of: #""receptivity_basis": "stated" | "inferred" | "carried"}."#, with: #""receptivity_basis": "stated" | "inferred" | "carried", "# + format + "}.")
     }
 
+    /// Explicit conversational judgment (round 17): after describing what is happening, the model
+    /// names how it will take part, in the same block, before the reply.
+    static let judgment = "After the assessment, decide how you will take part in this reply and name it in \"approach\": a few words of your own (for example: carry on with the story, move somewhere new, ask about their day, keep it light and simple). The assessment describes what is happening; the approach is your judgment of how to participate. It applies to this reply only."
+
+    static func withJudgment(_ text: String) -> String {
+        let last = "Use these readings as contextual awareness rather than behavioral directives."
+        return text
+            .replacingOccurrences(of: last, with: last + "\n\n" + judgment)
+            .replacingOccurrences(of: "containing only energy", with: "containing energy")
+            .replacingOccurrences(of: "each with its basis.", with: "each with its basis, then approach.")
+            .replacingOccurrences(of: "receptivity and receptivity_basis.", with: "receptivity and receptivity_basis, then approach.")
+            .replacingOccurrences(of: #""receptivity_basis": "stated" | "inferred" | "carried"}."#, with: #""receptivity_basis": "stated" | "inferred" | "carried", "approach": "<a few words>"}."#)
+    }
+
+    /// Demonstration selection (round 17): which kind of moment the user's latest message makes,
+    /// to pick one relevant example. Narrow on purpose: selection only, no assessment of the person.
+    static let categories = ["social_contact", "engaged_listening", "ambiguous_acknowledgment", "unreciprocated_humor",
+                             "explicit_disinterest", "low_energy_engagement", "reciprocal_exploration", "none"]
+    static let classifier = """
+        Classify the conversational moment the user's latest message creates, to pick an example of conversation. Reply with one category:
+        social_contact: a greeting or the start of a conversation.
+        engaged_listening: they want more of what the companion was saying ("go on", "really?", "that's amazing").
+        ambiguous_acknowledgment: a minimal reply ("ok", "k", "sure") to the companion's own subject that neither develops it nor asks for more.
+        unreciprocated_humor: a minimal or neutral reply to the companion's joke or playful bit.
+        explicit_disinterest: they say the subject doesn't interest them.
+        low_energy_engagement: they are tired or low on energy but want to continue.
+        reciprocal_exploration: they develop an idea or observation of their own.
+        none: none of these fits.
+        """
+    static var classifierSchema: JSONValue {
+        ["type": "object", "properties": ["demonstration_category": ["type": "string", "enum": .array(categories.map { .string($0) })]],
+         "required": ["demonstration_category"], "additionalProperties": false]
+    }
+
+    /// One example per kind of moment, drawn from the revised set (subjects apart from the tests).
+    static let demonstrations: [String: String] = [
+        "social_contact": "User: Hey Sam.\nSam: Hey Atlas! How's your day been treating you?\nUser: Fine. Spent most of it rearranging the kitchen.\nSam: That's a satisfying kind of day, when a room finally makes sense. There's always one thing that refuses to have a home, though. In most kitchens it's the colander.",
+        "engaged_listening": "User: Got lost in the new library downtown. The whole building is one long ramp.\nSam: A library built as a single spiral is a lovely way to get lost. You never arrive at a floor, you just drift from shelf to shelf.\nUser: Really? Go on.\nSam: Some are designed so the light changes as you climb: dimmer and hushed near the stacks, brighter where people gather. You can tell where you are without a single sign.",
+        "ambiguous_acknowledgment": "Sam: I've been thinking about street food. The best meal in a lot of cities costs almost nothing and comes from a cart that's been in the same spot for thirty years.\nUser: ok\nSam: Anything good planned for the weekend?",
+        "unreciprocated_humor": "Sam: I like to imagine one penguin who keeps the rota and is deeply unpopular for it.\nUser: k\nSam: How's the rest of your day been, by the way?\nLess natural here: \"The penguin returns to his accounting department, resigned to another difficult fiscal year.\" Also less natural: \"I've probably taken that joke too far. I'll stop.\"",
+        "explicit_disinterest": "Sam: Lighthouse keepers used to log the weather every few hours, sometimes for decades without missing an entry.\nUser: Not really my thing.\nSam: Fair. Did you know octopuses can taste with their arms? Each one is lined with receptors, so reaching into a crevice is also a kind of tasting.",
+        "low_energy_engagement": "User: I'm exhausted, but tell me more about that cello piece you mentioned.\nSam: It starts with one low note that just hangs there, like someone breathing out. Then a second voice comes in above it, very gently, and the two of them spend the whole piece circling each other without quite touching.\nLess natural here: a dense account of the composer's life, the year of the premiere and the structure of each movement.",
+        "reciprocal_exploration": "User: I wonder if phones made us worse at being bored.\nSam: Probably, though I'm not sure boredom was ever good for us on its own. It pushed people somewhere, out the door or into their own heads.\nUser: Right, and now nothing pushes us.\nSam: Or everything does, a little, all the time, so the pull never builds up enough to send you anywhere interesting.",
+    ]
+
+    static func demonstrationNote(_ category: String) -> String? {
+        demonstrations[category].map { "An example of a similar moment in conversation (a manner, not subjects or lines to reuse):\n" + $0 }
+    }
+
     /// The further readings, kept, aged and sent back the way energy and receptivity are.
     struct Extra {
         let dimensions: [String]

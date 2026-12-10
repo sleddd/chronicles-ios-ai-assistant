@@ -40,20 +40,23 @@ public enum WrapUp {
             """
         if let today, let date = Day.date(today) {
             text += "\n\n" + """
-                The conversation took place on \(long(date)). Write any time it mentions as a date: resolve words such \
-                as "today", "tomorrow", "this morning" or "on Friday" from that day (for example "on 9 December"). Where \
-                the conversation did not establish when something happens, leave it undated rather than guess.
+                The conversation took place on \(long(date)). In the summary and in the threads, write every time it \
+                mentions as a date, resolved from that day: "tomorrow morning" becomes "on the morning of 9 December", \
+                "next week" becomes "the week of 14 December". No relative words ("today", "tomorrow", "next week") \
+                should remain. Where the conversation did not establish when something happens, leave it undated \
+                rather than guess.
                 """
         }
         text += "\n\n" + """
             Then list the open threads it leaves: things they are waiting on or about to do, decisions still being made, \
             and subjects either of them meant to come back to, practical or not. A thread is something that could \
-            naturally come up again in conversation, not a task for \(name). Give each the date it concerns \
+            naturally come up again in conversation, not a task for \(name). Threads are about their life or a \
+            subject, never about the conversation itself (who asked what, or what went unanswered). Give each the date it concerns \
             (yyyy-MM-dd) only when the conversation established one. Leave out anything settled within the conversation.
 
             If earlier open threads are listed with the conversation, also name those this conversation settled \
-            ("resolved") or overtook with a change of plan or circumstances ("superseded"), by their id. Leave the \
-            others out.
+            ("resolved": what was waited on has happened or been decided) or overtook with a change of plan or \
+            circumstances ("superseded"), by their id. Leave the others out.
             """
         return text
     }

@@ -257,3 +257,14 @@ final class SentenceBox: @unchecked Sendable {
         #expect(e.aged().aged().aged().readings.isEmpty)
     }
 }
+
+@Suite struct JudgmentStageTests {
+    @Test func judgmentIsAddedToTheAssessmentAndItsFormat() {
+        let j = ExperimentalAssessment.withJudgment(ConversationState.instructions)
+        #expect(j.contains("containing energy, energy_basis, receptivity and receptivity_basis, then approach."))
+        #expect(j.contains(#""approach": "<a few words>"}."#))
+        #expect(j.contains("The assessment describes what is happening; the approach is your judgment"))
+        #expect(Set(ExperimentalAssessment.demonstrations.keys) == Set(ExperimentalAssessment.categories.filter { $0 != "none" }))
+        #expect(ExperimentalAssessment.demonstrationNote("none") == nil)
+    }
+}
