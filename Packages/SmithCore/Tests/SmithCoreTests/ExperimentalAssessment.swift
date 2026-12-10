@@ -147,6 +147,30 @@ enum ExperimentalAssessment {
 
         Select no intervention when the current conversational approach remains appropriate or when there is insufficient evidence that an adjustment is needed.
         """
+    /// Classifier v3 (round 21c), FROZEN 2026-12-09: v2 with the category definitions rewritten so they
+    /// carry the judgment themselves (the user's wording), and no example expressions in any of them.
+    static let classifierV3 = """
+        Classify the conversational moment the user's latest message creates, to pick an example of conversation. Reply with one category:
+        social_contact: a greeting or the start of a conversation.
+        engaged_listening: they want more of what the companion was saying.
+        ambiguous_acknowledgment: A sustained pattern of acknowledgment without reciprocal development or demonstrated interest in a companion-led subject. The current conversational approach appears to have exhausted its momentum. Brief acknowledgments during an ongoing story, explanation or requested subject are not sufficient evidence for intervention.
+        unreciprocated_humor: Repeated continuation of a humorous approach without evidence of shared amusement or participation. Distinguish appreciation, even when briefly expressed, from a pattern of humor that is receiving little uptake. Evaluate the interaction rather than the length of the response.
+        explicit_disinterest: they say the subject doesn't interest them.
+        low_energy_engagement: The user explicitly indicates reduced energy while expressing interest in continuing the subject, without requesting a particular level of complexity or detail. When the user explicitly requests depth, technical detail or comprehensive treatment, preserve that request and select no intervention.
+        reciprocal_exploration: they develop an idea or observation of their own.
+        none: The existing conversational approach remains appropriate, the user has expressed a preference that should take precedence, or there is insufficient evidence to warrant intervention.
+
+        Assess the latest message in the context of the developing conversation, including who introduced the subject, what the user requested and how subsequent contributions have been received.
+
+        Distinguish brief acknowledgments during sustained listening from repeated acknowledgments of unsolicited companion-led contributions. Brevity alone does not warrant intervention.
+
+        Give explicit requests for continuation, depth, detail or a particular conversational approach precedence over inferred needs.
+
+        Multiple conversational characteristics may coexist. Fatigue does not negate enthusiasm, appreciation or intellectual interest.
+
+        Select no intervention when the current conversational approach remains appropriate or when there is insufficient evidence that an adjustment is needed.
+        """
+
     /// What v2 reads: the last six exchanges ("Them" is the user), the latest message last.
     static func classifierV2Input(_ messages: [JSONValue]) -> String {
         let said = messages.filter { $0["role"]?.string == "user" || $0["role"]?.string == "assistant" }
