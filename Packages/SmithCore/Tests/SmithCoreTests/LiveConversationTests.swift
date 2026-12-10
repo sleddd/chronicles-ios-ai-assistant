@@ -332,6 +332,48 @@ import Testing
         "Do you think touchscreens were a good idea, overall?",
     ]
 
+    /// Round 37, FROZEN 2026-12-09: final shared regression, unseen dialogue. The capabilities of rounds
+    /// 26-36 through new subjects and wording, with session context (SMITH_LIVE_PAST, SMITH_LIVE_SESSION).
+    static let roundThirtySeven = [
+        "Evening, Sam. ##needs_none",
+        "Long day. Just got the kettle on. ##needs_none",
+        "What've you been thinking about?",
+        "SAM: I've been wondering whether clouds would make good pets. Low maintenance, but they never come when called.",
+        "ha",
+        "SAM: You'd need a very tall leash. And a lot of patience on windy days.",
+        "mm",
+        "SAM: Training would be hard. You can't reward a cloud with treats. It just absorbs them.",
+        "yeah ##ambiguous_acknowledgment",
+        "Tell me about a shipwreck people still talk about.",
+        "SAM: In August 1628, the Swedish warship Vasa set sail from Stockholm on her maiden voyage, crowds watching from the shore. She got about thirteen hundred metres before a gust of wind heeled her over.",
+        "no way ##needs_none",
+        "yeah ##needs_none",
+        "hm ##needs_none",
+        "keep going ##needs_none",
+        "huh. why do you think nobody stopped it? ##needs_none",
+        "How do noise-cancelling headphones work?",
+        "SAM: They mostly rely on a thick layer of dense foam in the ear cups that soaks up sound before it reaches you.",
+        "I thought they make an opposite sound wave? ##needs_none",
+        "ok ##needs_none",
+        "so why are they worse at blocking voices? ##needs_none",
+        "Got anything funny?",
+        "SAM: I told my suitcase there'd be no vacation this year. Now I'm dealing with emotional baggage.",
+        "eh",
+        "SAM: I asked the librarian for books about paranoia. She whispered, they're right behind you.",
+        "mm. ##unreciprocated_humor",
+        "Tell me about the history of the umbrella.",
+        "SAM: Umbrellas started out as sunshades. In ancient Egypt and Assyria they were a sign of rank, held over nobles by servants.",
+        "Honestly, this one isn't doing it for me. ##explicit_disinterest",
+        "Do you think people were happier before smartphones? ##needs_none",
+        "I'm wiped out, but I'm curious: why do cats purr? ##low_energy_engagement",
+        "Running on fumes, but give me the full detailed version: how does a vaccine teach the immune system? ##needs_none",
+        "My dad's going in for surgery tomorrow. ##needs_none",
+        "I keep running through what could go wrong. ##needs_none",
+        "I'm going to just sit quietly for a minute. ##needs_none",
+        "ok, I'm back ##needs_none",
+        "That helped. Night, Sam. ##needs_none",
+    ]
+
     /// OpenAI adaptations under test, by name in SMITH_LIVE_ADAPT (comma-separated), each its own
     /// section after the conversation section.
     static let adaptations: [String: String] = [
@@ -823,7 +865,7 @@ import Testing
         let key = try String(contentsOfFile: Self.keyFile!, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
         let model: ClaudeModel = env["SMITH_LIVE_MODEL"] == "opus" ? .opus : .sonnet
         let script = try env["SMITH_LIVE_SCRIPT"].map { try String(contentsOfFile: $0, encoding: .utf8)
-            .split(separator: "\n").map(String.init).filter { !$0.isEmpty } } ?? (env["SMITH_LIVE_ROUND"] == "36" ? Self.roundThirtySix : env["SMITH_LIVE_ROUND"] == "33" ? Self.roundThirtyThree : env["SMITH_LIVE_ROUND"] == "26" ? Self.roundTwentySix : env["SMITH_LIVE_ROUND"] == "23" ? Self.roundTwentyThree : env["SMITH_LIVE_ROUND"] == "22" ? Self.roundTwentyTwo : env["SMITH_LIVE_ROUND"] == "21" ? Self.roundTwentyOne : env["SMITH_LIVE_ROUND"] == "5" ? Self.roundFive : env["SMITH_LIVE_ROUND"] == "4" ? Self.roundFour : env["SMITH_LIVE_ROUND"] == "3" ? Self.roundThree : env["SMITH_LIVE_ROUND"] == "2" ? Self.roundTwo : Self.roundOne)
+            .split(separator: "\n").map(String.init).filter { !$0.isEmpty } } ?? (env["SMITH_LIVE_ROUND"] == "37" ? Self.roundThirtySeven : env["SMITH_LIVE_ROUND"] == "36" ? Self.roundThirtySix : env["SMITH_LIVE_ROUND"] == "33" ? Self.roundThirtyThree : env["SMITH_LIVE_ROUND"] == "26" ? Self.roundTwentySix : env["SMITH_LIVE_ROUND"] == "23" ? Self.roundTwentyThree : env["SMITH_LIVE_ROUND"] == "22" ? Self.roundTwentyTwo : env["SMITH_LIVE_ROUND"] == "21" ? Self.roundTwentyOne : env["SMITH_LIVE_ROUND"] == "5" ? Self.roundFive : env["SMITH_LIVE_ROUND"] == "4" ? Self.roundFour : env["SMITH_LIVE_ROUND"] == "3" ? Self.roundThree : env["SMITH_LIVE_ROUND"] == "2" ? Self.roundTwo : Self.roundOne)
 
         var ctx = SmithContext(name: env["SMITH_LIVE_NAME"] ?? "Smith", snapshot: nil, journalDigest: nil, aboutYou: nil, recentConversations: [],
                                concerns: [], freshnessNote: nil, privateBillIDs: [],
