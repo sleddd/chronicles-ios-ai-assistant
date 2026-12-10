@@ -293,6 +293,14 @@ final class SentenceBox: @unchecked Sendable {
         }
         #expect(ExperimentalAssessment.classifierV6.contains("Reduced energy alone does not warrant intervention.") && !ExperimentalAssessment.classifierV6.contains("does not exclude this classification") && ExperimentalAssessment.classifierV6.contains("Asking a question establishes a desired subject"))
         #expect(ExperimentalAssessment.classifierV7.contains("rather than whether reduced energy is present") && !ExperimentalAssessment.classifierV7.contains("Reduced energy may persist"))
+        // The frozen policy: the classifier observes, code decides
+        #expect(ExperimentalAssessment.eligible(category: "low_energy_engagement", explicitDelivery: true, emotional: false) == nil)
+        #expect(ExperimentalAssessment.eligible(category: "low_energy_engagement", explicitDelivery: false, emotional: true) == nil)
+        #expect(ExperimentalAssessment.eligible(category: "low_energy_engagement", explicitDelivery: false, emotional: false) == "low_energy_engagement")
+        #expect(ExperimentalAssessment.eligible(category: "unreciprocated_humor", explicitDelivery: true, emotional: true) == "unreciprocated_humor")
+        #expect(ExperimentalAssessment.statedOnly(ConversationState.Reading(value: "low", source: .inferred)) == nil)
+        #expect(ExperimentalAssessment.statedOnly(ConversationState.Reading(value: "low", source: .stated))?.value == "low")
+        #expect(ExperimentalAssessment.classifierV7Observed.hasPrefix(ExperimentalAssessment.classifierV7))
         #expect(ExperimentalAssessment.energyLine(ConversationState.Reading(value: "low", source: .stated, age: 2)).hasSuffix("low (they said so, 2 messages ago)."))
         #expect(ExperimentalAssessment.simple.contains("containing only energy and receptivity.") && !ExperimentalAssessment.simple.contains("_basis"))
     }

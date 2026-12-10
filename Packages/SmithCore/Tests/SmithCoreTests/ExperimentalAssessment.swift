@@ -207,6 +207,34 @@ enum ExperimentalAssessment {
         .replacingOccurrences(of: "low_energy_engagement: The user has indicated reduced energy, either in the current message or through recent conversational context that remains applicable, and the current interaction invites a substantive conversational contribution. Reduced energy may persist across messages without requiring repeated disclosure. New evidence may supersede an earlier assessment. Select this category when adapting delivery would support continued engagement and the user has not already specified their desired manner of delivery. Reduced energy alone does not warrant intervention. Greetings, acknowledgments, disclosures and ordinary social exchanges do not inherently require a low-energy direction. Explicit requests for brevity, simplicity, depth, technical detail or another manner of delivery take precedence.",
                               with: "low_energy_engagement: The user has expressed reduced energy and is currently inviting a substantive contribution whose cognitive demands would benefit from adjustment. Evaluate whether the anticipated demands of the response warrant intervention, rather than whether reduced energy is present. Ordinary social exchanges, personal disclosures and emotionally significant news do not inherently warrant reduced cognitive complexity. When the user has explicitly specified the desired manner of delivery, respect that preference and select no intervention.")
 
+    /// The frozen attunement architecture (round 28): v7's categories plus two independent
+    /// observations, and an application policy that alone decides whether a low-energy direction may
+    /// be given. The classifier observes; code enforces.
+    static let classifierV7Observed = classifierV7 + """
+
+
+        Also report two observations about the current message. They are independent of the category and do not change it:
+        explicit_delivery_preference: The user has specified the desired complexity, depth, brevity or manner of delivery for the current contribution.
+        emotionally_significant_context: The current exchange concerns personally significant emotional circumstances, experiences or news that call for direct social responsiveness.
+        """
+    static var observedSchema: JSONValue {
+        ["type": "object", "properties": [
+            "demonstration_category": ["type": "string", "enum": .array(categories.map { .string($0) })],
+            "explicit_delivery_preference": ["type": "boolean"],
+            "emotionally_significant_context": ["type": "boolean"],
+        ], "required": ["demonstration_category", "explicit_delivery_preference", "emotionally_significant_context"], "additionalProperties": false]
+    }
+    /// Application policy: a low-energy direction is never given when the user stated how they want
+    /// it delivered, or when the exchange is emotionally significant.
+    static func eligible(category: String, explicitDelivery: Bool, emotional: Bool) -> String? {
+        if category == "low_energy_engagement", explicitDelivery || emotional { return nil }
+        return category
+    }
+    /// Only energy they stated reaches the classifier; an inference stays with the companion.
+    static func statedOnly(_ r: ConversationState.Reading?) -> ConversationState.Reading? {
+        r?.source == .stated ? r : nil
+    }
+
     /// v6's input: v2's six exchanges, then the app's energy reading from before this message.
     static func classifierV6Input(_ messages: [JSONValue], energy: ConversationState.Reading?) -> String {
         classifierV2Input(messages) + "\n\n" + energyLine(energy)
