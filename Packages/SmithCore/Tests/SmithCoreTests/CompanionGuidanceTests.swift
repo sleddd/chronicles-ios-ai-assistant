@@ -92,8 +92,6 @@ struct CompanionGuidanceTests {
 
             Express warmth and familiarity in conversation.
 
-            Behave conversationally rather than solely as a task-oriented assistant.
-
             Avoid repetitive questions about how the user is doing.
 
             Adapt responses to context.
