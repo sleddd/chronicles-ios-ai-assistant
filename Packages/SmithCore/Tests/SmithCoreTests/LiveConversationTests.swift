@@ -813,11 +813,12 @@ import Testing
             if let sessionNote, n == 0 { note += "\n\n" + sessionNote }
             if let ownMemory, n == 0 { note += "\n\n" + Self.ownMemoryHeading + "\n" + ownMemory }
             if seeded == nil, assess, assessReminder { note += "\n\n" + ConversationState.reminder }
-            var planLog: String?
-            if seeded == nil, let plan {
-                var approach = plan == "oracle" ? oracle.flatMap { ExperimentalAssessment.oracleApproaches[$0] } : nil
+            // The classifier for this turn, as a function: awaited first (sequential) or raced against a
+            // speculative reply (SMITH_LIVE_PARALLEL=1)
+            let classifierPlans: Set<String> = ["classified", "selective", "selective-oracle", "selective-revised", "selective-revised2"]
+            func classifyNow(_ messages: [JSONValue], _ lastSam: String) async throws -> (approach: String?, took: String, ms: Int) {
+                var approach: String? = nil
                 var took = ""
-                if plan == "classified" || plan == "selective" || plan == "selective-oracle" || plan == "selective-revised" || plan == "selective-revised2" {
                     let started = Date()
                     // SMITH_LIVE_CLASSIFIER=v2: the guidance on the developing interaction, six exchanges of context
                     let version = env["SMITH_LIVE_CLASSIFIER"]
@@ -855,6 +856,20 @@ import Testing
                                 : plan == "selective-revised2" ? ExperimentalAssessment.revisedDirections2
                                 : ExperimentalAssessment.fullDirections)[category]
                     took = " [\(category)]\(observed) (classified in \(Int(Date().timeIntervalSince(started) * 1000)) ms)"
+                    return (approach, took, Int(Date().timeIntervalSince(started) * 1000))
+            }
+            let parallel = env["SMITH_LIVE_PARALLEL"] != nil && seeded == nil && plan.map { classifierPlans.contains($0) } == true
+            // SMITH_LIVE_DEADLINE_MS: a classification arriving later than this is discarded (parallel only)
+            let deadline = env["SMITH_LIVE_DEADLINE_MS"].flatMap(Int.init)
+            var sequentialClassifierMs: Int?
+            var planLog: String?
+            if seeded == nil, let plan {
+                var approach = plan == "oracle" ? oracle.flatMap { ExperimentalAssessment.oracleApproaches[$0] } : nil
+                var took = ""
+                if classifierPlans.contains(plan), !parallel {
+                    let r = try await classifyNow(messages, lastSam)
+                    approach = r.approach; took = r.took
+                    sequentialClassifierMs = r.ms
                 }
                 if plan == "separate" {
                     let started = Date()
@@ -912,9 +927,69 @@ import Testing
                 memoryCheck = body.contains(encodedLine) ? "present in the request body" : "MISSING from the request body"
             }
             let used = Box()
-            let result = try await runner.run(request) { e in
-                if case .lookedUp(let tool, let r) = e { used.add("\(tool) → \(r)") }
-                if case .sentence(let s) = e { used.addSentence(s) }
+            var parallelLog: String?
+            let result: ChatTurnResult
+            if parallel {
+                // Speculative reply and classifier at once. The reply is only buffered; its tools are inert
+                // stubs that record an attempt; nothing of it is kept unless it is accepted.
+                let attempted = Box()
+                let specTools: [LocalTool] = [
+                    ReactTool { _ in attempted.add("react"); return true },
+                    ExpressTool { _ in attempted.add("express") },
+                    MemoryTool { [past] action in
+                        attempted.add("memory")
+                        if case .search(let query) = action { return MemoryRecall.text(store: AboutYouStore(), conversations: past, query) }
+                        return "No memories found."
+                    },
+                ]
+                var specRunner = ChatRunner(transport: transport, tools: specTools + [DiscoverToolsTool(exposure: exposure, catalog: [:])],
+                                            phraseGuard: PhraseGuard(phrases: []))
+                specRunner.exposure = exposure
+                let specBox = Box()
+                let began = Date()
+                let firstAt = FirstTime()
+                let spec = Task { [specRunner, request] in
+                    try await specRunner.run(request) { e in
+                        if case .lookedUp(let tool, let r) = e { specBox.add("\(tool) → \(r)") }
+                        if case .sentence(let s) = e { firstAt.mark(began); specBox.addSentence(s) }
+                    }
+                }
+                let snapshot = messages, last = lastSam
+                let c = try await classifyNow(snapshot, last)
+                let expired = deadline.map { c.ms > $0 } ?? false
+                planLog = (expired ? "none (deadline passed; classifier said: \(c.approach ?? "none"))" : (c.approach ?? "none")) + c.took
+                if let approach = c.approach, !expired {
+                    // Regenerate with the direction; the speculative reply is thrown away
+                    spec.cancel()
+                    let discarded = specBox.sentences.joined(separator: " ").count
+                    messages[messages.count - 1] = ["role": "system", "content": .string(note + "\n\n" + ExperimentalAssessment.directionNote(approach))]
+                    let directed = ClaudeRequest(model: model, maxTokens: 16000, effort: env["SMITH_LIVE_EFFORT"] ?? "low", system: system, messages: messages,
+                                                 tools: runner.toolDefinitions(webSearch: false))
+                    let r = try await runner.run(directed) { e in
+                        if case .lookedUp(let tool, let r) = e { used.add("\(tool) → \(r)") }
+                        if case .sentence(let s) = e { used.addSentence(s) }
+                    }
+                    let fs = r.timing.firstSentence.map { Int($0.components.seconds * 1000 + $0.components.attoseconds / 1_000_000_000_000_000) } ?? 0
+                    parallelLog = "regenerated; classifier \(c.ms) ms; first words \(c.ms + fs) ms; discarded \(discarded) characters; speculative tool attempts: \(attempted.all.count)"
+                    result = r
+                } else {
+                    let r = try await spec.value
+                    for a in specBox.all { used.add(a) }
+                    for t in specBox.sentences { used.addSentence(t) }
+                    let fs = firstAt.ms ?? 0
+                    let release = max(fs, min(c.ms, deadline ?? c.ms))
+                    parallelLog = "\(expired ? "expired" : "accepted"); classifier \(c.ms) ms; speculative first sentence \(fs) ms; first words \(release) ms; speculative tool attempts: \(attempted.all.count)"
+                    result = r
+                }
+            } else {
+                result = try await runner.run(request) { e in
+                    if case .lookedUp(let tool, let r) = e { used.add("\(tool) → \(r)") }
+                    if case .sentence(let s) = e { used.addSentence(s) }
+                }
+                if let ms = sequentialClassifierMs {
+                    let fs = result.timing.firstSentence.map { Int($0.components.seconds * 1000 + $0.components.attoseconds / 1_000_000_000_000_000) } ?? 0
+                    parallelLog = "sequential; classifier \(ms) ms; first words \(ms + fs) ms"
+                }
             }
             messages = result.messages
             let kept = (sentState ?? ConversationState()).updated(assessment: result.conversationState)
@@ -929,6 +1004,7 @@ import Testing
             if let memoryCheck { out += "- Own memory: \(memoryCheck)\n" }
             if let demoLog { out += "- Demonstration: \(demoLog)\n" }
             if let planLog { out += "- Direction: \(planLog)\n" }
+            if let parallelLog { out += "- Timing to first words: \(parallelLog)\n" }
             lastSam = result.text
             out += "- Questions in reply: \(result.text.filter { $0 == "?" }.count)\n"
             out += "- Assessment written: \(result.conversationState ?? "NONE")\n"
@@ -951,4 +1027,12 @@ private final class Box: @unchecked Sendable {
     func addSentence(_ s: String) { lock.lock(); said.append(s); lock.unlock() }
     var sentences: [String] { lock.lock(); defer { lock.unlock() }; return said }
     var all: [String] { lock.lock(); defer { lock.unlock() }; return items }
+}
+
+/// When the first sentence arrived, once.
+final class FirstTime: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Int?
+    func mark(_ since: Date) { lock.lock(); if value == nil { value = Int(Date().timeIntervalSince(since) * 1000) }; lock.unlock() }
+    var ms: Int? { lock.lock(); defer { lock.unlock() }; return value }
 }
