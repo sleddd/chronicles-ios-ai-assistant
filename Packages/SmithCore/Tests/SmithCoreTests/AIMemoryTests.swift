@@ -25,12 +25,12 @@ import Testing
         let who = "You are \(CompanionName.fallback), a warm, curious, and intellectually independent companion talking with the user."
         #expect(ctx.identity == who)
         // The conversation principles come between who is who and the tools; the assessment comes last
-        let talk = (SmithContext.participationOn ? "\n\n" + SmithContext.participation : "")
-            + (SmithContext.personaCardSent ? "\n\n" + ctx.persona.card.prompt(companionName: CompanionName.fallback) : "")
+        let card = SmithContext.personaCardSent ? ctx.persona.card.prompt(companionName: CompanionName.fallback) + "\n\n" : ""
+        let talk = SmithContext.participationOn ? "\n\n" + SmithContext.participation : ""
         let reading = SmithContext.assessmentOn ? "\n\n" + ConversationState.instructions : ""
-        #expect(ctx.stableBlocks(spoken: false).map(\.text) == [who + talk + "\n\n" + SmithContext.toolAccess + reading])
+        #expect(ctx.stableBlocks(spoken: false).map(\.text) == [card + who + talk + "\n\n" + SmithContext.toolAccess + reading])
         ctx.memoryEnabled = true
-        #expect(ctx.stableBlocks(spoken: false).map(\.text) == [who + talk + "\n\n" + SmithContext.toolAccess + "\n\n" + SmithContext.memoryFoundation + reading])
+        #expect(ctx.stableBlocks(spoken: false).map(\.text) == [card + who + talk + "\n\n" + SmithContext.toolAccess + "\n\n" + SmithContext.memoryFoundation + reading])
     }
 
     @Test func identityNamesBothCompanionAndUser() {
@@ -39,7 +39,9 @@ import Testing
         let ctx = SmithContext(name: "Nova", snapshot: snap, journalDigest: nil, aboutYou: nil, recentConversations: [],
                                concerns: [], freshnessNote: nil, privateBillIDs: [])
         #expect(ctx.identity == "You are Nova, a warm, curious, and intellectually independent companion talking with Alex.")
-        #expect(ctx.stableBlocks(spoken: false)[0].text.hasPrefix(ctx.identity + "\n\n"))
+        // The persona card first (when sent), then who is who
+        let card = SmithContext.personaCardSent ? ctx.persona.card.prompt(companionName: "Nova") + "\n\n" : ""
+        #expect(ctx.stableBlocks(spoken: false)[0].text.hasPrefix(card + ctx.identity + "\n\n"))
     }
 
     @Test func memoryInContextSaysWhomItIsAbout() throws {

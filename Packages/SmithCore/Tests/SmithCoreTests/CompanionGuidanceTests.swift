@@ -135,18 +135,15 @@ struct CompanionGuidanceTests {
         }
     }
 
-    /// The chosen persona card goes after the conversation guidance and before tool access; spoken
-    /// replies add what the voice can do.
+    /// The chosen persona card comes first, then the identity line; spoken replies add what the voice can do.
     @Test(arguments: CompanionPersona.allCases)
-    func personaCardFollowsTheGuidance(_ persona: CompanionPersona) throws {
+    func personaCardComesFirst(_ persona: CompanionPersona) throws {
         var ctx = Self.context(CompanionGuidance.candidate(.openAI, companion: "Sam", user: "Atlas"))
         ctx.persona = persona
         let text = Self.system(ctx)
         let card = persona.card.prompt(companionName: "Sam")
         #expect(SmithContext.personaCardSent && !card.isEmpty)
-        let cardAt = try #require(text.range(of: card)), toolsAt = try #require(text.range(of: SmithContext.toolAccess))
-        let guidanceAt = try #require(text.range(of: CompanionGuidance.correction))
-        #expect(guidanceAt.upperBound <= cardAt.lowerBound && cardAt.upperBound <= toolsAt.lowerBound)
+        #expect(text.hasPrefix(card + "\n\n" + ctx.identity + "\n\nConversation"))
         #expect(!text.contains(PersonaPrompt.plainSpeech))
         ctx.expressiveVoice = false
         #expect(ctx.stableBlocks(spoken: true).map(\.text).joined().contains(PersonaPrompt.plainSpeech))

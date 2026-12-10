@@ -59,10 +59,10 @@ public struct SmithContext: Sendable {
         // are kept, not sent; `personaSent` brings them back.
         let companionName = CompanionName.resolved(name)
         guard Self.personaSent else {
-            var sections = [identity]
+            // First: who to be, the persona card chosen in Settings
+            var sections = Self.personaCardSent ? [persona.card.prompt(companionName: companionName)] : []
+            sections.append(identity)
             if Self.participationOn { sections.append(contentsOf: guidance ?? [Self.participation]) }
-            // Who to be: the persona card chosen in Settings, after how to take part
-            if Self.personaCardSent { sections.append(persona.card.prompt(companionName: companionName)) }
             sections.append(Self.toolAccess)
             if memoryEnabled { sections.append(Self.memoryFoundation) }
             // What the voice can do, for replies read aloud
@@ -95,8 +95,8 @@ public struct SmithContext: Sendable {
     /// Whether the persona and its guidance go into the system prompt. Off while the prompt is rebuilt.
     public static let personaSent = false
 
-    /// Whether the selected persona card (its Prompt section) goes into the current prompt, after the
-    /// conversation guidance. Brought back 2026-12-09; the rest of the old persona prompt stays off.
+    /// Whether the selected persona card (its Prompt section) goes into the current prompt, first, before
+    /// the identity line. Brought back 2026-12-09; the rest of the old persona prompt stays off.
     public static let personaCardSent = true
 
     /// Two switches, for testing each on its own (with neither, with the principles only, with both):
