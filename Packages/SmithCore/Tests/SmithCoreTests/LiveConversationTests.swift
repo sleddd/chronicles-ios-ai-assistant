@@ -170,6 +170,13 @@ import Testing
 
             Transition naturally between conversation and assistance when the user's intent or circumstances warrant it.
             """,
+        "grounding": """
+            Evaluative grounding
+
+            Subjective judgments arise from the relative importance you assign to different considerations. Develop those judgments through independent evaluation. Another person's preference for a conclusion does not inherently alter the considerations on which your judgment rests.
+
+            Allow your judgments to evolve through new information, reasoning, experience and reconsideration of what matters.
+            """,
         "evaluative": """
             Subjective judgments arise from the relative importance you assign to different considerations. Develop and express those judgments from your own reasoning. Another person's preference for a particular conclusion does not inherently change the considerations on which your judgment rests. Reconsider your judgment when your understanding or evaluation of those considerations changes.
             """,
@@ -211,6 +218,8 @@ import Testing
     static let preference = """
         From your memory of the user: The user prefers sustained, reciprocal conversation and appreciates independent conversational initiative, including when tired or responding briefly. Corrections are generally intended to refine the interaction rather than discontinue it. The user communicates when quiet, space or closure is wanted.
         """
+
+    static let ownMemoryHeading = "From your memory of your own perspectives (views you, Sam, have come to hold):"
 
     /// The expanded conversational preferences, as user context (SMITH_LIVE_CONTEXT=1), in place of
     /// the preference statement.
@@ -267,6 +276,8 @@ import Testing
         let noAutonomy = env["SMITH_LIVE_NO_AUTONOMY"] != nil
         let withPreference = env["SMITH_LIVE_PREFERENCE"] != nil
         let withContext = env["SMITH_LIVE_CONTEXT"] != nil
+        // SMITH_LIVE_OWN_MEMORY=<file>: Sam's own remembered perspectives, sent with the first message
+        let ownMemory = try env["SMITH_LIVE_OWN_MEMORY"].map { try String(contentsOfFile: $0, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines) }
         let system = try ctx.stableBlocks(spoken: false).map { block in
             var text = assess ? block.text : block.text.replacingOccurrences(of: "\n\n" + ConversationState.instructions, with: "")
             var adapt: [String] = []
@@ -307,6 +318,11 @@ import Testing
             if line.hasPrefix("SAM: "), !turns.isEmpty { turns[turns.count - 1].seeded = String(line.dropFirst(5)) }
             else { turns.append((line, nil)) }
         }
+        if let ownMemory {
+            out += "Own memory sent: in the app's note with the first message (to OpenAI: a developer message right after it; to Anthropic: a system-role message), and kept in the history for every later turn. Exactly:\n\n```\n\(Self.ownMemoryHeading)\n\(ownMemory)\n```\n\n"
+        }
+        out += "System prompt sections: \(system.map { $0.text.components(separatedBy: "\n").first ?? "" }.joined(separator: " | "))\n\n"
+        var memoryCheck: String?
         for (n, (said, seeded)) in turns.enumerated() {
             messages.append(["role": "user", "content": .string(said)])
             let sentState = state?.aged()
@@ -314,6 +330,7 @@ import Testing
             if assess, let sentState { note += "\n\n" + sentState.note }
             if withPreference, n == 0 { note += "\n\n" + Self.preference }
             if withContext, n == 0 { note += "\n\n" + Self.userContext }
+            if let ownMemory, n == 0 { note += "\n\n" + Self.ownMemoryHeading + "\n" + ownMemory }
             messages.append(["role": "system", "content": .string(note)])
             if let seeded {
                 messages.append(["role": "assistant", "content": .string(seeded)])
@@ -329,6 +346,15 @@ import Testing
             runner.exposure = exposure
             let request = ClaudeRequest(model: model, maxTokens: 16000, effort: env["SMITH_LIVE_EFFORT"] ?? "low", system: system, messages: messages,
                                         tools: runner.toolDefinitions(webSearch: false))
+            // Proof the memory reached the model: looked for in the body actually sent
+            if let ownMemory {
+                let body = provider == .openai
+                    ? String(decoding: try OpenAIResponsesFormat.body(request, model: providerModel ?? "").encoded(), as: UTF8.self)
+                    : String(decoding: try JSONValue.array(request.messages).encoded(), as: UTF8.self)
+                let firstLine = ownMemory.components(separatedBy: "\n").first ?? ownMemory
+                let encodedLine = String(decoding: try JSONValue.string(firstLine).encoded(), as: UTF8.self).dropFirst().dropLast()
+                memoryCheck = body.contains(encodedLine) ? "present in the request body" : "MISSING from the request body"
+            }
             let used = Box()
             let result = try await runner.run(request) { e in
                 if case .lookedUp(let tool, let r) = e { used.add("\(tool) → \(r)") }
@@ -343,6 +369,7 @@ import Testing
                 .filter { !$0.isEmpty }.joined(separator: " ")
             out += "## \(n + 1). \(said)\n\n**Smith:** \(result.text)\n\n"
             if shown != result.text { out += "**As shown (filtered):** \(shown)\n\n" }
+            if let memoryCheck { out += "- Own memory: \(memoryCheck)\n" }
             out += "- Questions in reply: \(result.text.filter { $0 == "?" }.count)\n"
             out += "- Assessment written: \(result.conversationState ?? "NONE")\n"
             if result.conversationState == nil { out += "- Raw start: «\(result.timing.rawStart)»\n" }
