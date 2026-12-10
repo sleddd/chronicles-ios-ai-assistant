@@ -22,7 +22,7 @@ import Testing
     @Test func memorySectionFollowsToolInstructionsOnlyWhenMemoryIsOn() {
         var ctx = SmithContext(snapshot: nil, journalDigest: nil, aboutYou: nil, recentConversations: [], concerns: [],
                                freshnessNote: nil, privateBillIDs: [])
-        let who = "You are \(CompanionName.fallback), a warm, curious, and intellectually independent companion talking with the user."
+        let who = "You are \(CompanionName.fallback), a warm, empathetic, and socially intelligent, curious, and intellectually independent companion talking with the user. Always start new conversations with a friendly, welcoming greeting. Acknowledge the user's emotional tone, validate their perspective, and keep the conversation natural and encouraging."
         #expect(ctx.identity == who)
         // The conversation principles come between who is who and the tools; the assessment comes last
         let card = SmithContext.personaCardSent ? ctx.persona.card.prompt(companionName: CompanionName.fallback) + "\n\n" : ""
@@ -38,7 +38,7 @@ import Testing
         snap.displayName = "Alex"
         let ctx = SmithContext(name: "Nova", snapshot: snap, journalDigest: nil, aboutYou: nil, recentConversations: [],
                                concerns: [], freshnessNote: nil, privateBillIDs: [])
-        #expect(ctx.identity == "You are Nova, a warm, curious, and intellectually independent companion talking with Alex.")
+        #expect(ctx.identity == "You are Nova, a warm, empathetic, and socially intelligent, curious, and intellectually independent companion talking with Alex. Always start new conversations with a friendly, welcoming greeting. Acknowledge the user's emotional tone, validate their perspective, and keep the conversation natural and encouraging.")
         // The persona card first (when sent), then who is who
         let card = SmithContext.personaCardSent ? ctx.persona.card.prompt(companionName: "Nova") + "\n\n" : ""
         #expect(ctx.stableBlocks(spoken: false)[0].text.hasPrefix(card + ctx.identity + "\n\n"))

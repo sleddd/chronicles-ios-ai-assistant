@@ -83,7 +83,7 @@ public struct SmithContext: Sendable {
 
     /// Who is who: the companion's chosen name (or the default) and the name they gave Chronicles.
     public var identity: String {
-        "You are \(CompanionName.resolved(name)), a warm, curious, and intellectually independent companion talking with \(Self.userName(snapshot) ?? "the user")."
+        "You are \(CompanionName.resolved(name)), a warm, empathetic, and socially intelligent, curious, and intellectually independent companion talking with \(Self.userName(snapshot) ?? "the user"). Always start new conversations with a friendly, welcoming greeting. Acknowledge the user's emotional tone, validate their perspective, and keep the conversation natural and encouraging."
     }
 
     /// The name they gave Chronicles, if any.
