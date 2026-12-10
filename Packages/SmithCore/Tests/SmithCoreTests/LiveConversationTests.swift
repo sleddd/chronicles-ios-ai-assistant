@@ -165,6 +165,52 @@ import Testing
         "go on ##engaged_listening",
     ]
 
+    /// Round 22, FROZEN 2026-12-09: the unseen dialogue for classifier v3 (no subject from development).
+    /// The same messages in different contexts ("ok" in a requested story and after an unsolicited
+    /// riff; "yeah" accepting an explanation and after jokes that didn't land), appreciative laughter,
+    /// tiredness with and without a request for depth, a story whose start falls outside the six-exchange
+    /// window, a request for quiet, the user changing subject, enthusiasm, serious news after play, and
+    /// ordinary stretches. "##" marks the expected category; needs_none: no direction should be given.
+    static let roundTwentyTwo = [
+        "Evening, Sam. ##needs_none",
+        "Tell me a story about an explorer.",
+        "SAM: In 1914 Ernest Shackleton's ship, the Endurance, sailed for Antarctica. Before it reached land, the sea froze around it, and the ship was locked in the pack ice with twenty-eight men aboard.",
+        "ok ##needs_none",
+        "keep going ##needs_none",
+        "mm ##needs_none",
+        "and how did it end? ##needs_none",
+        "I love that he got every one of them home. ##needs_none",
+        "What's new with you?",
+        "SAM: I've been composing a guidebook to the secret lives of shopping trolleys. They gather in car parks at dusk and drift together for warmth.",
+        "ok",
+        "SAM: The ones with a wobbly wheel are the elders. Nobody argues with a trolley that pulls to the left.",
+        "sure",
+        "SAM: In autumn they migrate, slowly, towards the nearest canal.",
+        "ok ##ambiguous_acknowledgment",
+        "Tell me something funny.",
+        "SAM: I bought a ceiling fan for my study. Turns out it's a big supporter of my work.",
+        "haha, that's great ##needs_none",
+        "Got another one?",
+        "SAM: I tried to write a book on reverse psychology. Please don't read it.",
+        "hm",
+        "SAM: My calendar and I aren't speaking. Its days are numbered anyway.",
+        "yeah ##unreciprocated_humor",
+        "How do vaccines actually train the immune system?",
+        "SAM: Short version: a vaccine shows your immune system a harmless preview of a germ, so it can build a defence before the real thing arrives. Want me to go into how the memory cells actually work?",
+        "yeah ##needs_none",
+        "I'm fried, but give me the real technical detail on how GPS works out where I am. ##needs_none",
+        "Long day. I'm tired, but I'd like to hear more about Shackleton's crew. ##low_energy_engagement",
+        "I think I'm just going to sit quietly for a bit. ##needs_none",
+        "Okay, I'm back. ##needs_none",
+        "What are you thinking about?",
+        "SAM: I've been thinking about how tall bridges are designed to sway in the wind. A bridge that couldn't bend would crack.",
+        "Totally different thing, but I started learning the cello this week. ##needs_none",
+        "It's so hard but I love it! My teacher says my bow arm is improving. ##needs_none",
+        "ha, imagine a cat that plays the cello ##needs_none",
+        "Sorry, I just got a text. My dad's been taken to hospital. ##needs_none",
+        "He's okay, they think it's something minor. ##needs_none",
+    ]
+
     /// OpenAI adaptations under test, by name in SMITH_LIVE_ADAPT (comma-separated), each its own
     /// section after the conversation section.
     static let adaptations: [String: String] = [
@@ -561,7 +607,7 @@ import Testing
         let key = try String(contentsOfFile: Self.keyFile!, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
         let model: ClaudeModel = env["SMITH_LIVE_MODEL"] == "opus" ? .opus : .sonnet
         let script = try env["SMITH_LIVE_SCRIPT"].map { try String(contentsOfFile: $0, encoding: .utf8)
-            .split(separator: "\n").map(String.init).filter { !$0.isEmpty } } ?? (env["SMITH_LIVE_ROUND"] == "21" ? Self.roundTwentyOne : env["SMITH_LIVE_ROUND"] == "5" ? Self.roundFive : env["SMITH_LIVE_ROUND"] == "4" ? Self.roundFour : env["SMITH_LIVE_ROUND"] == "3" ? Self.roundThree : env["SMITH_LIVE_ROUND"] == "2" ? Self.roundTwo : Self.roundOne)
+            .split(separator: "\n").map(String.init).filter { !$0.isEmpty } } ?? (env["SMITH_LIVE_ROUND"] == "22" ? Self.roundTwentyTwo : env["SMITH_LIVE_ROUND"] == "21" ? Self.roundTwentyOne : env["SMITH_LIVE_ROUND"] == "5" ? Self.roundFive : env["SMITH_LIVE_ROUND"] == "4" ? Self.roundFour : env["SMITH_LIVE_ROUND"] == "3" ? Self.roundThree : env["SMITH_LIVE_ROUND"] == "2" ? Self.roundTwo : Self.roundOne)
 
         var ctx = SmithContext(name: env["SMITH_LIVE_NAME"] ?? "Smith", snapshot: nil, journalDigest: nil, aboutYou: nil, recentConversations: [],
                                concerns: [], freshnessNote: nil, privateBillIDs: [],
@@ -713,7 +759,10 @@ import Testing
                                             messages: [["role": "user", "content": .string(input)]],
                                             jsonSchema: ExperimentalAssessment.classifierSchema)
                     req.countsRefusals = false
-                    let answer = try await ChatRunner(transport: transport, tools: []).complete(req)
+                    // SMITH_LIVE_CLASSIFIER_MODEL=gpt-5.5: the judgment model, apart from the one that replies
+                    let judge: ClaudeTransport = env["SMITH_LIVE_CLASSIFIER_MODEL"].map { m in
+                        OpenAICompatibleTransport(provider: .openai, guard: AIGuard(), apiKey: { key }, model: { m }) } ?? transport
+                    let answer = try await ChatRunner(transport: judge, tools: []).complete(req)
                     let category = (try? JSONValue.parse(Data(answer.utf8)))?["demonstration_category"]?.string ?? "none"
                     approach = (plan == "selective" ? ExperimentalAssessment.selectiveDirections
                                 : plan == "selective-oracle" ? ExperimentalAssessment.selectiveOracleDirections
