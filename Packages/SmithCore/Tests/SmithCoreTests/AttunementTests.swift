@@ -161,3 +161,23 @@ final class AttunementTimeline: @unchecked Sendable {
     func set(_ t: AttunedTurn.Timeline) { lock.withLock { v = t } }
     func get() -> AttunedTurn.Timeline? { lock.withLock { v } }
 }
+
+@Suite struct HostedSearchTests {
+    @Test func aTurnOfferingHostedSearchIsJudgedFirstAndNeverSpeculative() async throws {
+        let transport = RecordingTransport(replies: [SSE.textReply("Something new.")])
+        let runner = ChatRunner(transport: transport, tools: [])
+        var request = AttunedTurnTests.request
+        request.tools = [["type": "web_search_20250305", "name": "web_search"]]
+        let (stream, sink) = AsyncStream<ChatEvent>.makeStream()
+        let box = AttunementTimeline()
+        let result = try await AttunedTurn.run(runner: runner, request: request,
+                                               judge: AttunedTurnTests.SlowJudge(AttunedTurnTests.direct, after: .milliseconds(50)),
+                                               energy: nil, deadline: .milliseconds(500), sink: sink) { box.set($0) }
+        sink.finish(); for await _ in stream {}
+        // One reply only, written after the judgment and with its direction: no speculative request was sent
+        #expect(transport.bodies.count == 1)
+        #expect(transport.bodies[0].contains("Your direction for this reply"))
+        #expect(box.get()?.sequential == true && result.text == "Something new.")
+        #expect(!AttunedTurn.offersHostedSearch(AttunedTurnTests.request))
+    }
+}

@@ -927,7 +927,13 @@ final class SmithBrain {
         func at(_ i: ContinuousClock.Instant?) -> String? {
             i.map { let d = $0 - start; return "\(Int(d.components.seconds * 1000 + d.components.attoseconds / 1_000_000_000_000_000)) ms" }
         }
-        var lines: [String] = ["", "Timeline (from " + (s.voiceEnded != nil ? "when you stopped speaking" : "sending") + "):"]
+        var lines: [String] = [""]
+        // The two waits that matter: the one you feel, and the part the app is responsible for
+        if spoken, let audio = s.firstAudio {
+            if let end = s.voiceEnded { lines.append("End of speech → first audio: \(ms(audio - end)) ms (includes the listening pause)") }
+            if let ready = s.transcriptReady, s.voiceEnded != nil { lines.append("Transcript ready → first audio: \(ms(audio - ready)) ms") }
+        }
+        lines.append("Timeline (from " + (s.voiceEnded != nil ? "when you stopped speaking" : "sending") + "):")
         if s.voiceEnded != nil, let t = at(s.transcriptReady) { lines.append("Transcript ready: \(t)") }
         if let t = at(s.started) { lines.append("Reply started: \(t)") }
         if let t = at(s.judgmentStarted) { lines.append("Judgment started: \(t)") }
@@ -937,6 +943,8 @@ final class SmithBrain {
         if spoken, let t = at(s.firstAudio) { lines.append("First audio: \(t)") }
         return lines.count > 2 ? lines.joined(separator: "\n") : ""
     }
+
+    private static func ms(_ d: Duration) -> Int { Int(d.components.seconds * 1000 + d.components.attoseconds / 1_000_000_000_000_000) }
 
     static func lookupTitle(_ tool: String) -> String {
         switch tool {

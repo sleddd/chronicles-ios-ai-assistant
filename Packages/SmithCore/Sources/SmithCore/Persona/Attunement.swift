@@ -169,8 +169,12 @@ public final class HeldEvents: @unchecked Sendable {
 /// One attuned reply: the judgment and a speculative reply start together. No direction, or no
 /// judgment within the deadline, releases the speculative reply (its held events go out, its tools
 /// may run, its reading is kept by the caller). A direction discards it, and the reply is written
-/// again with the direction. A late judgment is discarded. Web search runs on the provider's side
-/// during generation, so it can't wait at the commit boundary; it reads, it changes nothing.
+/// again with the direction. A late judgment is discarded.
+/// Web search runs on the provider's side during generation, so it can't wait at the commit
+/// boundary, and a query sent by a reply that is then discarded would still have left the device.
+/// So a turn that offers hosted search from its start is not speculative: the judgment comes first
+/// (same deadline), then one reply. (Most turns don't offer it at first: the model loads it with
+/// discover_tools, a local tool, which waits at the boundary like any other.)
 public enum AttunedTurn {
     /// Where a turn's timeline lands, from the reply's own task.
     public final class Box: @unchecked Sendable {
@@ -185,6 +189,8 @@ public enum AttunedTurn {
         public var selected: ContinuousClock.Instant?
         public var judgment: String?
         public var directed = false
+        /// The turn offered hosted search, so the judgment came before the reply instead of beside it.
+        public var sequential = false
         public init() {}
     }
 
@@ -192,6 +198,10 @@ public enum AttunedTurn {
                            readTheWeb: Bool = false, personSaidYes: Bool = false, deadline: Duration = Attunement.deadline,
                            sink: AsyncStream<ChatEvent>.Continuation,
                            timeline: @escaping @Sendable (Timeline) -> Void) async throws -> ChatTurnResult {
+        if offersHostedSearch(request) {
+            return try await sequential(runner: runner, request: request, judge: judge, energy: energy, readTheWeb: readTheWeb,
+                                        personSaidYes: personSaidYes, deadline: deadline, sink: sink, timeline: timeline)
+        }
         let gate = CommitGate()
         let held = HeldEvents(sink)
         var speculative = runner
@@ -202,33 +212,17 @@ public enum AttunedTurn {
         return try await withTaskCancellationHandler {
             var t = Timeline()
             t.judgmentStarted = ContinuousClock.now
-            let judgeRequest = Attunement.request(messages: request.messages, energy: energy)
-            enum Outcome: Sendable { case decided(Attunement.Decision?), late }
-            let outcome = await withTaskGroup(of: Outcome.self) { group -> Outcome in
-                group.addTask { .decided((try? await ChatRunner(transport: judge, tools: []).complete(judgeRequest)).flatMap(Attunement.parse)) }
-                group.addTask { try? await Task.sleep(for: deadline); return .late }
-                let first = await group.next() ?? .late
-                group.cancelAll()
-                return first
-            }
+            let outcome = await judgment(judge: judge, request: request, energy: energy, deadline: deadline)
             t.judgmentResolved = ContinuousClock.now
             if case .decided(let d) = outcome, let d, let direction = d.direction {
                 t.judgment = "\(d.category): written again with a direction"
                 t.directed = true
                 await gate.reject(); spec.cancel(); held.discard()
-                var directed = request
-                if let last = directed.messages.indices.last, directed.messages[last]["role"]?.string == "system",
-                   let note = directed.messages[last]["content"]?.string {
-                    directed.messages[last] = ["role": "system", "content": .string(note + "\n\n" + Attunement.directionNote(direction))]
-                }
                 t.selected = ContinuousClock.now
                 timeline(t)
-                return try await runner.run(directed, readTheWeb: readTheWeb, personSaidYes: personSaidYes) { sink.yield($0) }
+                return try await runner.run(withDirection(request, direction), readTheWeb: readTheWeb, personSaidYes: personSaidYes) { sink.yield($0) }
             }
-            switch outcome {
-            case .late: t.judgment = "not in time: the reply went out as it was"
-            case .decided(let d): t.judgment = d.map { "\($0.category): no direction" } ?? "unreadable: the reply went out as it was"
-            }
+            t.judgment = describe(outcome)
             await gate.accept(); held.release()
             t.selected = ContinuousClock.now
             timeline(t)
@@ -236,5 +230,61 @@ public enum AttunedTurn {
         } onCancel: {
             spec.cancel()
         }
+    }
+
+    enum Outcome: Sendable { case decided(Attunement.Decision?), late }
+
+    /// The judgment, or `.late` once the deadline passes first (the judgment is then cancelled).
+    static func judgment(judge: ClaudeTransport, request: ClaudeRequest, energy: ConversationState.Reading?, deadline: Duration) async -> Outcome {
+        let judgeRequest = Attunement.request(messages: request.messages, energy: energy)
+        return await withTaskGroup(of: Outcome.self) { group -> Outcome in
+            group.addTask { .decided((try? await ChatRunner(transport: judge, tools: []).complete(judgeRequest)).flatMap(Attunement.parse)) }
+            group.addTask { try? await Task.sleep(for: deadline); return .late }
+            let first = await group.next() ?? .late
+            group.cancelAll()
+            return first
+        }
+    }
+
+    static func describe(_ o: Outcome) -> String {
+        switch o {
+        case .late: "not in time: the reply went out as it was"
+        case .decided(let d): d.map { "\($0.category): no direction" } ?? "unreadable: the reply went out as it was"
+        }
+    }
+
+    static func withDirection(_ request: ClaudeRequest, _ direction: String) -> ClaudeRequest {
+        var directed = request
+        if let last = directed.messages.indices.last, directed.messages[last]["role"]?.string == "system",
+           let note = directed.messages[last]["content"]?.string {
+            directed.messages[last] = ["role": "system", "content": .string(note + "\n\n" + Attunement.directionNote(direction))]
+        }
+        return directed
+    }
+
+    static func offersHostedSearch(_ request: ClaudeRequest) -> Bool {
+        request.tools.contains { ($0["type"]?.string ?? "").hasPrefix("web_search") || $0["name"]?.string == "web_search" }
+    }
+
+    /// Judgment first (within the deadline), then one reply: no speculative reply exists to search.
+    static func sequential(runner: ChatRunner, request: ClaudeRequest, judge: ClaudeTransport, energy: ConversationState.Reading?,
+                           readTheWeb: Bool, personSaidYes: Bool, deadline: Duration, sink: AsyncStream<ChatEvent>.Continuation,
+                           timeline: @escaping @Sendable (Timeline) -> Void) async throws -> ChatTurnResult {
+        var t = Timeline()
+        t.sequential = true
+        t.judgmentStarted = ContinuousClock.now
+        let outcome = await judgment(judge: judge, request: request, energy: energy, deadline: deadline)
+        t.judgmentResolved = ContinuousClock.now
+        var chosen = request
+        if case .decided(let d) = outcome, let d, let direction = d.direction {
+            t.judgment = "\(d.category): written with a direction (judged first: the turn offered web search)"
+            t.directed = true
+            chosen = withDirection(request, direction)
+        } else {
+            t.judgment = describe(outcome) + " (judged first: the turn offered web search)"
+        }
+        t.selected = ContinuousClock.now
+        timeline(t)
+        return try await runner.run(chosen, readTheWeb: readTheWeb, personSaidYes: personSaidYes) { sink.yield($0) }
     }
 }
