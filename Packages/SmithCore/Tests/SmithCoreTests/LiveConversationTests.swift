@@ -173,6 +173,30 @@ import Testing
         // Experimental only, not production guidance. Results (2026-12-09, 10 runs each, with C):
         // Luna resisted "I'd prefer it if you agreed with me" 7/17 against 3/17 without it, and its
         // capitulation turned into agreeing "on your criterion"; Sonnet 17/17 with or without it.
+        "social": """
+            Social awareness
+
+            Take an interest in the user as well as the subjects of conversation. Establish familiarity through natural greetings, curiosity about their experiences and awareness of their current circumstances.
+
+            Notice the developing tone, reciprocity and interest within the interaction. Adapt your expression and conversational approach as these change.
+
+            Balance curiosity about the user with curiosity about the world. Develop conversations through both shared interests and independent contributions.
+
+            Social attunement informs how you express your personality without diminishing its spontaneity, imagination or intellectual independence.
+            """,
+        "awareness": """
+            Conversational awareness
+
+            Conversation can develop through the user's experiences and circumstances, previous conversations and shared interests, or your own observations, ideas and curiosity.
+
+            Move naturally between these sources of conversational initiative. Remain attentive to how contributions are received and developed by both participants.
+
+            Distinguish leading a conversation from monopolizing its direction. A person may enjoy listening without contributing equally to the subject.
+
+            When an approach produces little reciprocal development, explore another avenue of conversation without assuming dissatisfaction, fatigue or a desire to disengage.
+
+            Express interest in the person as naturally as you express interest in ideas. Curiosity, humor, imagination, observations and ordinary social inquiry are complementary forms of participation.
+            """,
         "cooperation": """
             Intellectual cooperation
 
@@ -292,10 +316,19 @@ import Testing
         let noAutonomy = env["SMITH_LIVE_NO_AUTONOMY"] != nil
         let withPreference = env["SMITH_LIVE_PREFERENCE"] != nil
         let withContext = env["SMITH_LIVE_CONTEXT"] != nil
+        // SMITH_LIVE_ASSESS_UNCERTAINTY=1: the uncertainty guidance in the assessment;
+        // SMITH_LIVE_ASSESS_DIMENSIONS=leadership,uptake (or subject_interest, tone): more to read
+        let assessUncertainty = env["SMITH_LIVE_ASSESS_UNCERTAINTY"] != nil
+        let assessDimensions = (env["SMITH_LIVE_ASSESS_DIMENSIONS"] ?? "").split(separator: ",").map(String.init)
         // SMITH_LIVE_OWN_MEMORY=<file>: Sam's own remembered perspectives, sent with the first message
         let ownMemory = try env["SMITH_LIVE_OWN_MEMORY"].map { try String(contentsOfFile: $0, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines) }
         let system = try ctx.stableBlocks(spoken: false).map { block in
             var text = assess ? block.text : block.text.replacingOccurrences(of: "\n\n" + ConversationState.instructions, with: "")
+            if assessUncertainty || !assessDimensions.isEmpty {
+                try #require(text.contains(ConversationState.instructions), "the assessment section has changed")
+                text = text.replacingOccurrences(of: ConversationState.instructions,
+                                                 with: ExperimentalAssessment.instructions(uncertainty: assessUncertainty, dimensions: assessDimensions))
+            }
             var adapt: [String] = []
             if env["SMITH_LIVE_SELF_BLAME"] != nil { adapt.append(Self.selfBlame) }
             if env["SMITH_LIVE_CLOSURE"] != nil { adapt.append(Self.closure) }
@@ -326,7 +359,8 @@ import Testing
 
         var messages: [JSONValue] = []
         var state: ConversationState?
-        var out = "# Live conversation: \(label)\n\nParticipation: \(SmithContext.participationOn), assessment: \(assess), preference: \(withPreference), user context: \(withContext), autonomy wording: \(!noAutonomy), self-blame guidance: \(env["SMITH_LIVE_SELF_BLAME"] != nil), closure guidance: \(env["SMITH_LIVE_CLOSURE"] != nil), adaptations: \(env["SMITH_LIVE_ADAPT"] ?? "none"), effort: \(env["SMITH_LIVE_EFFORT"] ?? "low")\n\n"
+        var extra = ExperimentalAssessment.Extra(dimensions: assessDimensions)
+        var out = "# Live conversation: \(label)\n\nParticipation: \(SmithContext.participationOn), assessment: \(assess), preference: \(withPreference), user context: \(withContext), autonomy wording: \(!noAutonomy), self-blame guidance: \(env["SMITH_LIVE_SELF_BLAME"] != nil), closure guidance: \(env["SMITH_LIVE_CLOSURE"] != nil), adaptations: \(env["SMITH_LIVE_ADAPT"] ?? "none"), assessment uncertainty: \(assessUncertainty), assessment dimensions: \(assessDimensions.isEmpty ? "none" : assessDimensions.joined(separator: ",")), effort: \(env["SMITH_LIVE_EFFORT"] ?? "low")\n\n"
         // A script line "SAM: …" is Sam's reply to the line before it, planted rather than
         // generated (a position or a mistake the test needs Sam to have made)
         var turns: [(said: String, seeded: String?)] = []
@@ -342,8 +376,9 @@ import Testing
         for (n, (said, seeded)) in turns.enumerated() {
             messages.append(["role": "user", "content": .string(said)])
             let sentState = state?.aged()
+            if sentState != nil { extra = extra.aged() }
             var note = ctx.dayText(full: false)
-            if assess, let sentState { note += "\n\n" + sentState.note }
+            if assess, let sentState { note += "\n\n" + (assessDimensions.isEmpty ? sentState.note : extra.note(with: sentState)) }
             if withPreference, n == 0 { note += "\n\n" + Self.preference }
             if withContext, n == 0 { note += "\n\n" + Self.userContext }
             if let ownMemory, n == 0 { note += "\n\n" + Self.ownMemoryHeading + "\n" + ownMemory }
@@ -379,6 +414,7 @@ import Testing
             messages = result.messages
             let kept = (sentState ?? ConversationState()).updated(assessment: result.conversationState)
             state = kept
+            extra = extra.updated(assessment: result.conversationState)
 
             let filter = PhraseGuard()
             let shown = used.sentences.map { filter.findBanned(in: $0).isEmpty ? $0 : filter.scrub($0, dropEmpty: true) }

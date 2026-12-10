@@ -237,3 +237,23 @@ final class SentenceBox: @unchecked Sendable {
         #expect(PhraseGuard(phrases: ["I'm here"]).scrub("Hi — I’m here. Quiet hello?") == "Hi. Quiet hello?")
     }
 }
+
+@Suite struct ExperimentalAssessmentTests {
+    @Test func eachVariantChangesEveryPartItMeansTo() {
+        let plain = ConversationState.instructions
+        #expect(ExperimentalAssessment.instructions(uncertainty: true, dimensions: []).contains("Ambiguous conversational signals may remain ambiguous."))
+        let x = ExperimentalAssessment.instructions(uncertainty: true, dimensions: ["leadership", "uptake"])
+        #expect(x.contains("and who is leading the conversation, how their latest message takes up the conversation, in the context"))
+        #expect(x.contains("containing only energy, receptivity, leadership, uptake, each with its basis."))
+        #expect(x.contains(#""uptake": "acknowledgment" | "appreciation""#))
+        #expect(ExperimentalAssessment.instructions(uncertainty: false, dimensions: []) == plain)
+    }
+
+    @Test func extraReadingsAreReadAgedAndSent() {
+        let json = #"{"energy":"unknown","energy_basis":"carried","receptivity":"open","receptivity_basis":"inferred","leadership":"companion_led","leadership_basis":"inferred","uptake":"acknowledgment","uptake_basis":"inferred"}"#
+        let e = ExperimentalAssessment.Extra(dimensions: ["leadership", "uptake"]).updated(assessment: json)
+        #expect(e.readings["uptake"]?.value == "acknowledgment")
+        #expect(e.aged().note(with: ConversationState()).contains(#""leadership":"companion_led""#))
+        #expect(e.aged().aged().aged().readings.isEmpty)
+    }
+}
