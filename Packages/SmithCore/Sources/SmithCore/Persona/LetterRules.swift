@@ -27,23 +27,23 @@ public enum LetterRules {
     }
 
     public static func checkRequest(letter: String, rules: [String], model: ClaudeModel) -> ClaudeRequest {
-        var r = ClaudeRequest(model: model, maxTokens: 2000, effort: "low", system: [SystemBlock(checkerPrompt)],
+        var ruleCheckRequest = ClaudeRequest(model: model, maxTokens: 2000, effort: "low", system: [SystemBlock(checkerPrompt)],
                               messages: [["role": "user", "content": .string(checkMessage(letter: letter, rules: rules))]],
                               jsonSchema: schema)
         // A check Smith runs for itself: a declined one is never counted against them
-        r.countsRefusals = false
-        return r
+        ruleCheckRequest.countsRefusals = false
+        return ruleCheckRequest
     }
 
     /// The broken rules as reasons for a rewrite ("broke the rule \"…\" (where)"). Only
     /// rules that are on the list; anything unreadable counts as nothing broken.
     public static func broken(in answer: String, rules: [String]) -> [String] {
-        guard let v = try? JSONValue.parse(Data(answer.utf8)) else { return [] }
+        guard let response = try? JSONValue.parse(Data(answer.utf8)) else { return [] }
         var seen = Set<Int>()
-        return (v["broken"]?.array ?? []).compactMap { b in
-            guard let n = b["rule"]?.int, rules.indices.contains(n - 1), seen.insert(n).inserted else { return nil }
-            let at = (b["where"]?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(160)
-            return "broke the rule \"\(rules[n - 1])\"" + (at.isEmpty ? "" : " (\(at))")
+        return (response["broken"]?.array ?? []).compactMap { brokenRule in
+            guard let ruleNumber = brokenRule["rule"]?.int, rules.indices.contains(ruleNumber - 1), seen.insert(ruleNumber).inserted else { return nil }
+            let whereBroken = (brokenRule["where"]?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(160)
+            return "broke the rule \"\(rules[ruleNumber - 1])\"" + (whereBroken.isEmpty ? "" : " (\(whereBroken))")
         }
     }
 }

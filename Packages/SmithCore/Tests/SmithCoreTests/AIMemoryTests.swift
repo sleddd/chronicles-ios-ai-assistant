@@ -9,10 +9,10 @@ import Testing
 
     func unlocked(_ server: FakeChronicles) async throws -> (ChroniclesClient, ChroniclesSession) {
         let client = ChroniclesClient(transport: server)
-        guard case .unlocked(let s) = try await client.signIn(email: FakeChronicles.email, password: FakeChronicles.password) else {
+        guard case .unlocked(let session) = try await client.signIn(email: FakeChronicles.email, password: FakeChronicles.password) else {
             Issue.record("expected unlock"); throw ChroniclesError.locked
         }
-        return (client, s)
+        return (client, session)
     }
 
     func fields(_ server: FakeChronicles, _ id: Int) -> JSONValue { server.decrypt(id)?.1["_customFields"] ?? [:] }
@@ -20,35 +20,35 @@ import Testing
     // MARK: the system prompt
 
     @Test func memorySectionFollowsToolInstructionsOnlyWhenMemoryIsOn() {
-        var ctx = SmithContext(snapshot: nil, journalDigest: nil, aboutYou: nil, recentConversations: [], concerns: [],
+        var context = SmithContext(snapshot: nil, journalDigest: nil, aboutYou: nil, recentConversations: [], concerns: [],
                                freshnessNote: nil, privateBillIDs: [])
         let who = "You are \(CompanionName.fallback), a warm, empathetic, and socially intelligent, curious, and intellectually independent companion talking with the user. Always start new conversations with a friendly, welcoming greeting. Acknowledge the user's emotional tone, validate their perspective, and keep the conversation natural and encouraging."
-        #expect(ctx.identity == who)
+        #expect(context.identity == who)
         // The conversation principles come between who is who and the tools; the assessment comes last
-        let card = SmithContext.personaCardSent ? ctx.persona.card.prompt(companionName: CompanionName.fallback) + "\n\n" : ""
+        let card = SmithContext.personaCardSent ? context.persona.card.prompt(companionName: CompanionName.fallback) + "\n\n" : ""
         let talk = SmithContext.participationOn ? "\n\n" + SmithContext.participation : ""
         let reading = SmithContext.assessmentOn ? "\n\n" + ConversationState.instructions : ""
-        #expect(ctx.stableBlocks(spoken: false).map(\.text) == [card + who + talk + "\n\n" + SmithContext.toolAccess + reading])
-        ctx.memoryEnabled = true
-        #expect(ctx.stableBlocks(spoken: false).map(\.text) == [card + who + talk + "\n\n" + SmithContext.toolAccess + "\n\n" + SmithContext.memoryFoundation + reading])
+        #expect(context.stableBlocks(spoken: false).map(\.text) == [card + who + talk + "\n\n" + SmithContext.toolAccess + reading])
+        context.memoryEnabled = true
+        #expect(context.stableBlocks(spoken: false).map(\.text) == [card + who + talk + "\n\n" + SmithContext.toolAccess + "\n\n" + SmithContext.memoryFoundation + reading])
     }
 
     @Test func identityNamesBothCompanionAndUser() {
-        var snap = ChroniclesSnapshot(exportedAt: now)
-        snap.displayName = "Alex"
-        let ctx = SmithContext(name: "Nova", snapshot: snap, journalDigest: nil, aboutYou: nil, recentConversations: [],
+        var snapshot = ChroniclesSnapshot(exportedAt: now)
+        snapshot.displayName = "Alex"
+        let context = SmithContext(name: "Nova", snapshot: snapshot, journalDigest: nil, aboutYou: nil, recentConversations: [],
                                concerns: [], freshnessNote: nil, privateBillIDs: [])
-        #expect(ctx.identity == "You are Nova, a warm, empathetic, and socially intelligent, curious, and intellectually independent companion talking with Alex. Always start new conversations with a friendly, welcoming greeting. Acknowledge the user's emotional tone, validate their perspective, and keep the conversation natural and encouraging.")
+        #expect(context.identity == "You are Nova, a warm, empathetic, and socially intelligent, curious, and intellectually independent companion talking with Alex. Always start new conversations with a friendly, welcoming greeting. Acknowledge the user's emotional tone, validate their perspective, and keep the conversation natural and encouraging.")
         // The persona card first (when sent), then who is who
-        let card = SmithContext.personaCardSent ? ctx.persona.card.prompt(companionName: "Nova") + "\n\n" : ""
-        #expect(ctx.stableBlocks(spoken: false)[0].text.hasPrefix(card + ctx.identity + "\n\n"))
+        let card = SmithContext.personaCardSent ? context.persona.card.prompt(companionName: "Nova") + "\n\n" : ""
+        #expect(context.stableBlocks(spoken: false)[0].text.hasPrefix(card + context.identity + "\n\n"))
     }
 
     @Test func memoryInContextSaysWhomItIsAbout() throws {
-        var a = AboutYouStore()
-        a.remember("I find tidal patterns fascinating", category: .smith)
-        a.remember("Prefers short replies in the morning", category: .style)
-        let opening = try #require(MemoryDigest.opening(store: a, conversations: [], user: "Alex"))
+        var store = AboutYouStore()
+        store.remember("I find tidal patterns fascinating", category: .smith)
+        store.remember("Prefers short replies in the morning", category: .style)
+        let opening = try #require(MemoryDigest.opening(store: store, conversations: [], user: "Alex"))
         #expect(opening.text.contains("How Alex likes you to be"))
         #expect(opening.text.contains("(about you"))
         #expect(opening.text.contains("(about Alex"))
@@ -60,10 +60,10 @@ import Testing
     // MARK: storage
 
     @Test func everyRecordGoesToAIMemoryTaggedForWhatItIs() {
-        var f = Fact(text: "Enjoys long walks", category: .aboutYou, source: .noticed, confirmed: true, at: now)
-        f.tags = ["interest", "walking"]
+        var fact = Fact(text: "Enjoys long walks", category: .aboutYou, source: .noticed, confirmed: true, at: now)
+        fact.tags = ["interest", "walking"]
         let records: [SmithRecord] = [
-            .fact(f),
+            .fact(fact),
             .letter(Letter(date: now, yourMessage: nil, text: "Dear you")),
             .conversation(ConversationSummary(day: "2026-11-25", text: "Talked about walks.", at: now)),
             .reminder(Reminder(text: "Call back", day: nil, time: nil, at: now)),
@@ -81,8 +81,8 @@ import Testing
         guard case .letter = read(["letter"]) else { Issue.record("not a letter"); return }
         guard case .reminder = read(["reminder"]) else { Issue.record("not a reminder"); return }
         guard case .conversation = read(["conversation", "summary"]) else { Issue.record("not a summary"); return }
-        guard case .fact(let f) = read(["conversation", "project"]) else { Issue.record("not a memory"); return }
-        #expect(f.tags == ["conversation", "project"])
+        guard case .fact(let fact) = read(["conversation", "project"]) else { Issue.record("not a memory"); return }
+        #expect(fact.tags == ["conversation", "project"])
         // Records of plan changes are for reading in Chronicles, not kept on the device
         #expect(read(["change"]) == nil)
         #expect(SmithRecord.from(content: "<p>Plan</p>", metadata: ["_taxonomyId": 18, "_customFields": ["smithKind": "planChange"]],
@@ -90,8 +90,8 @@ import Testing
     }
 
     @Test func anOlderUntaggedNoteComesBackTheSame() throws {
-        let f = Fact(text: "Likes tea", category: .likes, source: .noticed, confirmed: true, at: now)
-        let entry = SmithRecord.fact(f).entry(topicID: 18)
+        let fact = Fact(text: "Likes tea", category: .likes, source: .noticed, confirmed: true, at: now)
+        let entry = SmithRecord.fact(fact).entry(topicID: 18)
         // In Chronicles it carries the tag its kind gives it, for filtering there
         #expect(EntryTags.of(entry.metadata["_customFields"]) == ["preference"])
         guard case .fact(let back)? = SmithRecord.from(content: entry.content, metadata: entry.metadata, topic: SmithTopics.aiMemory,
@@ -107,14 +107,14 @@ import Testing
         try server.put(entry: 71, content: "<p>Written by them</p>", metadata: ["_taxonomyId": 20])
         try server.put(entry: 72, content: "<p>Smith changed the plan</p>", metadata: ["_taxonomyId": 21, "_customFields": ["smithKind": "planChange"]])
         let (client, session) = try await unlocked(server)
-        let r = try await ChroniclesLiveSync(client: client, session: session).refresh(now: now)
-        let mine = try #require(r.smithRecords.first { $0.entryID == 70 })
+        let refreshed = try await ChroniclesLiveSync(client: client, session: session).refresh(now: now)
+        let mine = try #require(refreshed.smithRecords.first { $0.entryID == 70 })
         #expect(mine.misplaced && mine.owned && mine.oldTopic == SmithTopics.memories)
-        let theirs = try #require(r.smithRecords.first { $0.entryID == 71 })
+        let theirs = try #require(refreshed.smithRecords.first { $0.entryID == 71 })
         #expect(theirs.misplaced && !theirs.owned)
-        #expect(r.legacyChanges == [72])
-        #expect(r.legacyLeft == [SmithTopics.memories: 2, SmithTopics.changes: 1])
-        #expect(r.smithTopicIDs[SmithTopics.aiMemory] == 18)
+        #expect(refreshed.legacyChanges == [72])
+        #expect(refreshed.legacyLeft == [SmithTopics.memories: 2, SmithTopics.changes: 1])
+        #expect(refreshed.smithTopicIDs[SmithTopics.aiMemory] == 18)
 
         // Moving: theirs stays theirs, in AI Memory now, with the tag its kind gives it
         let writer = ChroniclesWriter(client: client, session: session)
@@ -132,38 +132,38 @@ import Testing
     // MARK: the memory store
 
     @Test func associatingLinksEachWayAndSupersedingKeepsTheOld() {
-        var a = AboutYouStore()
-        let x = a.remember("Works in a garden studio", category: .aboutYou)
-        let y = a.remember("Prefers mornings for writing", category: .aboutYou)
-        #expect(a.associate([x.id, y.id]) == 2)
-        #expect(a.associate([x.id, y.id]) == 0)
-        #expect(a.facts.first { $0.id == x.id }?.metadata?.relatedIDs == [y.id])
-        let z = a.remember("Works from a shared office now", category: .aboutYou)
-        a.supersede(x.id, by: z.id)
-        let old = a.facts.first { $0.id == x.id }
+        var store = AboutYouStore()
+        let gardenStudio = store.remember("Works in a garden studio", category: .aboutYou)
+        let morningWriting = store.remember("Prefers mornings for writing", category: .aboutYou)
+        #expect(store.associate([gardenStudio.id, morningWriting.id]) == 2)
+        #expect(store.associate([gardenStudio.id, morningWriting.id]) == 0)
+        #expect(store.facts.first { $0.id == gardenStudio.id }?.metadata?.relatedIDs == [morningWriting.id])
+        let sharedOffice = store.remember("Works from a shared office now", category: .aboutYou)
+        store.supersede(gardenStudio.id, by: sharedOffice.id)
+        let old = store.facts.first { $0.id == gardenStudio.id }
         #expect(old?.metadata?.state == .superseded && old?.text == "Works in a garden studio")
-        a.setTags(z.id, ["Background", "work", "background"])
-        #expect(a.facts.first { $0.id == z.id }?.tags == ["background", "work"])
+        store.setTags(sharedOffice.id, ["Background", "work", "background"])
+        #expect(store.facts.first { $0.id == sharedOffice.id }?.tags == ["background", "work"])
     }
 
     @Test func searchFiltersByTagSubjectAndStateAndReadGivesWholeRecords() throws {
-        var a = AboutYouStore()
-        let walk = a.remember("Walks by the river most evenings", category: .aboutYou)
-        a.setTags(walk.id, ["routine", "walking"])
+        var store = AboutYouStore()
+        let walk = store.remember("Walks by the river most evenings", category: .aboutYou)
+        store.setTags(walk.id, ["routine", "walking"])
         var mine = MemoryMetadata(); mine.subject = .companion
-        let own = a.remember("I have grown curious about river ecology", category: .smith, metadata: mine)
-        a.setTags(own.id, ["interest"])
+        let own = store.remember("I have grown curious about river ecology", category: .smith, metadata: mine)
+        store.setTags(own.id, ["interest"])
         var past = MemoryMetadata(); past.state = .historical
-        let gone = a.remember("Used to walk by the canal", category: .aboutYou, metadata: past)
-        a.setTags(gone.id, ["routine", "walking"])
+        let gone = store.remember("Used to walk by the canal", category: .aboutYou, metadata: past)
+        store.setTags(gone.id, ["routine", "walking"])
 
-        let walking: Set<UUID> = Set(MemoryRecall.select(a, .init(tags: ["walking"])).map(\.id))
+        let walking: Set<UUID> = Set(MemoryRecall.select(store, .init(tags: ["walking"])).map(\.id))
         #expect(walking == [walk.id, gone.id])
-        #expect(MemoryRecall.select(a, .init(text: "river", subject: .companion)).map(\.id) == [own.id])
-        #expect(MemoryRecall.select(a, .init(tags: ["walking"], state: .historical)).map(\.id) == [gone.id])
+        #expect(MemoryRecall.select(store, .init(text: "river", subject: .companion)).map(\.id) == [own.id])
+        #expect(MemoryRecall.select(store, .init(tags: ["walking"], state: .historical)).map(\.id) == [gone.id])
 
-        a.associate([walk.id, own.id])
-        let read = try JSONValue.parse(Data(MemoryRecall.read(store: a, conversations: [], refs: [AboutYouStore.shortID(walk), "nothing-like-it"]).utf8))
+        store.associate([walk.id, own.id])
+        let read = try JSONValue.parse(Data(MemoryRecall.read(store: store, conversations: [], references: [AboutYouStore.shortID(walk), "nothing-like-it"]).utf8))
         let record = try #require(read["records"]?.array?.first)
         #expect(record["text"]?.string == walk.text)
         #expect(record["tags"]?.array?.compactMap(\.string) == ["routine", "walking"])
@@ -174,45 +174,45 @@ import Testing
     // MARK: the summary
 
     @Test func theSummaryIsShownOnlyWhileItsMemoriesAreUnchanged() {
-        var a = AboutYouStore()
-        let job = a.remember("Works as a carpenter", category: .aboutYou)
-        a.setTags(job.id, ["background"])
-        let style = a.remember("Likes short replies", category: .aboutYou)
-        a.setTags(style.id, ["interaction"])
+        var store = AboutYouStore()
+        let job = store.remember("Works as a carpenter", category: .aboutYou)
+        store.setTags(job.id, ["background"])
+        let style = store.remember("Likes short replies", category: .aboutYou)
+        store.setTags(style.id, ["interaction"])
         var cache = MemorySummary.Cache()
-        #expect(Set(cache.stale(a)) == [.background, .interaction])
-        cache.apply([.background: "Works as a carpenter.", .interaction: "Prefers short replies."], store: a)
-        #expect(cache.stale(a).isEmpty)
-        #expect(cache.current(a).map(\.section) == [.background, .interaction])
+        #expect(Set(cache.stale(store)) == [.background, .interaction])
+        cache.apply([.background: "Works as a carpenter.", .interaction: "Prefers short replies."], store: store)
+        #expect(cache.stale(store).isEmpty)
+        #expect(cache.current(store).map(\.section) == [.background, .interaction])
 
         // A correction makes its section stale: no longer shown, to be written again
-        a.revise(job.id, text: "Works as a cabinetmaker")
-        #expect(cache.stale(a) == [.background])
-        #expect(cache.current(a).map(\.section) == [.interaction])
+        store.revise(job.id, text: "Works as a cabinetmaker")
+        #expect(cache.stale(store) == [.background])
+        #expect(cache.current(store).map(\.section) == [.interaction])
 
         // A deletion: the section whose memories are all gone is dropped
-        a.delete(style.id)
-        cache.apply([:], store: a)
+        store.delete(style.id)
+        cache.apply([:], store: store)
         #expect(cache.sections[MemorySummary.Section.interaction.rawValue] == nil)
     }
 
     @Test func aSectionWrittenFromMemoriesThatChangedMeanwhileStaysStale() {
-        var a = AboutYouStore()
-        let job = a.remember("Works as a carpenter", category: .aboutYou)
-        a.setTags(job.id, ["background"])
-        let asked = a
-        a.revise(job.id, text: "Works as a cabinetmaker")
+        var store = AboutYouStore()
+        let job = store.remember("Works as a carpenter", category: .aboutYou)
+        store.setTags(job.id, ["background"])
+        let asked = store
+        store.revise(job.id, text: "Works as a cabinetmaker")
         var cache = MemorySummary.Cache()
-        cache.apply([.background: "Works as a carpenter."], from: asked, now: a)
-        #expect(cache.current(a).isEmpty && cache.stale(a) == [.background])
+        cache.apply([.background: "Works as a carpenter."], from: asked, now: store)
+        #expect(cache.current(store).isEmpty && cache.stale(store) == [.background])
     }
 
     @Test func memoriesGoToTheSectionsTheyBelongIn() {
         func section(_ text: String, _ tags: [String], subject: MemoryMetadata.Subject? = nil, state: MemoryMetadata.State? = nil) -> MemorySummary.Section? {
-            var f = Fact(text: text, category: .aboutYou, source: .noticed, confirmed: true)
-            f.tags = tags
-            if subject != nil || state != nil { var m = MemoryMetadata(); m.subject = subject; m.state = state; f.metadata = m }
-            return MemorySummary.section(of: f)
+            var fact = Fact(text: text, category: .aboutYou, source: .noticed, confirmed: true)
+            fact.tags = tags
+            if subject != nil || state != nil { var metadata = MemoryMetadata(); metadata.subject = subject; metadata.state = state; fact.metadata = metadata }
+            return MemorySummary.section(of: fact)
         }
         #expect(section("x", ["interaction"]) == .interaction)
         #expect(section("x", ["project", "smith"]) == .endeavors)
@@ -223,11 +223,11 @@ import Testing
     }
 
     @Test func theSummaryRequestHoldsOnlyTheStaleSectionsAndParsesBack() throws {
-        var a = AboutYouStore()
-        let job = a.remember("Works as a carpenter", category: .aboutYou)
-        a.setTags(job.id, ["background"])
-        let req = try #require(MemorySummary.request(a, sections: [.background], model: .sonnet, name: "Sam"))
-        #expect(req.countsRefusals == false)
+        var store = AboutYouStore()
+        let job = store.remember("Works as a carpenter", category: .aboutYou)
+        store.setTags(job.id, ["background"])
+        let summaryRequest = try #require(MemorySummary.request(store, sections: [.background], model: .sonnet, name: "Sam"))
+        #expect(summaryRequest.countsRefusals == false)
         let parsed = MemorySummary.parse(#"{"sections":[{"section":"background","text":"Works as a carpenter."},{"section":"interests","text":"Not asked."}]}"#,
                                          asked: [.background])
         #expect(parsed == [.background: "Works as a carpenter."])
@@ -258,9 +258,9 @@ import Testing
 
     @Test func wrapUpParsesThreadsKeepingOnlyRealDates() {
         let json = #"{"summary":"Talked about the interview on 9 December.","open_threads":[{"text":"Interview at a design studio","date":"2026-12-09"},{"text":"Whether to repaint the spare room green","date":"next week"},{"text":" ","date":null}],"settled":[{"id":"[ab12cd34]","status":"resolved"},{"id":"x","status":"forgotten"}]}"#
-        let r = WrapUp.parse(json)
-        #expect(r?.openThreads == [.init(text: "Interview at a design studio", day: "2026-12-09"), .init(text: "Whether to repaint the spare room green", day: nil)])
-        #expect(r?.settled == [.init(ref: "[ab12cd34]", status: .resolved)])
+        let parsed = WrapUp.parse(json)
+        #expect(parsed?.openThreads == [.init(text: "Interview at a design studio", day: "2026-12-09"), .init(text: "Whether to repaint the spare room green", day: nil)])
+        #expect(parsed?.settled == [.init(threadID: "[ab12cd34]", status: .resolved)])
         // An older reply (summary only) still parses
         #expect(WrapUp.parse(#"{"summary":"Hi."}"#) == WrapUpResult(summary: "Hi."))
     }
@@ -278,7 +278,7 @@ import Testing
         #expect(store.facts.count == 1)
         // Settled by its short id, only when it was offered
         let open = ConversationThreads.current(store, now: Self.now)
-        ConversationThreads.record(WrapUpResult(summary: "s", settled: [.init(ref: AboutYouStore.shortID(thread), status: .resolved)]), in: &store, open: open, at: Self.now)
+        ConversationThreads.record(WrapUpResult(summary: "s", settled: [.init(threadID: AboutYouStore.shortID(thread), status: .resolved)]), in: &store, open: open, at: Self.now)
         #expect(store.facts[0].metadata?.state == .historical)
         #expect(ConversationThreads.current(store, now: Self.now).isEmpty)
     }
@@ -315,7 +315,7 @@ import Testing
 /// Several sessions in a row, with fixed wrap-up results standing in for the model: a thread is
 /// written with its date, shown the next day as yesterday's, settled, and later threads go dormant.
 @Suite struct MultiSessionMemoryTests {
-    static func at(_ s: String) -> Date { ISO8601DateFormatter().date(from: s)! }
+    static func at(_ timestamp: String) -> Date { ISO8601DateFormatter().date(from: timestamp)! }
     static let utc = TimeZone(identifier: "UTC")!
 
     @Test func aThreadLivesThroughSessions() throws {
@@ -323,37 +323,37 @@ import Testing
         var conversations: [ConversationSummary] = []
 
         // Session 1, Tuesday 8 December: the interview is "tomorrow morning", written down as a date
-        let s1 = Self.at("2026-12-08T20:00:00Z")
-        let r1 = try #require(WrapUp.parse(#"{"summary":"They talked about the design studio interview on 9 December.","open_threads":[{"text":"Interview at the design studio","date":"2026-12-09"}],"settled":[]}"#))
-        conversations.append(ConversationSummary(day: "2026-12-08", text: r1.summary, at: s1))
-        ConversationThreads.record(r1, in: &store, open: ConversationThreads.current(store, now: s1), at: s1)
+        let session1At = Self.at("2026-12-08T20:00:00Z")
+        let session1WrapUp = try #require(WrapUp.parse(#"{"summary":"They talked about the design studio interview on 9 December.","open_threads":[{"text":"Interview at the design studio","date":"2026-12-09"}],"settled":[]}"#))
+        conversations.append(ConversationSummary(day: "2026-12-08", text: session1WrapUp.summary, at: session1At))
+        ConversationThreads.record(session1WrapUp, in: &store, open: ConversationThreads.current(store, now: session1At), at: session1At)
 
         // Session 2, Wednesday evening: the opening knows when they talked and what is open
-        let s2 = Self.at("2026-12-09T18:00:00Z")
-        let opening2 = try #require(MemoryDigest.opening(store: store, conversations: conversations, now: s2, timeZone: Self.utc)).text
+        let session2At = Self.at("2026-12-09T18:00:00Z")
+        let opening2 = try #require(MemoryDigest.opening(store: store, conversations: conversations, now: session2At, timeZone: Self.utc)).text
         #expect(opening2.contains("Last conversation: yesterday."))
         #expect(opening2.contains("Interview at the design studio"))
         #expect(opening2.contains("on 9 December"))   // the summary's date, not "tomorrow"
 
         // It went well: that session settles the thread and opens a new one
-        let open2 = ConversationThreads.current(store, now: s2)
-        let id = AboutYouStore.shortID(try #require(open2.first))
-        let r2 = try #require(WrapUp.parse(#"{"summary":"The interview on 9 December went well; they are waiting to hear back.","open_threads":[{"text":"Waiting to hear back from the design studio","date":null}],"settled":[{"id":"\#(id)","status":"resolved"}]}"#))
-        conversations.append(ConversationSummary(day: "2026-12-09", text: r2.summary, at: s2))
-        ConversationThreads.record(r2, in: &store, open: open2, at: s2)
+        let open2 = ConversationThreads.current(store, now: session2At)
+        let threadID = AboutYouStore.shortID(try #require(open2.first))
+        let session2WrapUp = try #require(WrapUp.parse(#"{"summary":"The interview on 9 December went well; they are waiting to hear back.","open_threads":[{"text":"Waiting to hear back from the design studio","date":null}],"settled":[{"id":"\#(threadID)","status":"resolved"}]}"#))
+        conversations.append(ConversationSummary(day: "2026-12-09", text: session2WrapUp.summary, at: session2At))
+        ConversationThreads.record(session2WrapUp, in: &store, open: open2, at: session2At)
 
         // Session 3, four days later: only the new thread is open; the interview is history
-        let s3 = Self.at("2026-12-13T10:00:00Z")
-        let opening3 = try #require(MemoryDigest.opening(store: store, conversations: conversations, now: s3, timeZone: Self.utc)).text
+        let session3At = Self.at("2026-12-13T10:00:00Z")
+        let opening3 = try #require(MemoryDigest.opening(store: store, conversations: conversations, now: session3At, timeZone: Self.utc)).text
         #expect(opening3.contains("Last conversation: 4 days ago."))
         #expect(opening3.contains("Waiting to hear back"))
-        #expect(!opening3.contains("[\(id)]"))
-        #expect(store.facts.first { AboutYouStore.shortID($0) == id }?.metadata?.state == .historical)
+        #expect(!opening3.contains("[\(threadID)]"))
+        #expect(store.facts.first { AboutYouStore.shortID($0) == threadID }?.metadata?.state == .historical)
 
         // Four weeks with no word of it: dormant, out of the opening, still in memory
-        let s4 = Self.at("2027-01-10T10:00:00Z")
-        #expect(ConversationThreads.current(store, now: s4).isEmpty)
-        let opening4 = MemoryDigest.opening(store: store, conversations: conversations, now: s4, timeZone: Self.utc)?.text ?? ""
+        let session4At = Self.at("2027-01-10T10:00:00Z")
+        #expect(ConversationThreads.current(store, now: session4At).isEmpty)
+        let opening4 = MemoryDigest.opening(store: store, conversations: conversations, now: session4At, timeZone: Self.utc)?.text ?? ""
         #expect(!opening4.contains("Waiting to hear back from the design studio (") && opening4.contains("Last conversation: 4 weeks ago."))
         #expect(store.facts.count == 2)
     }

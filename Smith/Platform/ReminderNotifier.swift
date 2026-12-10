@@ -21,7 +21,7 @@ final class ReminderNotifier: NSObject, UNUserNotificationCenterDelegate {
     @ObservationIgnored private var doses: [DoseAlert] = []
 
     /// The system keeps at most 64 waiting; Smith schedules the soonest of these.
-    private static let most = 60
+    private static let maxScheduled = 60
 
     /// So a reminder also shows while Smith is the app in front.
     func start() {
@@ -52,15 +52,15 @@ final class ReminderNotifier: NSObject, UNUserNotificationCenterDelegate {
     private func schedule() {
         let now = Date()
         let calendar = Calendar.current
-        let doseItems = doses.map { d in
-            (title: "Medication", text: "\(d.name) was due at \(d.dueText) and isn't logged yet.", id: "dose-" + d.id,
-             at: d.due.addingTimeInterval(DoseSchedule.grace))
+        let doseItems = doses.map { dose in
+            (title: "Medication", text: "\(dose.name) was due at \(dose.dueText) and isn't logged yet.", id: "dose-" + dose.id,
+             at: dose.due.addingTimeInterval(DoseSchedule.grace))
         }.filter { $0.at > now }
         let reminderItems = reminders.filter { !$0.done }
-            .compactMap { r in r.fireDate(calendar: calendar).map { (title: "Reminder", text: r.text, id: "reminder-" + r.id.uuidString, at: $0) } }
+            .compactMap { reminder in reminder.fireDate(calendar: calendar).map { fireDate in (title: "Reminder", text: reminder.text, id: "reminder-" + reminder.id.uuidString, at: fireDate) } }
             .filter { $0.at > now }
-        let due = (doseItems + reminderItems).sorted { $0.at < $1.at }.prefix(Self.most)
-            .map { (title: $0.title, text: $0.text, id: $0.id, when: calendar.dateComponents([.year, .month, .day, .hour, .minute], from: $0.at)) }
+        let due = (doseItems + reminderItems).sorted { $0.at < $1.at }.prefix(Self.maxScheduled)
+            .map { notice in (title: notice.title, text: notice.text, id: notice.id, when: calendar.dateComponents([.year, .month, .day, .hour, .minute], from: notice.at)) }
         let previous = running
         running = Task {
             await previous?.value

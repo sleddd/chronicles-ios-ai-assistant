@@ -22,37 +22,37 @@ public struct AIChatStatus: Equatable, Sendable {
 
     public var hasConsent: Bool { !blocked && consentAt != nil && (consentVersion ?? 0) >= Self.consentVersion }
 
-    static func date(_ s: String?) -> Date? {
-        guard let s else { return nil }
-        let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f.date(from: s) ?? ISO8601DateFormatter().date(from: s)
+    static func date(_ text: String?) -> Date? {
+        guard let text else { return nil }
+        let formatter = ISO8601DateFormatter(); formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter.date(from: text) ?? ISO8601DateFormatter().date(from: text)
     }
 
-    public init(json v: JSONValue) {
-        let e = v["enforcement"]
-        var level = AIEnforcement.Level(rawValue: e?["level"]?.string ?? "ok") ?? .ok
-        let blocked = v["blocked"]?.bool ?? false
+    public init(json: JSONValue) {
+        let enforcementJSON = json["enforcement"]
+        var level = AIEnforcement.Level(rawValue: enforcementJSON?["level"]?.string ?? "ok") ?? .ok
+        let blocked = json["blocked"]?.bool ?? false
         if blocked { level = .blocked }
-        self.init(consentAt: Self.date(v["consentAt"]?.string), consentVersion: v["consentVersion"]?.int, blocked: blocked,
-                  aiUserID: v["aiUserId"]?.string,
-                  enforcement: AIEnforcement(level: level, pausedUntil: Self.date(e?["pausedUntil"]?.string),
-                                             refusals24h: e?["refusals24h"]?.int ?? 0, refusals30d: e?["refusals30d"]?.int ?? 0))
+        self.init(consentAt: Self.date(json["consentAt"]?.string), consentVersion: json["consentVersion"]?.int, blocked: blocked,
+                  aiUserID: json["aiUserId"]?.string,
+                  enforcement: AIEnforcement(level: level, pausedUntil: Self.date(enforcementJSON?["pausedUntil"]?.string),
+                                             refusals24h: enforcementJSON?["refusals24h"]?.int ?? 0, refusals30d: enforcementJSON?["refusals30d"]?.int ?? 0))
     }
 }
 
 extension ChroniclesClient {
-    public func aiStatus(_ s: ChroniclesSession) async throws -> AIChatStatus {
-        AIChatStatus(json: try await call("GET", "/api/ai-chat", nil, s).body)
+    public func aiStatus(_ session: ChroniclesSession) async throws -> AIChatStatus {
+        AIChatStatus(json: try await call("GET", "/api/ai-chat", nil, session).body)
     }
 
     /// Confirms 18+ and that the safety notice was read.
-    public func confirmAIConsent(_ s: ChroniclesSession) async throws -> AIChatStatus {
+    public func confirmAIConsent(_ session: ChroniclesSession) async throws -> AIChatStatus {
         let body: JSONValue = ["version": .number(Double(AIChatStatus.consentVersion)), "ageConfirmed": true]
-        return AIChatStatus(json: try await call("POST", "/api/ai-chat/consent", body, s).body)
+        return AIChatStatus(json: try await call("POST", "/api/ai-chat/consent", body, session).body)
     }
 
     /// One safety refusal (no content is sent), counted against the shared ladder.
-    public func reportAIRefusal(_ s: ChroniclesSession) async throws -> AIChatStatus {
-        AIChatStatus(json: try await call("POST", "/api/ai-chat/refusal", ["app": "smith"], s).body)
+    public func reportAIRefusal(_ session: ChroniclesSession) async throws -> AIChatStatus {
+        AIChatStatus(json: try await call("POST", "/api/ai-chat/refusal", ["app": "smith"], session).body)
     }
 }

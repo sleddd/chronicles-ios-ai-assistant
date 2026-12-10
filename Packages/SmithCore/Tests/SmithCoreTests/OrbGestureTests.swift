@@ -4,21 +4,21 @@ import Testing
 /// A plain yes nods, a plain no shakes the head; everyday phrases that start with "no" don't.
 @Suite struct OrbGestureTests {
     @Test func plainYesNods() {
-        for s in ["Yes, that's the one.", "Exactly.", "Absolutely, let's do it.", "Of course!", "Yep", "Agreed — the second one."] {
-            #expect(OrbExpression.fromWords(s) == .nod, "\(s)")
+        for sentence in ["Yes, that's the one.", "Exactly.", "Absolutely, let's do it.", "Of course!", "Yep", "Agreed — the second one."] {
+            #expect(OrbExpression.fromWords(sentence) == .nod, "\(sentence)")
         }
     }
 
     @Test func plainNoShakes() {
-        for s in ["No, I don't think that's right.", "Nope.", "Not really.", "Absolutely not.", "I don't think so.", "No."] {
-            #expect(OrbExpression.fromWords(s) == .shake, "\(s)")
+        for sentence in ["No, I don't think that's right.", "Nope.", "Not really.", "Absolutely not.", "I don't think so.", "No."] {
+            #expect(OrbExpression.fromWords(sentence) == .shake, "\(sentence)")
         }
     }
 
     @Test func otherSentencesLeaveTheHeadAlone() {
-        for s in ["No problem, it's done.", "No worries.", "Nobody saw that coming.", "Notably, it rained.", "Yesterday was long.",
+        for sentence in ["No problem, it's done.", "No worries.", "Nobody saw that coming.", "Notably, it rained.", "Yesterday was long.",
                   "The answer is yes.", "Not a bad idea at all."] {
-            #expect(OrbExpression.fromWords(s) == nil, "\(s)")
+            #expect(OrbExpression.fromWords(sentence) == nil, "\(sentence)")
         }
     }
 

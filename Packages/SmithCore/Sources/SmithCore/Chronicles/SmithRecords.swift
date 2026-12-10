@@ -35,8 +35,8 @@ public enum SmithTopics {
 
     /// Which of Smith's topics this is, if any.
     public static func which(_ name: String?) -> String? {
-        guard let n = name?.trimmingCharacters(in: .whitespaces).lowercased() else { return nil }
-        return all.first { $0.lowercased() == n }
+        guard let trimmedName = name?.trimmingCharacters(in: .whitespaces).lowercased() else { return nil }
+        return all.first { $0.lowercased() == trimmedName }
     }
 
     public static func isLegacy(_ name: String?) -> Bool { which(name).map { $0 != aiMemory } ?? false }
@@ -74,7 +74,7 @@ public enum MemoryTags {
 
     /// A memory's tags as kept: tidy, each once, at most as many as an entry holds.
     public static func clean(_ tags: [String]) -> [String] {
-        tags.reduce(into: [String]()) { out, t in out = EntryTags.adding(t.lowercased(), to: out) }
+        tags.reduce(into: [String]()) { kept, tag in kept = EntryTags.adding(tag.lowercased(), to: kept) }
     }
 
     /// A tag for a note saved before tags: from the kind of note it was.
@@ -102,11 +102,11 @@ public enum SmithRecord: Equatable, Sendable {
 
     public var id: UUID {
         switch self {
-        case .fact(let f): f.id
-        case .dontLearn(let d): d.id
-        case .letter(let l): l.id
-        case .conversation(let c): c.id
-        case .reminder(let r): r.id
+        case .fact(let savedFact): savedFact.id
+        case .dontLearn(let dontLearnNote): dontLearnNote.id
+        case .letter(let savedLetter): savedLetter.id
+        case .conversation(let summary): summary.id
+        case .reminder(let savedReminder): savedReminder.id
         }
     }
 
@@ -116,7 +116,7 @@ public enum SmithRecord: Equatable, Sendable {
     /// The tags written on the entry: what kind of record it is, and a memory's own tags.
     public var tags: [String] {
         switch self {
-        case .fact(let f): f.allTags
+        case .fact(let savedFact): savedFact.allTags
         case .dontLearn: []
         case .letter: [MemoryTags.letter]
         case .conversation: [MemoryTags.conversation, MemoryTags.summary]
@@ -133,11 +133,11 @@ public enum SmithRecord: Equatable, Sendable {
     /// The text that makes up the entry's content (what Chronicles shows).
     var text: String {
         switch self {
-        case .fact(let f): f.text
-        case .dontLearn(let d): d.marker
-        case .letter(let l): l.text
-        case .conversation(let c): c.text
-        case .reminder(let r): r.text
+        case .fact(let savedFact): savedFact.text
+        case .dontLearn(let dontLearnNote): dontLearnNote.marker
+        case .letter(let savedLetter): savedLetter.text
+        case .conversation(let summary): summary.text
+        case .reminder(let savedReminder): savedReminder.text
         }
     }
 
@@ -151,12 +151,12 @@ public enum SmithRecord: Equatable, Sendable {
     // Made once: asked for on every record of every merge.
     // (Never changed after it is set up, and ISO8601DateFormatter is safe to use from any thread.)
     nonisolated(unsafe) static let iso: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f
+        let formatter = ISO8601DateFormatter(); formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return formatter
     }()
     nonisolated(unsafe) private static let isoWholeSeconds = ISO8601DateFormatter()
-    static func date(_ v: JSONValue?) -> Date? {
-        guard let s = v?.string else { return nil }
-        return iso.date(from: s) ?? isoWholeSeconds.date(from: s)
+    static func date(_ field: JSONValue?) -> Date? {
+        guard let isoText = field?.string else { return nil }
+        return iso.date(from: isoText) ?? isoWholeSeconds.date(from: isoText)
     }
 
     /// Every custom-field key `entryFields()` can write, for any kind. When one of Smith's
@@ -167,39 +167,39 @@ public enum SmithRecord: Equatable, Sendable {
 
     /// Everything but the text, kept in the entry's custom fields.
     func entryFields() -> [String: JSONValue] {
-        var cf: [String: JSONValue] = ["smithKind": .string(kind), "smithId": .string(id.uuidString)]
+        var customFields: [String: JSONValue] = ["smithKind": .string(kind), "smithId": .string(id.uuidString)]
         // Chronicles' own tags, so the entries can be filtered by them there
-        if !tags.isEmpty { cf["tags"] = .array(tags.map { .string($0) }) }
+        if !tags.isEmpty { customFields["tags"] = .array(tags.map { .string($0) }) }
         switch self {
-        case .fact(let f):
-            cf["category"] = .string(f.category.rawValue)
-            if let s = f.section { cf["section"] = .string(s) }
-            cf["source"] = .string(f.source.rawValue)
-            cf["confirmed"] = .bool(f.confirmed)
-            cf["createdAt"] = .string(Self.iso.string(from: f.createdAt))
-            cf["lastSeen"] = .string(Self.iso.string(from: f.lastSeen))
-            if let metadata = f.metadata, let data = try? JSONEncoder().encode(metadata) {
-                cf["memoryMetadata"] = try? JSONValue.parse(data)
+        case .fact(let savedFact):
+            customFields["category"] = .string(savedFact.category.rawValue)
+            if let section = savedFact.section { customFields["section"] = .string(section) }
+            customFields["source"] = .string(savedFact.source.rawValue)
+            customFields["confirmed"] = .bool(savedFact.confirmed)
+            customFields["createdAt"] = .string(Self.iso.string(from: savedFact.createdAt))
+            customFields["lastSeen"] = .string(Self.iso.string(from: savedFact.lastSeen))
+            if let metadata = savedFact.metadata, let data = try? JSONEncoder().encode(metadata) {
+                customFields["memoryMetadata"] = try? JSONValue.parse(data)
             }
-            if let revisions = f.revisions, let data = try? JSONEncoder().encode(revisions) {
-                cf["memoryRevisions"] = try? JSONValue.parse(data)
+            if let revisions = savedFact.revisions, let data = try? JSONEncoder().encode(revisions) {
+                customFields["memoryRevisions"] = try? JSONValue.parse(data)
             }
-        case .dontLearn(let d):
-            cf["createdAt"] = .string(Self.iso.string(from: d.createdAt))
-        case .letter(let l):
-            cf["date"] = .string(Self.iso.string(from: l.date))
-            if let m = l.yourMessage { cf["yourMessage"] = .string(m) }
-            cf["favorite"] = .bool(l.isFavorite)
-        case .conversation(let c):
-            cf["day"] = .string(c.day)
-            if let ids = c.noteIDs { cf["noteIds"] = .array(ids.map { .string($0.uuidString) }) }
-        case .reminder(let r):
-            cf["day"] = .string(r.day ?? "")
-            cf["time"] = .string(r.time ?? "")
-            cf["done"] = .bool(r.done)
-            cf["createdAt"] = .string(Self.iso.string(from: r.createdAt))
+        case .dontLearn(let dontLearnNote):
+            customFields["createdAt"] = .string(Self.iso.string(from: dontLearnNote.createdAt))
+        case .letter(let savedLetter):
+            customFields["date"] = .string(Self.iso.string(from: savedLetter.date))
+            if let yourMessage = savedLetter.yourMessage { customFields["yourMessage"] = .string(yourMessage) }
+            customFields["favorite"] = .bool(savedLetter.isFavorite)
+        case .conversation(let summary):
+            customFields["day"] = .string(summary.day)
+            if let ids = summary.noteIDs { customFields["noteIds"] = .array(ids.map { .string($0.uuidString) }) }
+        case .reminder(let savedReminder):
+            customFields["day"] = .string(savedReminder.day ?? "")
+            customFields["time"] = .string(savedReminder.time ?? "")
+            customFields["done"] = .bool(savedReminder.done)
+            customFields["createdAt"] = .string(Self.iso.string(from: savedReminder.createdAt))
         }
-        return cf
+        return customFields
     }
 
     /// The entry's content and metadata for Chronicles.
@@ -212,26 +212,26 @@ public enum SmithRecord: Equatable, Sendable {
 
     /// HTML back to text, paragraphs kept apart by a blank line (a letter keeps its shape).
     static func text(fromHTML html: String) -> String {
-        var t = html
+        var plainText = html
             .replacingOccurrences(of: #"<br\s*/?>"#, with: "\n", options: [.regularExpression, .caseInsensitive])
             .replacingOccurrences(of: #"</(p|div|h[1-6]|li)>"#, with: "\n\n", options: [.regularExpression, .caseInsensitive])
-        t = ExportParser.withoutTags(t)
-        t = t.replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
-        return t.trimmingCharacters(in: .whitespacesAndNewlines)
+        plainText = ExportParser.withoutTags(plainText)
+        plainText = plainText.replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
+        return plainText.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// Reads an entry from one of Smith's topics. Entries the person added in
     /// Chronicles (no smithKind) are read as a memory, letter or summary by topic.
     public static func from(content: String, metadata: JSONValue, topic: String, entryID: Int, updatedAt: Date) -> SmithRecord? {
-        let cf = metadata["_customFields"] ?? [:]
+        let customFields = metadata["_customFields"] ?? [:]
         let text = Self.text(fromHTML: content)
         guard !text.isEmpty else { return nil }
-        let id = cf["smithId"]?.string.flatMap(UUID.init(uuidString:)) ?? UUID.fromEntry(entryID)
-        let created = date(cf["createdAt"]) ?? updatedAt
-        let tags = EntryTags.of(cf)
-        func tagged(_ t: String) -> Bool { tags.contains { EntryTags.same($0, t) } }
+        let id = customFields["smithId"]?.string.flatMap(UUID.init(uuidString:)) ?? UUID.fromEntry(entryID)
+        let created = date(customFields["createdAt"]) ?? updatedAt
+        let tags = EntryTags.of(customFields)
+        func tagged(_ tag: String) -> Bool { tags.contains { EntryTags.same($0, tag) } }
         // Smith's change records are for reading in Chronicles; they are not kept on the device
-        if topic == SmithTopics.changes || cf["smithKind"]?.string == "planChange" || tagged(MemoryTags.change) { return nil }
+        if topic == SmithTopics.changes || customFields["smithKind"]?.string == "planChange" || tagged(MemoryTags.change) { return nil }
         // An entry they wrote themselves: in AI Memory its tags say what it is; in an old topic, the topic
         let byTopic: String = switch topic {
         case SmithTopics.letters: "letter"
@@ -242,42 +242,42 @@ public enum SmithRecord: Equatable, Sendable {
                 : tagged(MemoryTags.conversation) && tagged(MemoryTags.summary) ? "conversation" : "fact"
         default: "fact"
         }
-        switch cf["smithKind"]?.string ?? byTopic {
+        switch customFields["smithKind"]?.string ?? byTopic {
         case "reminder":
             // One line, as a reminder is; one they wrote in Chronicles themselves has only its words
             let line = text.split(whereSeparator: \.isNewline).joined(separator: " ")
-            var r = Reminder(id: id, text: String(line.prefix(Reminder.maxText)), day: validDay(cf["day"]?.string),
-                             time: validTime(cf["time"]?.string), done: cf["done"]?.bool ?? false, at: created)
-            r.updatedAt = updatedAt
-            return .reminder(r)
+            var savedReminder = Reminder(id: id, text: String(line.prefix(Reminder.maxText)), day: validDay(customFields["day"]?.string),
+                             time: validTime(customFields["time"]?.string), done: customFields["done"]?.bool ?? false, at: created)
+            savedReminder.updatedAt = updatedAt
+            return .reminder(savedReminder)
         case "dontLearn":
             return .dontLearn(DontLearn(id: id, marker: text, at: created))
         case "letter":
-            var l = Letter(id: id, date: date(cf["date"]) ?? created, yourMessage: cf["yourMessage"]?.string, text: text,
-                           favorite: cf["favorite"]?.bool ?? false)
-            l.updatedAt = updatedAt
-            return .letter(l)
+            var savedLetter = Letter(id: id, date: date(customFields["date"]) ?? created, yourMessage: customFields["yourMessage"]?.string, text: text,
+                           favorite: customFields["favorite"]?.bool ?? false)
+            savedLetter.updatedAt = updatedAt
+            return .letter(savedLetter)
         case "conversation":
-            let day = cf["day"]?.string ?? String(Self.iso.string(from: created).prefix(10))
-            let noteIDs = cf["noteIds"]?.array.map { $0.compactMap { $0.string.flatMap(UUID.init(uuidString:)) } }
+            let day = customFields["day"]?.string ?? String(Self.iso.string(from: created).prefix(10))
+            let noteIDs = customFields["noteIds"]?.array.map { $0.compactMap { $0.string.flatMap(UUID.init(uuidString:)) } }
             return .conversation(ConversationSummary(id: id, day: day, text: text, at: updatedAt, noteIDs: noteIDs))
         default:
-            var f = Fact(id: id, text: text, category: cf["category"]?.string.flatMap(Fact.Category.init(rawValue:)) ?? .aboutYou,
-                         source: cf["source"]?.string.flatMap(Fact.Source.init(rawValue:)) ?? .addedByYou,
-                         confirmed: cf["confirmed"]?.bool ?? true, at: created)
-            f.updatedAt = updatedAt
-            f.lastSeen = date(cf["lastSeen"]) ?? updatedAt
-            f.section = cf["section"]?.string.flatMap { $0.isEmpty ? nil : $0 }
-            if let data = try? cf["memoryMetadata"]?.encoded() {
-                f.metadata = try? JSONDecoder().decode(MemoryMetadata.self, from: data)
+            var savedFact = Fact(id: id, text: text, category: customFields["category"]?.string.flatMap(Fact.Category.init(rawValue:)) ?? .aboutYou,
+                         source: customFields["source"]?.string.flatMap(Fact.Source.init(rawValue:)) ?? .addedByYou,
+                         confirmed: customFields["confirmed"]?.bool ?? true, at: created)
+            savedFact.updatedAt = updatedAt
+            savedFact.lastSeen = date(customFields["lastSeen"]) ?? updatedAt
+            savedFact.section = customFields["section"]?.string.flatMap { $0.isEmpty ? nil : $0 }
+            if let data = try? customFields["memoryMetadata"]?.encoded() {
+                savedFact.metadata = try? JSONDecoder().decode(MemoryMetadata.self, from: data)
             }
-            if let data = try? cf["memoryRevisions"]?.encoded() {
-                f.revisions = try? JSONDecoder().decode([MemoryRevision].self, from: data)
+            if let data = try? customFields["memoryRevisions"]?.encoded() {
+                savedFact.revisions = try? JSONDecoder().decode([MemoryRevision].self, from: data)
             }
             // Its tags as they are in Chronicles, where they may have been changed. Ones that are
             // only what an untagged older note is given (see `allTags`) leave it untagged
-            if cf["tags"] != nil, MemoryTags.clean(tags) != f.allTags { f.tags = MemoryTags.clean(tags) }
-            return .fact(f)
+            if customFields["tags"] != nil, MemoryTags.clean(tags) != savedFact.allTags { savedFact.tags = MemoryTags.clean(tags) }
+            return .fact(savedFact)
         }
     }
 }
@@ -287,7 +287,7 @@ extension UUID {
     static func fromEntry(_ id: Int) -> UUID {
         var bytes = [UInt8](repeating: 0, count: 16)
         bytes[0] = 0x53; bytes[1] = 0x4d  // "SM"
-        withUnsafeBytes(of: Int64(id).bigEndian) { for (i, b) in $0.enumerated() { bytes[8 + i] = b } }
+        withUnsafeBytes(of: Int64(id).bigEndian) { idBytes in for (byteIndex, idByte) in idBytes.enumerated() { bytes[8 + byteIndex] = idByte } }
         bytes[6] = (bytes[6] & 0x0f) | 0x80; bytes[8] = (bytes[8] & 0x3f) | 0x80
         return UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
                            bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
@@ -322,9 +322,9 @@ public enum SmithMerge {
         /// Deleted here: delete the entry.
         public var delete: [Int] = []
 
-        public static func == (a: Plan, b: Plan) -> Bool {
-            a.keep == b.keep && a.create == b.create && a.delete == b.delete
-                && a.update.map(\.entryID) == b.update.map(\.entryID) && a.update.map(\.record) == b.update.map(\.record)
+        public static func == (lhs: Plan, rhs: Plan) -> Bool {
+            lhs.keep == rhs.keep && lhs.create == rhs.create && lhs.delete == rhs.delete
+                && lhs.update.map(\.entryID) == rhs.update.map(\.entryID) && lhs.update.map(\.record) == rhs.update.map(\.record)
         }
     }
 
@@ -334,30 +334,30 @@ public enum SmithMerge {
     /// Smith's: what they change or delete in Smith is sent, not quietly put back.
     public static func plan(remote: [RemoteSmithRecord], local: [SmithRecord], base: [UUID: String]) -> Plan {
         var plan = Plan()
-        let r = Dictionary(remote.map { ($0.record.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let l = Dictionary(local.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let remoteByID = Dictionary(remote.map { ($0.record.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let localByID = Dictionary(local.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         // Keep a stable order: Chronicles' order, then what's only here
-        let ids = remote.map(\.record.id) + local.map(\.id).filter { r[$0] == nil }
+        let ids = remote.map(\.record.id) + local.map(\.id).filter { remoteByID[$0] == nil }
         var seen = Set<UUID>()
         for id in ids where seen.insert(id).inserted {
-            let rem = r[id], loc = l[id], was = base[id]
-            switch (rem, loc) {
-            case (let rem?, let loc?):
-                if loc.fingerprint == rem.record.fingerprint || loc.fingerprint == was || was == nil {
-                    plan.keep.append(rem.record)                  // same, only Chronicles changed, or never agreed on
-                } else if rem.record.fingerprint == was {
-                    plan.keep.append(loc); plan.update.append((rem.entryID, loc))   // only this device changed
+            let remoteRecord = remoteByID[id], localRecord = localByID[id], syncedFingerprint = base[id]
+            switch (remoteRecord, localRecord) {
+            case (let remoteRecord?, let localRecord?):
+                if localRecord.fingerprint == remoteRecord.record.fingerprint || localRecord.fingerprint == syncedFingerprint || syncedFingerprint == nil {
+                    plan.keep.append(remoteRecord.record)                  // same, only Chronicles changed, or never agreed on
+                } else if remoteRecord.record.fingerprint == syncedFingerprint {
+                    plan.keep.append(localRecord); plan.update.append((remoteRecord.entryID, localRecord))   // only this device changed
                 } else {
-                    plan.keep.append(rem.record)                  // both changed: Chronicles wins
+                    plan.keep.append(remoteRecord.record)                  // both changed: Chronicles wins
                 }
-            case (let rem?, nil):
-                if was != nil {
-                    plan.delete.append(rem.entryID)               // deleted here
+            case (let remoteRecord?, nil):
+                if syncedFingerprint != nil {
+                    plan.delete.append(remoteRecord.entryID)               // deleted here
                 } else {
-                    plan.keep.append(rem.record)                  // new from elsewhere
+                    plan.keep.append(remoteRecord.record)                  // new from elsewhere
                 }
-            case (nil, let loc?):
-                if was == nil { plan.keep.append(loc); plan.create.append(loc) }   // new here
+            case (nil, let localRecord?):
+                if syncedFingerprint == nil { plan.keep.append(localRecord); plan.create.append(localRecord) }   // new here
                 // else: deleted elsewhere, so it goes here too
             case (nil, nil):
                 break

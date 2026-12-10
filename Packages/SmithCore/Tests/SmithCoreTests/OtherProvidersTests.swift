@@ -8,7 +8,7 @@ import Testing
     let tool: JSONValue = ["name": "find_tasks", "description": "Find tasks", "input_schema": ["type": "object", "properties": [:]]]
 
     func request() -> ClaudeRequest {
-        var r = ClaudeRequest(model: .sonnet, system: [SystemBlock("You are Smith.")], messages: [
+        var sampleRequest = ClaudeRequest(model: .sonnet, system: [SystemBlock("You are Smith.")], messages: [
             ["role": "user", "content": "What's on today?"],
             ["role": "system", "content": "It is Tuesday morning."],
             ["role": "assistant", "content": [
@@ -18,8 +18,8 @@ import Testing
             ]],
             ["role": "user", "content": [["type": "tool_result", "tool_use_id": "t1", "content": "Two tasks."]]],
         ], tools: [tool, webSearchTool])
-        r.userID = "anon-1"
-        return r
+        sampleRequest.userID = "anon-1"
+        return sampleRequest
     }
 
     @Test func requestIsTranslatedForOpenAI() throws {
@@ -27,17 +27,17 @@ import Testing
         #expect(body["model"]?.string == "some-model")
         #expect(body["stream"]?.bool == true)
         #expect(body["safety_identifier"]?.string == "anon-1")
-        let msgs = try #require(body["messages"]?.array)
-        #expect(msgs.map { $0["role"]?.string ?? "" } == ["system", "user", "system", "assistant", "tool"])
-        #expect(msgs[0]["content"]?.string == "You are Smith.")
+        let chatMessages = try #require(body["messages"]?.array)
+        #expect(chatMessages.map { $0["role"]?.string ?? "" } == ["system", "user", "system", "assistant", "tool"])
+        #expect(chatMessages[0]["content"]?.string == "You are Smith.")
         // Thinking is left out; the tool call is carried with its arguments as JSON text
-        #expect(msgs[3]["content"]?.string == "Let me look.")
-        let call = try #require(msgs[3]["tool_calls"]?.array?.first)
+        #expect(chatMessages[3]["content"]?.string == "Let me look.")
+        let call = try #require(chatMessages[3]["tool_calls"]?.array?.first)
         #expect(call["id"]?.string == "t1")
         #expect(call["function"]?["name"]?.string == "find_tasks")
         #expect(call["function"]?["arguments"]?.string == #"{"day":"today"}"#)
-        #expect(msgs[4]["tool_call_id"]?.string == "t1")
-        #expect(msgs[4]["content"]?.string == "Two tasks.")
+        #expect(chatMessages[4]["tool_call_id"]?.string == "t1")
+        #expect(chatMessages[4]["content"]?.string == "Two tasks.")
         // Only Smith's own tools: Claude's web search has no equivalent
         let tools = try #require(body["tools"]?.array)
         #expect(tools.count == 1)
@@ -57,40 +57,40 @@ import Testing
         let body = OpenAIFormat.body(request(), model: "g", provider: .gemini)
         #expect(body["safety_identifier"] == nil)
         #expect(body["prompt_cache_options"] == nil)
-        let msgs = try #require(body["messages"]?.array)
-        #expect(msgs.map { $0["role"]?.string ?? "" } == ["system", "user", "assistant", "tool"])
-        #expect(msgs[1]["content"]?.string?.contains("It is Tuesday morning.") == true)
-        #expect(msgs[1]["content"]?.string?.hasPrefix("What's on today?") == true)
+        let chatMessages = try #require(body["messages"]?.array)
+        #expect(chatMessages.map { $0["role"]?.string ?? "" } == ["system", "user", "assistant", "tool"])
+        #expect(chatMessages[1]["content"]?.string?.contains("It is Tuesday morning.") == true)
+        #expect(chatMessages[1]["content"]?.string?.hasPrefix("What's on today?") == true)
     }
 
     func run(_ chunks: [JSONValue]) throws -> StreamAccumulator {
-        var t = OpenAIStreamTranslator()
-        var acc = StreamAccumulator()
-        for c in chunks { for e in t.translate(c) { _ = try acc.consume(e) } }
-        for e in t.finish() { _ = try acc.consume(e) }
-        return acc
+        var translator = OpenAIStreamTranslator()
+        var accumulator = StreamAccumulator()
+        for chunk in chunks { for event in translator.translate(chunk) { _ = try accumulator.consume(event) } }
+        for event in translator.finish() { _ = try accumulator.consume(event) }
+        return accumulator
     }
 
     @Test func streamedTextBecomesTextBlocks() throws {
-        let acc = try run([
+        let accumulated = try run([
             ["model": "m", "choices": [["delta": ["role": "assistant", "content": "Hello "]]]],
             ["choices": [["delta": ["content": "there."]]]],
             ["choices": [["delta": [:], "finish_reason": "stop"]]],
         ])
-        #expect(acc.text == "Hello there.")
-        #expect(acc.stopReason == "end_turn")
-        #expect(acc.model == "m")
+        #expect(accumulated.text == "Hello there.")
+        #expect(accumulated.stopReason == "end_turn")
+        #expect(accumulated.model == "m")
     }
 
     @Test func streamedToolCallsBecomeToolUse() throws {
-        let acc = try run([
+        let accumulated = try run([
             ["choices": [["delta": ["tool_calls": [["index": 0, "id": "c1", "type": "function", "function": ["name": "find_tasks", "arguments": "{\"da"]]]]]]],
             ["choices": [["delta": ["tool_calls": [["index": 0, "function": ["arguments": "y\":\"today\"}"]]]]]]],
             // Some providers say "stop" even when they called a tool
             ["choices": [["delta": [:], "finish_reason": "stop"]]],
         ])
-        #expect(acc.stopReason == "tool_use")
-        let block = try #require(acc.content.first)
+        #expect(accumulated.stopReason == "tool_use")
+        let block = try #require(accumulated.content.first)
         #expect(block["type"]?.string == "tool_use")
         #expect(block["id"]?.string == "c1")
         #expect(block["name"]?.string == "find_tasks")
@@ -104,11 +104,11 @@ import Testing
     }
 
     @Test func aToolCallCutOffByTheLengthLimitIsNotAToolCall() throws {
-        let acc = try run([
+        let accumulated = try run([
             ["choices": [["delta": ["tool_calls": [["index": 0, "id": "c1", "type": "function", "function": ["name": "find_tasks", "arguments": ""]]]]]]],
             ["choices": [["delta": [:], "finish_reason": "length"]]],
         ])
-        #expect(acc.stopReason == "max_tokens")
+        #expect(accumulated.stopReason == "max_tokens")
     }
 
     @Test func modelListKeepsOnlyChatModels() {

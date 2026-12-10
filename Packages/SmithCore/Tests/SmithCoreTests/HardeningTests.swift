@@ -6,11 +6,11 @@ import Testing
 /// an undo that took back more than it should, the newest memories left out.
 @Suite struct HardeningTests {
     @Test func hugeNumbersNeverStopTheApp() throws {
-        let v = try JSONValue.parse(Data(#"{"big": 1e30, "neg": -1e30, "ok": 42, "frac": 7.9}"#.utf8))
-        #expect(v["big"]?.int == nil)
-        #expect(v["neg"]?.int == nil)
-        #expect(v["ok"]?.int == 42)
-        #expect(v["frac"]?.int == 7)
+        let numbers = try JSONValue.parse(Data(#"{"big": 1e30, "neg": -1e30, "ok": 42, "frac": 7.9}"#.utf8))
+        #expect(numbers["big"]?.int == nil)
+        #expect(numbers["neg"]?.int == nil)
+        #expect(numbers["ok"]?.int == 42)
+        #expect(numbers["frac"]?.int == 7)
         #expect(ExportParser.idString(.number(1e30)) == nil)
         #expect(ExportParser.idString(.number(12)) == "12")
     }
@@ -37,7 +37,7 @@ import Testing
     @Test func aDateIsARealMonthAndDay() {
         #expect(Day.parse("2026-11-00") == nil)
         #expect(Day.parse("2026-13-01") == nil)
-        #expect(Day.parse("2026-11-30")?.d == 30)
+        #expect(Day.parse("2026-11-30")?.day == 30)
         // The habit log is left alone rather than indexed at -1
         let log: JSONValue = ["7": ["2026-11": "01"]]
         #expect(ChroniclesWriter.incrementHabit(log, habitID: 7, day: "2026-11-00", by: 1) == log)
@@ -62,9 +62,9 @@ import Testing
     @Test func theNewestFactsReachSmith() {
         var about = AboutYouStore()
         let start = Date(timeIntervalSince1970: 1_790_000_000)
-        for i in 0..<(AboutYouStore.maxInContext + 10) {
-            about.facts.append(Fact(text: "Fact number \(i) here", category: .people, source: .addedByYou, confirmed: true,
-                                    at: start.addingTimeInterval(Double(i) * 60)))
+        for factNumber in 0..<(AboutYouStore.maxInContext + 10) {
+            about.facts.append(Fact(text: "Fact number \(factNumber) here", category: .people, source: .addedByYou, confirmed: true,
+                                    at: start.addingTimeInterval(Double(factNumber) * 60)))
         }
         let text = about.contextText() ?? ""
         #expect(text.contains("Fact number \(AboutYouStore.maxInContext + 9) here"))
@@ -73,9 +73,9 @@ import Testing
 
     @Test func aDeletedFactCanBeLearnedAgain() {
         var about = AboutYouStore()
-        let f = about.remember("Sister Anna lives in Portland", category: .people)
-        _ = about.delete(f.id)
-        #expect(about.facts.isEmpty && about.tombstones.contains { $0.id == f.id })
+        let fact = about.remember("Sister Anna lives in Portland", category: .people)
+        _ = about.delete(fact.id)
+        #expect(about.facts.isEmpty && about.tombstones.contains { $0.id == fact.id })
         #expect(about.note("Sister Anna lives in Portland", category: .people) != nil)
     }
 }
@@ -87,18 +87,18 @@ import Testing
     ]
 
     @Test func whatEarlierLettersSaidIsOffLimits() {
-        let r = LetterMemory.review(letters: earlier, facts: ["Loves chocolate bars", "Wears glasses", "Grows tomatoes"],
+        let review = LetterMemory.review(letters: earlier, facts: ["Loves chocolate bars", "Wears glasses", "Grows tomatoes"],
                                     context: nil, theirMessage: nil)
-        #expect(r.usedFacts == [0, 1])                      // the tomatoes haven't come up yet
-        #expect(r.offLimitStems.contains("chocolate") && r.offLimitStems.contains("glass"))
-        #expect(!r.offLimitStems.contains("tomato"))
-        #expect(!r.offLimitStems.contains("dearest") && !r.offLimitStems.contains("smile"))   // what every letter says
+        #expect(review.usedFacts == [0, 1])                      // the tomatoes haven't come up yet
+        #expect(review.offLimitStems.contains("chocolate") && review.offLimitStems.contains("glass"))
+        #expect(!review.offLimitStems.contains("tomato"))
+        #expect(!review.offLimitStems.contains("dearest") && !review.offLimitStems.contains("smile"))   // what every letter says
     }
 
     @Test func aNewLetterThatRepeatsIsCaught() {
-        let r = LetterMemory.review(letters: earlier, facts: ["Loves chocolate bars"], context: nil, theirMessage: nil)
-        #expect(LetterMemory.repeats(in: "I bought you more Chocolates today.", review: r) == ["chocolates"])
-        #expect(LetterMemory.repeats(in: "Your tomatoes are coming in beautifully.", review: r).isEmpty)
+        let review = LetterMemory.review(letters: earlier, facts: ["Loves chocolate bars"], context: nil, theirMessage: nil)
+        #expect(LetterMemory.repeats(in: "I bought you more Chocolates today.", review: review) == ["chocolates"])
+        #expect(LetterMemory.repeats(in: "Your tomatoes are coming in beautifully.", review: review).isEmpty)
     }
 
     @Test func namesGreetingsAndEndearmentsAreCaught() {
@@ -123,14 +123,14 @@ import Testing
     }
 
     @Test func aLetterKnowsTheTimeOfDay() {
-        var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "America/Los_Angeles")!
-        let at = { (h: Int) in cal.date(from: DateComponents(year: 2026, month: 11, day: 26, hour: h, minute: 5))! }
-        #expect(HenryPrompt.timeLine(now: at(13), calendar: cal).contains("Thursday, November 26, 1:05 PM: afternoon"))
-        #expect(HenryPrompt.timeLine(now: at(8), calendar: cal).contains(": morning"))
-        #expect(HenryPrompt.timeLine(now: at(19), calendar: cal).contains(": evening"))
-        #expect(HenryPrompt.timeLine(now: at(23), calendar: cal).contains(": night"))
-        #expect(HenryPrompt.timeLine(now: at(2), calendar: cal).contains("the middle of the night"))
-        #expect(HenryPrompt.userMessage(theirMessage: nil, dayContext: nil, aboutThem: nil, now: at(13), calendar: cal).contains("no \"good night\""))
+        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        let fiveMinutesPast = { (hour: Int) in calendar.date(from: DateComponents(year: 2026, month: 11, day: 26, hour: hour, minute: 5))! }
+        #expect(HenryPrompt.timeLine(now: fiveMinutesPast(13), calendar: calendar).contains("Thursday, November 26, 1:05 PM: afternoon"))
+        #expect(HenryPrompt.timeLine(now: fiveMinutesPast(8), calendar: calendar).contains(": morning"))
+        #expect(HenryPrompt.timeLine(now: fiveMinutesPast(19), calendar: calendar).contains(": evening"))
+        #expect(HenryPrompt.timeLine(now: fiveMinutesPast(23), calendar: calendar).contains(": night"))
+        #expect(HenryPrompt.timeLine(now: fiveMinutesPast(2), calendar: calendar).contains("the middle of the night"))
+        #expect(HenryPrompt.userMessage(theirMessage: nil, dayContext: nil, aboutThem: nil, now: fiveMinutesPast(13), calendar: calendar).contains("no \"good night\""))
         #expect(!HenryPrompt.userMessage(theirMessage: nil, dayContext: nil, aboutThem: nil).contains("Where they are"))
     }
 
@@ -153,8 +153,8 @@ import Testing
     }
 
     @Test func whatTheyWroteTodayCanBeAnswered() {
-        let r = LetterMemory.review(letters: earlier, facts: ["Loves chocolate bars"], context: nil,
+        let review = LetterMemory.review(letters: earlier, facts: ["Loves chocolate bars"], context: nil,
                                     theirMessage: "I ate too much chocolate today")
-        #expect(!r.offLimitStems.contains("chocolate"))
+        #expect(!review.offLimitStems.contains("chocolate"))
     }
 }

@@ -54,7 +54,7 @@ public struct ChroniclesActionContext: Sendable {
     /// Nothing is saved into a topic the account keeps from AI: Smith couldn't see it
     /// afterwards, or mark it hidden (only Chronicles can).
     func isKeptFromAI(topic: Int) async -> Bool { await hiddenTopicIDs().contains(topic) }
-    var calendar: Calendar { var c = Calendar(identifier: .gregorian); c.timeZone = timeZone; return c }
+    var calendar: Calendar { var gregorian = Calendar(identifier: .gregorian); gregorian.timeZone = timeZone; return gregorian }
 }
 
 /// Every action tool takes `explicit`: true only when they directly told Smith
@@ -138,9 +138,9 @@ func bestMatch<T>(_ items: [T], name: (T) -> String, query: String, firstOnExact
     let words = query.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init).filter { $0.count > 1 }
     guard !words.isEmpty else { return (nil, []) }
     let scored = items.map { item -> (T, Int) in
-        let n = name(item).lowercased()
-        if n == query.lowercased() { return (item, 1000) }
-        return (item, words.filter { n.contains($0) }.count)
+        let itemName = name(item).lowercased()
+        if itemName == query.lowercased() { return (item, 1000) }
+        return (item, words.filter { itemName.contains($0) }.count)
     }.filter { $0.1 > 0 }.sorted { $0.1 > $1.1 }
     guard let top = scored.first else { return (nil, []) }
     let ties = scored.filter { $0.1 == top.1 }
@@ -191,10 +191,10 @@ public actor MealLogReceipts {
 }
 
 public struct LogMealTool: LocalTool {
-    let ctx: ChroniclesActionContext
+    let context: ChroniclesActionContext
     let userMessage: String
-    public init(_ ctx: ChroniclesActionContext, userMessage: String) {
-        self.ctx = ctx
+    public init(_ context: ChroniclesActionContext, userMessage: String) {
+        self.context = context
         self.userMessage = userMessage
     }
     public var changesData: Bool { true }
@@ -221,43 +221,43 @@ public struct LogMealTool: LocalTool {
     public func run(_ input: JSONValue) async throws -> String {
         let item = input["description"]?.string?.trimmingCharacters(in: .whitespaces) ?? ""
         guard !item.isEmpty else { return "No meal given." }
-        var day = ctx.today
+        var day = context.today
         if let asked = input["day"]?.string {
-            guard let d = validDay(asked) else { return "day must be a real date, YYYY-MM-DD." }
-            guard d <= ctx.today else { return "That day hasn't come yet; only meals they've had are logged." }
-            day = d
+            guard let realDay = validDay(asked) else { return "day must be a real date, YYYY-MM-DD." }
+            guard realDay <= context.today else { return "That day hasn't come yet; only meals they've had are logged." }
+            day = realDay
         }
         let itemWords = ChroniclesWriteRequest.words(item)
         let source = input["source"]?.string ?? ""
         guard Self.confirmsMeal(itemWords, source: source, in: userMessage) else {
             return "Not logged. No specific food or drink was confirmed. Continue the conversation without asking for a log."
         }
-        guard let topic = await ctx.topicID(["Meals"]) else { return "There's no Meals topic in their Chronicles yet." }
-        if await ctx.isKeptFromAI(topic: topic) { return "They keep Meals from AI, so you can't log it. They can add it in Chronicles." }
-        let now = ctx.now()
+        guard let topic = await context.topicID(["Meals"]) else { return "There's no Meals topic in their Chronicles yet." }
+        if await context.isKeptFromAI(topic: topic) { return "They keep Meals from AI, so you can't log it. They can add it in Chronicles." }
+        let now = context.now()
         let mealType = input["meal_type"]?.string.flatMap { Self.mealTypes.contains($0) ? $0 : nil }
-            ?? ChroniclesShapes.mealForNow(now, calendar: ctx.calendar)
+            ?? ChroniclesShapes.mealForNow(now, calendar: context.calendar)
         let reportedTime = normalTime(input["time"]?.string)
-        let time = reportedTime ?? ChroniclesShapes.hhmm(now, calendar: ctx.calendar)
+        let time = reportedTime ?? ChroniclesShapes.clockTime(now, calendar: context.calendar)
         let ingredients = input["ingredients"]?.string.map { String($0.prefix(Self.maxIngredients)) }
         let mealDay = day
-        let receipt = try await ctx.mealLogs.save(item: itemWords, source: ChroniclesWriteRequest.words(source),
+        let receipt = try await context.mealLogs.save(item: itemWords, source: ChroniclesWriteRequest.words(source),
                                                   day: mealDay, mealType: mealType, loggedTime: time,
                                                   reportedTime: reportedTime) {
-            let nutrients = await ctx.estimateNutrients(item, mealType, ingredients)
+            let nutrients = await context.estimateNutrients(item, mealType, ingredients)
             try Task.checkCancellation()
-            guard let writer = await ctx.writer() else { throw ChroniclesError.locked }
+            guard let writer = await context.writer() else { throw ChroniclesError.locked }
             let shape = ChroniclesShapes.meal(name: item, mealType: mealType, date: mealDay, time: time, ingredients: ingredients,
                                               topicID: topic, nutrients: nutrients)
             let id = try await writer.createEntry(content: shape.content, metadata: shape.metadata, now: now)
-            let kcal = nutrients?["calories"].map { ", about \(Int($0)) calories" } ?? ""
-            let when = mealDay == ctx.today ? "" : " on \(Day.short(mealDay))"
-            return WriteResult(summary: "Logged \(item) for \(mealType)\(when)\(kcal).", undo: .deleteEntry(id: id))
+            let caloriesNote = nutrients?["calories"].map { ", about \(Int($0)) calories" } ?? ""
+            let when = mealDay == context.today ? "" : " on \(Day.short(mealDay))"
+            return WriteResult(summary: "Logged \(item) for \(mealType)\(when)\(caloriesNote).", undo: .deleteEntry(id: id))
         }
         guard let receipt else {
             return "No second entry added. This meal is already saved or is being saved. If this is a separate serving, ask when it was."
         }
-        await ctx.didWrite(receipt)
+        await context.didWrite(receipt)
         return receipt.summary + " (Undo is available for 2 minutes.)"
     }
 
@@ -300,8 +300,8 @@ public struct LogMealTool: LocalTool {
 }
 
 public struct LogDoseTool: LocalTool {
-    let ctx: ChroniclesActionContext
-    public init(_ ctx: ChroniclesActionContext) { self.ctx = ctx }
+    let context: ChroniclesActionContext
+    public init(_ context: ChroniclesActionContext) { self.context = context }
     public var changesData: Bool { true }
     public var name: String { "log_dose" }
     public var description: String { "Mark a medication dose taken or skipped in Chronicles. Scheduled medications tick the next untaken dose today; as-needed ones log a new dose." }
@@ -316,42 +316,42 @@ public struct LogDoseTool: LocalTool {
     public func run(_ input: JSONValue) async throws -> String {
         let query = input["medication"]?.string ?? ""
         let status = input["status"]?.string == "skipped" ? "skipped" : "taken"
-        guard let snap = await ctx.snapshot() else { return "No Chronicles data yet." }
-        let (med, candidates) = bestMatch(snap.medications.filter(\.isActive), name: \.name, query: query)
-        guard let med else {
+        guard let snapshot = await context.snapshot() else { return "No Chronicles data yet." }
+        let (medication, candidates) = bestMatch(snapshot.medications.filter(\.isActive), name: \.name, query: query)
+        guard let medication else {
             return candidates.isEmpty ? "No active medication matches \"\(query)\"." : "Which one? \(candidates.joined(separator: ", "))."
         }
-        guard input["explicit"]?.bool == true else { return askFirst("mark \(med.name) \(status)") }
-        guard let writer = await ctx.writer() else { return "Smith is locked; unlock first." }
-        guard let medID = Int(med.id) else { return "That medication can't be updated." }
-        let today = ctx.today
-        if med.frequency == "as_needed" || med.scheduleTimes.isEmpty {
+        guard input["explicit"]?.bool == true else { return askFirst("mark \(medication.name) \(status)") }
+        guard let writer = await context.writer() else { return "Smith is locked; unlock first." }
+        guard let medID = Int(medication.id) else { return "That medication can't be updated." }
+        let today = context.today
+        if medication.frequency == "as_needed" || medication.scheduleTimes.isEmpty {
             guard status == "taken" else { return "As-needed medications are only logged when taken." }
-            let undo = try await writer.logAsNeededDose(medicationID: medID, date: today, now: ctx.now())
-            let meal = await addToMeals(writer, medID: medID, time: ChroniclesShapes.hhmm(ctx.now(), calendar: ctx.calendar))
-            let r = WriteResult(summary: "Logged a dose of \(med.name).", undo: meal.map { .all([undo, $0]) } ?? undo)
-            await ctx.didWrite(r)
-            return r.summary
+            let undo = try await writer.logAsNeededDose(medicationID: medID, date: today, now: context.now())
+            let meal = await addToMeals(writer, medicationID: medID, time: ChroniclesShapes.clockTime(context.now(), calendar: context.calendar))
+            let writeResult = WriteResult(summary: "Logged a dose of \(medication.name).", undo: meal.map { .all([undo, $0]) } ?? undo)
+            await context.didWrite(writeResult)
+            return writeResult.summary
         }
-        let times = med.scheduleTimes.map { String($0.prefix(5)) }
+        let times = medication.scheduleTimes.map { String($0.prefix(5)) }
         // Which times are ticked, as Chronicles has them now: what Smith holds can be a
         // moment old, and two doses logged in one answer must tick two different times
-        var done = Set(snap.doseLogs.filter { $0.medicationID == med.id && $0.date == today && $0.status != "pending" }.map(\.scheduledTime))
+        var done = Set(snapshot.doseLogs.filter { $0.medicationID == medication.id && $0.date == today && $0.status != "pending" }.map(\.scheduledTime))
         if let fresh = try? await writer.tickedDoseTimes(medicationID: medID, date: today) { done = fresh }
-        let time = normalTime(input["time"]?.string).flatMap { t in times.contains(t) ? t : nil }
+        let time = normalTime(input["time"]?.string).flatMap { askedTime in times.contains(askedTime) ? askedTime : nil }
             ?? times.first { !done.contains($0) }
-        guard let time else { return "\(med.name) is already ticked for today." }
+        guard let time else { return "\(medication.name) is already ticked for today." }
         var undos = [try await writer.logDose(medicationID: medID, scheduledTime: time, date: today, status: status, takenAt: nil)]
         if status == "taken" {
-            if let meal = await addToMeals(writer, medID: medID, time: time) { undos.append(meal) }
-        } else if let row = await ctx.doseLinkEntryID(MedNutrients.linkKey(medicationID: medID, date: today, time: time)) {
+            if let meal = await addToMeals(writer, medicationID: medID, time: time) { undos.append(meal) }
+        } else if let row = await context.doseLinkEntryID(MedNutrients.linkKey(medicationID: medID, date: today, time: time)) {
             // Skipped after all: the Meals row the earlier tick added goes too, so the
             // day's nutrients don't count a dose that wasn't taken
             if let kept = try? await writer.deleteEntry(id: row) { undos.append(.restoreDeleted(changeID: kept)) }
         }
-        let r = WriteResult(summary: "Marked \(med.name) (\(time)) \(status).", undo: undos.count == 1 ? undos[0] : .all(undos))
-        await ctx.didWrite(r)
-        return r.summary
+        let writeResult = WriteResult(summary: "Marked \(medication.name) (\(time)) \(status).", undo: undos.count == 1 ? undos[0] : .all(undos))
+        await context.didWrite(writeResult)
+        return writeResult.summary
     }
 }
 
@@ -359,38 +359,38 @@ extension LogDoseTool {
     /// The Today page's tick: one scheduled dose, by the medication's id and the dose's
     /// time, marked taken (with its Meals row, as the tool adds one). Throws when it can't.
     public func markTaken(medicationID: String, time: String) async throws {
-        guard let snap = await ctx.snapshot(),
-              let med = snap.medications.first(where: { $0.id == medicationID && $0.isActive }) else {
+        guard let snapshot = await context.snapshot(),
+              let medication = snapshot.medications.first(where: { $0.id == medicationID && $0.isActive }) else {
             throw ChroniclesError.notFound("That medication isn’t in Chronicles any more.")
         }
-        guard let writer = await ctx.writer() else { throw ChroniclesError.locked }
-        let t = String(time.prefix(5))
-        guard let medID = Int(med.id), med.scheduleTimes.map({ String($0.prefix(5)) }).contains(t) else {
-            throw ChroniclesError.notFound("That dose isn’t on \(med.name)’s schedule any more.")
+        guard let writer = await context.writer() else { throw ChroniclesError.locked }
+        let scheduledTime = String(time.prefix(5))
+        guard let medID = Int(medication.id), medication.scheduleTimes.map({ String($0.prefix(5)) }).contains(scheduledTime) else {
+            throw ChroniclesError.notFound("That dose isn’t on \(medication.name)’s schedule any more.")
         }
-        let undo = try await writer.logDose(medicationID: medID, scheduledTime: t, date: ctx.today, status: "taken", takenAt: nil)
-        let meal = await addToMeals(writer, medID: medID, time: t)
-        await ctx.didWrite(WriteResult(summary: "Marked \(med.name) (\(t)) taken.", undo: meal.map { .all([undo, $0]) } ?? undo))
+        let undo = try await writer.logDose(medicationID: medID, scheduledTime: scheduledTime, date: context.today, status: "taken", takenAt: nil)
+        let meal = await addToMeals(writer, medicationID: medID, time: scheduledTime)
+        await context.didWrite(WriteResult(summary: "Marked \(medication.name) (\(scheduledTime)) taken.", undo: meal.map { .all([undo, $0]) } ?? undo))
     }
 
     /// Chronicles' dashboard adds a "medication" Meals row for a dose with vitamins
     /// or minerals in it; Smith does the same. Returns its undo, or nil when nothing was added.
-    func addToMeals(_ writer: ChroniclesWriter, medID: Int, time: String) async -> UndoAction? {
-        let today = ctx.today
-        let link = MedNutrients.linkKey(medicationID: medID, date: today, time: time)
-        guard !(await ctx.hasDoseLink(link)), let med = await ctx.medication(medID) else { return nil }
-        let values = MedNutrients.forDose(medicationFields: med.fields, name: med.name)
-        guard MedNutrients.hasAny(values), let topic = await ctx.topicID(["Meals"]), !(await ctx.isKeptFromAI(topic: topic)) else { return nil }
-        let row = MedNutrients.mealRow(name: med.name, dosage: med.fields["dosage"]?.string ?? "", values: values, date: today,
-                                       time: ChroniclesShapes.hhmm(ctx.now(), calendar: ctx.calendar), topicID: topic, link: link, createdAt: nil)
-        guard let id = try? await writer.createEntry(content: row.content, metadata: row.metadata, now: ctx.now()) else { return nil }
+    func addToMeals(_ writer: ChroniclesWriter, medicationID: Int, time: String) async -> UndoAction? {
+        let today = context.today
+        let link = MedNutrients.linkKey(medicationID: medicationID, date: today, time: time)
+        guard !(await context.hasDoseLink(link)), let medication = await context.medication(medicationID) else { return nil }
+        let values = MedNutrients.forDose(medicationFields: medication.fields, name: medication.name)
+        guard MedNutrients.hasAny(values), let topic = await context.topicID(["Meals"]), !(await context.isKeptFromAI(topic: topic)) else { return nil }
+        let row = MedNutrients.mealRow(name: medication.name, dosage: medication.fields["dosage"]?.string ?? "", values: values, date: today,
+                                       time: ChroniclesShapes.clockTime(context.now(), calendar: context.calendar), topicID: topic, link: link, createdAt: nil)
+        guard let id = try? await writer.createEntry(content: row.content, metadata: row.metadata, now: context.now()) else { return nil }
         return .deleteEntry(id: id)
     }
 }
 
 public struct CheckHabitTool: LocalTool {
-    let ctx: ChroniclesActionContext
-    public init(_ ctx: ChroniclesActionContext) { self.ctx = ctx }
+    let context: ChroniclesActionContext
+    public init(_ context: ChroniclesActionContext) { self.context = context }
     public var changesData: Bool { true }
     public var name: String { "check_habit" }
     public var description: String { "Check off a habit in Chronicles for today (or a given day)." }
@@ -403,33 +403,33 @@ public struct CheckHabitTool: LocalTool {
     }
     public func run(_ input: JSONValue) async throws -> String {
         let query = input["habit"]?.string ?? ""
-        guard let snap = await ctx.snapshot() else { return "No Chronicles data yet." }
-        let (habit, candidates) = bestMatch(snap.habits.filter(\.isActive), name: \.name, query: query)
+        guard let snapshot = await context.snapshot() else { return "No Chronicles data yet." }
+        let (habit, candidates) = bestMatch(snapshot.habits.filter(\.isActive), name: \.name, query: query)
         guard let habit else {
             return candidates.isEmpty ? "No active habit matches \"\(query)\"." : "Which one? \(candidates.joined(separator: ", "))."
         }
         // The habit log is kept from AI: Smith can't read it, so it must not save over it
-        if await ctx.hiddenFeatures().contains("habits") {
+        if await context.hiddenFeatures().contains("habits") {
             return "They keep habits from AI in Chronicles, so you can't check one off. They can do it in Chronicles."
         }
-        var day = ctx.today
+        var day = context.today
         if let asked = input["day"]?.string {
-            guard let d = validDay(asked) else { return "day must be a real date, YYYY-MM-DD." }
-            day = d
+            guard let realDay = validDay(asked) else { return "day must be a real date, YYYY-MM-DD." }
+            day = realDay
         }
         guard input["explicit"]?.bool == true else { return askFirst("check off \(habit.name)") }
-        guard let writer = await ctx.writer(), let id = Int(habit.id) else { return "Smith is locked; unlock first." }
+        guard let writer = await context.writer(), let id = Int(habit.id) else { return "Smith is locked; unlock first." }
         // Check-ins seen before: a log that doesn't come back now is not a reason to start a new one
-        let undo = try await writer.checkHabit(habitID: id, day: day, logExpected: snap.habits.contains { !$0.log.isEmpty })
-        let r = WriteResult(summary: "Checked off \(habit.name)\(day == ctx.today ? "" : " for \(Day.short(day))").", undo: undo)
-        await ctx.didWrite(r)
-        return r.summary
+        let undo = try await writer.checkHabit(habitID: id, day: day, logExpected: snapshot.habits.contains { !$0.log.isEmpty })
+        let writeResult = WriteResult(summary: "Checked off \(habit.name)\(day == context.today ? "" : " for \(Day.short(day))").", undo: undo)
+        await context.didWrite(writeResult)
+        return writeResult.summary
     }
 }
 
 public struct SaveNoteTool: LocalTool {
-    let ctx: ChroniclesActionContext
-    public init(_ ctx: ChroniclesActionContext) { self.ctx = ctx }
+    let context: ChroniclesActionContext
+    public init(_ context: ChroniclesActionContext) { self.context = context }
     public var changesData: Bool { true }
     public var name: String { "save_note" }
     public var description: String {
@@ -456,27 +456,27 @@ public struct SaveNoteTool: LocalTool {
             return "That's too long to write out as a note. If it's something they sent, save it word for word with save_message."
         }
         let topicName = String((input["topic"]?.string ?? "Journal").prefix(ExportParser.maxName))
-        guard let writer = await ctx.writer() else { return "Smith is locked; unlock first." }
-        guard let topic = await ctx.topicID([topicName]) else { return "There's no \(topicName) topic in Chronicles yet." }
+        guard let writer = await context.writer() else { return "Smith is locked; unlock first." }
+        guard let topic = await context.topicID([topicName]) else { return "There's no \(topicName) topic in Chronicles yet." }
         if ExportParser.kind(of: topicName) != nil { return "\(topicName) has its own fields; use the matching tool instead." }
-        if await ctx.isKeptFromAI(topic: topic) {
+        if await context.isKeptFromAI(topic: topic) {
             return "They keep \(topicName) from AI, so you can't save there. They can add it in Chronicles."
         }
-        let id = try await writer.createEntry(content: ChroniclesShapes.html(text), metadata: ["_taxonomyId": .number(Double(topic))], now: ctx.now())
-        let r = WriteResult(summary: "Saved to \(topicName).", undo: .deleteEntry(id: id))
-        await ctx.didWrite(r)
-        return r.summary + " (Undo is available for 2 minutes.)"
+        let id = try await writer.createEntry(content: ChroniclesShapes.html(text), metadata: ["_taxonomyId": .number(Double(topic))], now: context.now())
+        let writeResult = WriteResult(summary: "Saved to \(topicName).", undo: .deleteEntry(id: id))
+        await context.didWrite(writeResult)
+        return writeResult.summary + " (Undo is available for 2 minutes.)"
     }
 }
 
 /// Saves this conversation word for word. The app supplies the transcript itself, so it
 /// is never retold, summarized or tidied by the model.
 public struct SaveConversationTool: LocalTool {
-    let ctx: ChroniclesActionContext
+    let context: ChroniclesActionContext
     /// (who said it, exactly what was said), in order.
     let transcript: @Sendable () async -> [(speaker: String, text: String)]
-    public init(_ ctx: ChroniclesActionContext, transcript: @escaping @Sendable () async -> [(speaker: String, text: String)]) {
-        self.ctx = ctx; self.transcript = transcript
+    public init(_ context: ChroniclesActionContext, transcript: @escaping @Sendable () async -> [(speaker: String, text: String)]) {
+        self.context = context; self.transcript = transcript
     }
     public var changesData: Bool { true }
     public var name: String { "save_conversation" }
@@ -496,17 +496,17 @@ public struct SaveConversationTool: LocalTool {
         guard input["explicit"]?.bool == true else { return askFirst("save this conversation to \(topicName)") }
         let lines = await transcript().filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         guard !lines.isEmpty else { return "There's nothing in this conversation to save yet." }
-        guard let writer = await ctx.writer() else { return "Smith is locked; unlock first." }
-        guard let topic = await ctx.topicID([topicName]) else { return "There's no \(topicName) topic in Chronicles yet." }
+        guard let writer = await context.writer() else { return "Smith is locked; unlock first." }
+        guard let topic = await context.topicID([topicName]) else { return "There's no \(topicName) topic in Chronicles yet." }
         if ExportParser.kind(of: topicName) != nil { return "\(topicName) has its own fields; choose another topic." }
-        if await ctx.isKeptFromAI(topic: topic) {
+        if await context.isKeptFromAI(topic: topic) {
             return "They keep \(topicName) from AI, so you can't save there. They can add it in Chronicles."
         }
         let text = Self.format(lines)
-        let id = try await writer.createEntry(content: ChroniclesShapes.html(text), metadata: ["_taxonomyId": .number(Double(topic))], now: ctx.now())
-        let r = WriteResult(summary: "Saved the whole conversation, word for word, to \(topicName).", undo: .deleteEntry(id: id))
-        await ctx.didWrite(r)
-        return r.summary
+        let id = try await writer.createEntry(content: ChroniclesShapes.html(text), metadata: ["_taxonomyId": .number(Double(topic))], now: context.now())
+        let writeResult = WriteResult(summary: "Saved the whole conversation, word for word, to \(topicName).", undo: .deleteEntry(id: id))
+        await context.didWrite(writeResult)
+        return writeResult.summary
     }
 
     /// "Speaker: what they said", one turn after another, with nothing changed.
@@ -519,11 +519,11 @@ public struct SaveConversationTool: LocalTool {
 /// chat, an article, notes). The app copies their message itself, so it is never retyped, cut short
 /// or summarized by the model, however long it is; past what one entry can carry it is saved in parts.
 public struct SaveMessageTool: LocalTool {
-    let ctx: ChroniclesActionContext
+    let context: ChroniclesActionContext
     /// What they sent, in order (their messages only).
     let messages: @Sendable () async -> [String]
-    public init(_ ctx: ChroniclesActionContext, messages: @escaping @Sendable () async -> [String]) {
-        self.ctx = ctx; self.messages = messages
+    public init(_ context: ChroniclesActionContext, messages: @escaping @Sendable () async -> [String]) {
+        self.context = context; self.messages = messages
     }
     public var changesData: Bool { true }
     public var name: String { "save_message" }
@@ -562,19 +562,19 @@ public struct SaveMessageTool: LocalTool {
         }
         guard !text.isEmpty else { return "There's nothing they sent in this conversation to save yet." }
         let topicName = String((input["topic"]?.string ?? "Journal").prefix(ExportParser.maxName))
-        guard let writer = await ctx.writer() else { return "Smith is locked; unlock first." }
-        guard let topic = await ctx.topicID([topicName]) else { return "There's no \(topicName) topic in Chronicles yet." }
+        guard let writer = await context.writer() else { return "Smith is locked; unlock first." }
+        guard let topic = await context.topicID([topicName]) else { return "There's no \(topicName) topic in Chronicles yet." }
         if ExportParser.kind(of: topicName) != nil { return "\(topicName) has its own fields; choose another topic." }
-        if await ctx.isKeptFromAI(topic: topic) {
+        if await context.isKeptFromAI(topic: topic) {
             return "They keep \(topicName) from AI, so you can't save there. They can add it in Chronicles."
         }
         let title = input["title"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200).description ?? ""
         let parts = Self.parts(text, size: Self.partSize)
-        for (i, part) in parts.enumerated() {
-            let head = parts.count > 1 ? "\(title.isEmpty ? "Saved message" : title) (part \(i + 1) of \(parts.count))" : title
+        for (partIndex, part) in parts.enumerated() {
+            let head = parts.count > 1 ? "\(title.isEmpty ? "Saved message" : title) (part \(partIndex + 1) of \(parts.count))" : title
             let body = head.isEmpty ? part : "\(head)\n\(part)"
-            let id = try await writer.createEntry(content: ChroniclesShapes.html(body), metadata: ["_taxonomyId": .number(Double(topic))], now: ctx.now())
-            await ctx.didWrite(WriteResult(summary: "Saved part \(i + 1) to \(topicName).", undo: .deleteEntry(id: id)))
+            let id = try await writer.createEntry(content: ChroniclesShapes.html(body), metadata: ["_taxonomyId": .number(Double(topic))], now: context.now())
+            await context.didWrite(WriteResult(summary: "Saved part \(partIndex + 1) to \(topicName).", undo: .deleteEntry(id: id)))
         }
         let size = text.count >= 1000 ? "\(text.count / 1000)k characters" : "\(text.count) characters"
         return parts.count > 1
@@ -587,9 +587,9 @@ public struct SaveMessageTool: LocalTool {
     public static func pick(_ sent: [String], startsWith: String?) -> String? {
         let list = sent.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         guard !list.isEmpty else { return nil }
-        let norm: (String) -> String = { $0.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ") }
-        if let words = startsWith.map(norm), !words.isEmpty {
-            return list.last { norm($0).hasPrefix(words) } ?? list.last { norm($0).contains(words) }
+        let normalized: (String) -> String = { $0.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+        if let words = startsWith.map(normalized), !words.isEmpty {
+            return list.last { normalized($0).hasPrefix(words) } ?? list.last { normalized($0).contains(words) }
         }
         if let long = list.last(where: { $0.count >= longMessage }) { return long }
         return list.count > 1 ? list[list.count - 2] : list[0]
@@ -598,7 +598,7 @@ public struct SaveMessageTool: LocalTool {
     /// The text in pieces of at most `size` characters, broken at a line where one falls near the end.
     public static func parts(_ text: String, size: Int) -> [String] {
         guard text.count > size, size > 0 else { return [text] }
-        var out: [String] = []
+        var pieces: [String] = []
         var rest = Substring(text)
         while rest.count > size {
             let limit = rest.index(rest.startIndex, offsetBy: size)
@@ -606,17 +606,17 @@ public struct SaveMessageTool: LocalTool {
             // A line break in the last fifth of the piece, so a paragraph isn't split; else cut at the size
             let floor = rest.index(rest.startIndex, offsetBy: size * 4 / 5)
             let cut = window.lastIndex(of: "\n").flatMap { $0 >= floor ? $0 : nil } ?? limit
-            out.append(String(rest[rest.startIndex..<cut]))
+            pieces.append(String(rest[rest.startIndex..<cut]))
             rest = rest[cut...].drop(while: { $0 == "\n" })
         }
-        if !rest.isEmpty { out.append(String(rest)) }
-        return out
+        if !rest.isEmpty { pieces.append(String(rest)) }
+        return pieces
     }
 }
 
 public struct AddTaskTool: LocalTool {
-    let ctx: ChroniclesActionContext
-    public init(_ ctx: ChroniclesActionContext) { self.ctx = ctx }
+    let context: ChroniclesActionContext
+    public init(_ context: ChroniclesActionContext) { self.context = context }
     public var changesData: Bool { true }
     public var name: String { "add_task" }
     public var description: String { "Add a task to Chronicles." }
@@ -636,35 +636,35 @@ public struct AddTaskTool: LocalTool {
         guard !title.isEmpty else { return "No task given." }
         // Checked like edit_task's: nothing the model sends is saved as it came
         var date: String?, deadline: String?, time: String?
-        if let v = input["date"]?.string { guard let d = validDay(v) else { return "date must be a real date, YYYY-MM-DD." }; date = d }
-        if let v = input["deadline"]?.string { guard let d = validDay(v) else { return "deadline must be a real date, YYYY-MM-DD." }; deadline = d }
-        if let v = input["time"]?.string { guard let t = normalTime(v) else { return "time must be HH:MM (24-hour)." }; time = t }
+        if let askedDate = input["date"]?.string { guard let realDate = validDay(askedDate) else { return "date must be a real date, YYYY-MM-DD." }; date = realDate }
+        if let askedDeadline = input["deadline"]?.string { guard let realDeadline = validDay(askedDeadline) else { return "deadline must be a real date, YYYY-MM-DD." }; deadline = realDeadline }
+        if let askedTime = input["time"]?.string { guard let checkedTime = normalTime(askedTime) else { return "time must be HH:MM (24-hour)." }; time = checkedTime }
         let priority = input["priority"]?.string.flatMap { taskPriorities.contains($0) ? $0 : nil }
         // A time with no day: the deadline's day, or today (Chronicles' editor does the same)
-        if time != nil, date == nil { date = deadline ?? ctx.today }
+        if time != nil, date == nil { date = deadline ?? context.today }
         guard input["explicit"]?.bool == true else { return askFirst("add \"\(title)\" as a task") }
-        guard let writer = await ctx.writer() else { return "Smith is locked; unlock first." }
-        guard let topic = await ctx.topicID(["Task", "Tasks"]) else { return "There's no Task topic in Chronicles yet." }
-        if await ctx.isKeptFromAI(topic: topic) { return "They keep tasks from AI, so you can't add one. They can add it in Chronicles." }
+        guard let writer = await context.writer() else { return "Smith is locked; unlock first." }
+        guard let topic = await context.topicID(["Task", "Tasks"]) else { return "There's no Task topic in Chronicles yet." }
+        if await context.isKeptFromAI(topic: topic) { return "They keep tasks from AI, so you can't add one. They can add it in Chronicles." }
         var goalID: Int?
-        if let g = input["goal"]?.string, let snap = await ctx.snapshot() {
-            goalID = bestMatch(snap.goals, name: \.title, query: g).match.flatMap { Int($0.id) }
+        if let goalName = input["goal"]?.string, let snapshot = await context.snapshot() {
+            goalID = bestMatch(snapshot.goals, name: \.title, query: goalName).match.flatMap { Int($0.id) }
         }
         let shape = ChroniclesShapes.task(title: title, date: date, time: time, deadline: deadline, priority: priority,
                                           goalID: goalID, topicID: topic)
-        let id = try await writer.createEntry(content: shape.content, metadata: shape.metadata, now: ctx.now())
-        let r = WriteResult(summary: "Added the task \"\(title)\".", undo: .deleteEntry(id: id))
-        await ctx.didWrite(r)
-        return r.summary
+        let id = try await writer.createEntry(content: shape.content, metadata: shape.metadata, now: context.now())
+        let writeResult = WriteResult(summary: "Added the task \"\(title)\".", undo: .deleteEntry(id: id))
+        await context.didWrite(writeResult)
+        return writeResult.summary
     }
 }
 
 /// Adds a book, movie, TV show or music to their Media journal.
 public struct AddMediaTool: LocalTool {
-    let ctx: ChroniclesActionContext
+    let context: ChroniclesActionContext
     let userMessage: String
-    public init(_ ctx: ChroniclesActionContext, userMessage: String) {
-        self.ctx = ctx
+    public init(_ context: ChroniclesActionContext, userMessage: String) {
+        self.context = context
         self.userMessage = userMessage
     }
     public var changesData: Bool { true }
@@ -704,30 +704,30 @@ public struct AddMediaTool: LocalTool {
         var progress = max(0, min(100, input["progress"]?.int ?? 0))
         if shelf == "done", progress == 0 { progress = 100 }
         let year = input["year"]?.string ?? input["year"]?.int.map(String.init) ?? ""
-        func text(_ k: String) -> String { input[k]?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
+        func text(_ field: String) -> String { input[field]?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
         let label = ["book": "book", "movie": "movie", "tv": "TV show", "music": "music"][type] ?? type
-        guard let writer = await ctx.writer() else { return "Smith is locked; unlock first." }
-        guard let topic = await ctx.topicID(["Media", "Media journal", "Media library"]) else {
+        guard let writer = await context.writer() else { return "Smith is locked; unlock first." }
+        guard let topic = await context.topicID(["Media", "Media journal", "Media library"]) else {
             return "There's no Media topic in Chronicles yet. They can open Media in Chronicles once to make it."
         }
-        if await ctx.isKeptFromAI(topic: topic) { return "They keep their Media journal from AI, so you can't add to it. They can add it in Chronicles." }
+        if await context.isKeptFromAI(topic: topic) { return "They keep their Media journal from AI, so you can't add to it. They can add it in Chronicles." }
         // Already there (the same title and kind): not added twice
-        if let have = await ctx.snapshot()?.media?.first(where: { $0.type == type && EntryTags.same($0.title, title) }) {
-            return "\"\(have.title)\" is already in their Media journal\(have.shelf.isEmpty ? "" : " (\(have.shelfLabel))"). Nothing was added; update_media changes it."
+        if let existing = await context.snapshot()?.media?.first(where: { $0.type == type && EntryTags.same($0.title, title) }) {
+            return "\"\(existing.title)\" is already in their Media journal\(existing.shelf.isEmpty ? "" : " (\(existing.shelfLabel))"). Nothing was added; update_media changes it."
         }
         let shape = ChroniclesShapes.media(title: title, type: type, creator: text("creator"), album: text("album"), season: text("season"),
                                            year: year.trimmingCharacters(in: .whitespaces), genre: text("genre"), rating: rating,
                                            shelf: shelf, progress: progress, notes: text("notes"), topicID: topic)
-        let id = try await writer.createEntry(content: shape.content, metadata: shape.metadata, now: ctx.now())
-        let r = WriteResult(summary: "Added the \(label) \"\(title)\" to the Media journal.", undo: .deleteEntry(id: id))
-        await ctx.didWrite(r)
-        return r.summary
+        let id = try await writer.createEntry(content: shape.content, metadata: shape.metadata, now: context.now())
+        let writeResult = WriteResult(summary: "Added the \(label) \"\(title)\" to the Media journal.", undo: .deleteEntry(id: id))
+        await context.didWrite(writeResult)
+        return writeResult.summary
     }
 }
 
 public struct SetTaskStatusTool: LocalTool {
-    let ctx: ChroniclesActionContext
-    public init(_ ctx: ChroniclesActionContext) { self.ctx = ctx }
+    let context: ChroniclesActionContext
+    public init(_ context: ChroniclesActionContext) { self.context = context }
     public var changesData: Bool { true }
     public var name: String { "set_task_status" }
     public var description: String { "Mark a Chronicles task done, in progress, or back to to-do." }
@@ -742,13 +742,13 @@ public struct SetTaskStatusTool: LocalTool {
     public func run(_ input: JSONValue) async throws -> String {
         let query = input["task"]?.string ?? ""
         guard let status = input["status"]?.string, ["done", "in_progress", "todo"].contains(status) else { return "status must be done, in_progress or todo." }
-        guard let snap = await ctx.snapshot() else { return "No Chronicles data yet." }
+        guard let snapshot = await context.snapshot() else { return "No Chronicles data yet." }
         var picked: PlanTask?
         if let wanted = input["task_id"]?.int.map(String.init) ?? input["task_id"]?.string, !wanted.isEmpty {
-            picked = snap.tasks.first { $0.id == wanted }
+            picked = snapshot.tasks.first { $0.id == wanted }
             if picked == nil { return "No task has that id." }
         } else {
-            let pool = status == "done" ? snap.tasks.filter(\.isOpen) : snap.tasks
+            let pool = status == "done" ? snapshot.tasks.filter(\.isOpen) : snapshot.tasks
             let (match, candidates) = bestMatch(pool, name: \.title, query: query)
             if match == nil {
                 return candidates.isEmpty ? "No task matches \"\(query)\"."
@@ -759,23 +759,23 @@ public struct SetTaskStatusTool: LocalTool {
         guard let task = picked, let id = Int(task.id) else { return "No such task." }
         let label = status == "done" ? "done" : status == "in_progress" ? "in progress" : "to do"
         guard input["explicit"]?.bool == true else { return askFirst("mark \"\(task.title)\" \(label)") }
-        guard let writer = await ctx.writer() else { return "Smith is locked; unlock first." }
-        let before = try await writer.updateEntry(id: id) { _, meta in ChroniclesShapes.setTaskStatus(&meta, to: status) }
+        guard let writer = await context.writer() else { return "Smith is locked; unlock first." }
+        let before = try await writer.updateEntry(id: id) { _, metadata in ChroniclesShapes.setTaskStatus(&metadata, to: status) }
         // Undo puts back the status only, not the whole task as it was (it may have been edited since)
-        let was = before.metadata["_customFields"]?.object ?? [:]
+        let previousFields = before.metadata["_customFields"]?.object ?? [:]
         let statusKeys = ["isCompleted", "isInProgress", "isInReview", "isBacklog"]
-        let r = WriteResult(summary: "Marked \"\(task.title)\" \(label).",
-                            undo: .restoreFields(id: id, fields: Dictionary(uniqueKeysWithValues: statusKeys.map { ($0, was[$0]) })))
-        await ctx.didWrite(r)
-        return r.summary
+        let writeResult = WriteResult(summary: "Marked \"\(task.title)\" \(label).",
+                            undo: .restoreFields(id: id, fields: Dictionary(uniqueKeysWithValues: statusKeys.map { ($0, previousFields[$0]) })))
+        await context.didWrite(writeResult)
+        return writeResult.summary
     }
 }
 
 public struct UpdateWellnessTool: LocalTool {
-    let ctx: ChroniclesActionContext
+    let context: ChroniclesActionContext
     let userMessage: String
-    public init(_ ctx: ChroniclesActionContext, userMessage: String) {
-        self.ctx = ctx
+    public init(_ context: ChroniclesActionContext, userMessage: String) {
+        self.context = context
         self.userMessage = userMessage
     }
     public var changesData: Bool { true }
@@ -805,50 +805,50 @@ public struct UpdateWellnessTool: LocalTool {
         ], "additionalProperties": false]
     }
     public func run(_ input: JSONValue) async throws -> String {
-        func scale(_ k: String) -> Int? { input[k]?.int.map { max(1, min(5, $0)) } }
+        func scale(_ field: String) -> Int? { input[field]?.int.map { max(1, min(5, $0)) } }
         var set: [String: JSONValue] = [:]
         var said: [String] = []
-        if let v = scale("mood") { set["moodScore"] = .number(Double(v)); said.append("mood \(WellnessDay.moods[v - 1])") }
-        if let v = input["sleep_hours"]?.double { let h = (max(0, min(14, v)) * 2).rounded() / 2; set["sleepHours"] = .number(h); said.append("slept \(h.formatted())h") }
-        if let v = scale("rested") { set["sleepQuality"] = .number(Double(v)); said.append("rested \(WellnessDay.rested[v - 1])") }
-        if let v = input["water_glasses"]?.int { set["waterGlasses"] = .number(Double(max(0, min(20, v)))); said.append("water \(v)") }
+        if let mood = scale("mood") { set["moodScore"] = .number(Double(mood)); said.append("mood \(WellnessDay.moods[mood - 1])") }
+        if let sleepHours = input["sleep_hours"]?.double { let roundedHours = (max(0, min(14, sleepHours)) * 2).rounded() / 2; set["sleepHours"] = .number(roundedHours); said.append("slept \(roundedHours.formatted())h") }
+        if let rested = scale("rested") { set["sleepQuality"] = .number(Double(rested)); said.append("rested \(WellnessDay.rested[rested - 1])") }
+        if let waterGlasses = input["water_glasses"]?.int { set["waterGlasses"] = .number(Double(max(0, min(20, waterGlasses)))); said.append("water \(waterGlasses)") }
         let add = input["add_water"]?.int ?? 0
         if add != 0 { said.append(add > 0 ? "\(add) more water" : "\(-add) less water") }
-        if let v = scale("stress") { set["stress"] = .number(Double(v)); said.append("stress \(WellnessDay.stressWords[v - 1])") }
-        if let v = scale("work_day") { set["workDay"] = .number(Double(v)); said.append("work day \(WellnessDay.quality[v - 1])") }
-        if let v = scale("social") { set["social"] = .number(Double(v)); said.append("social \(WellnessDay.quality[v - 1])") }
-        if let v = scale("procrastination") { set["procrastination"] = .number(Double(v)); said.append("procrastinated \(WellnessDay.procrastinationWords[v - 1])") }
-        if let v = input["eating"]?.string {
-            guard ["too_little", "just_right", "too_much"].contains(v),
-                  ChroniclesWriteRequest.allowsEatingRating(v, in: userMessage) else {
+        if let stress = scale("stress") { set["stress"] = .number(Double(stress)); said.append("stress \(WellnessDay.stressWords[stress - 1])") }
+        if let workDay = scale("work_day") { set["workDay"] = .number(Double(workDay)); said.append("work day \(WellnessDay.quality[workDay - 1])") }
+        if let social = scale("social") { set["social"] = .number(Double(social)); said.append("social \(WellnessDay.quality[social - 1])") }
+        if let procrastination = scale("procrastination") { set["procrastination"] = .number(Double(procrastination)); said.append("procrastinated \(WellnessDay.procrastinationWords[procrastination - 1])") }
+        if let eating = input["eating"]?.string {
+            guard ["too_little", "just_right", "too_much"].contains(eating),
+                  ChroniclesWriteRequest.allowsEatingRating(eating, in: userMessage) else {
                 return "Not saved. They must state their own eating rating and ask to record it. Continue the conversation."
             }
-            set["eating"] = .string(v)
-            said.append("ate \(v.replacingOccurrences(of: "_", with: " "))")
+            set["eating"] = .string(eating)
+            said.append("ate \(eating.replacingOccurrences(of: "_", with: " "))")
         }
-        if let v = input["woke_at_night"]?.bool { set["wokeAtNight"] = .bool(v); said.append(v ? "woke in the night" : "slept through") }
-        if let v = input["dreamed"]?.bool { set["dreamed"] = .bool(v); said.append(v ? "dreamed" : "no dreams") }
+        if let wokeAtNight = input["woke_at_night"]?.bool { set["wokeAtNight"] = .bool(wokeAtNight); said.append(wokeAtNight ? "woke in the night" : "slept through") }
+        if let dreamed = input["dreamed"]?.bool { set["dreamed"] = .bool(dreamed); said.append(dreamed ? "dreamed" : "no dreams") }
         guard !set.isEmpty || add != 0 else { return "Nothing to update on the wellness card." }
         let what = said.joined(separator: ", ")
-        var day = ctx.today
+        var day = context.today
         if let asked = input["day"]?.string {
-            guard let d = validDay(asked) else { return "day must be a real date, YYYY-MM-DD." }
-            day = d
+            guard let realDay = validDay(asked) else { return "day must be a real date, YYYY-MM-DD." }
+            day = realDay
         }
-        let topic = await ctx.topicID(["Wellness"])
-        if let topic, await ctx.isKeptFromAI(topic: topic) { return "They've kept Wellness from AI in Chronicles, so it can't be changed from here." }
-        guard let writer = await ctx.writer() else { return "Smith is locked; unlock first." }
-        let undo = try await writer.saveWellness(entryID: await ctx.wellnessEntryID(day), day: day, set: set, addWater: add, topicID: topic)
-        if case .deleteEntry(let id) = undo { await ctx.noteWellnessEntry(day, id) }
-        let r = WriteResult(summary: "Updated \(day == ctx.today ? "today's" : Day.short(day) + "'s") wellness card: \(what).", undo: undo)
-        await ctx.didWrite(r)
-        return r.summary
+        let topic = await context.topicID(["Wellness"])
+        if let topic, await context.isKeptFromAI(topic: topic) { return "They've kept Wellness from AI in Chronicles, so it can't be changed from here." }
+        guard let writer = await context.writer() else { return "Smith is locked; unlock first." }
+        let undo = try await writer.saveWellness(entryID: await context.wellnessEntryID(day), day: day, set: set, addWater: add, topicID: topic)
+        if case .deleteEntry(let id) = undo { await context.noteWellnessEntry(day, id) }
+        let writeResult = WriteResult(summary: "Updated \(day == context.today ? "today's" : Day.short(day) + "'s") wellness card: \(what).", undo: undo)
+        await context.didWrite(writeResult)
+        return writeResult.summary
     }
 }
 
 public struct MarkBillPaidTool: LocalTool {
-    let ctx: ChroniclesActionContext
-    public init(_ ctx: ChroniclesActionContext) { self.ctx = ctx }
+    let context: ChroniclesActionContext
+    public init(_ context: ChroniclesActionContext) { self.context = context }
     public var changesData: Bool { true }
     public var name: String { "mark_bill_paid" }
     public var description: String { "Mark a bill paid in Chronicles for its next unpaid due date. You never see or say amounts." }
@@ -860,11 +860,11 @@ public struct MarkBillPaidTool: LocalTool {
     }
     public func run(_ input: JSONValue) async throws -> String {
         let query = input["bill"]?.string ?? ""
-        guard let snap = await ctx.snapshot() else { return "No Chronicles data yet." }
+        guard let snapshot = await context.snapshot() else { return "No Chronicles data yet." }
         // A bill marked private is found by its name like any other, but its name is never
         // said back: not among the candidates, in the question, or in what was done
-        let secret = await ctx.privateBillIDs()
-        let active = snap.bills.filter { !$0.paused }
+        let secret = await context.privateBillIDs()
+        let active = snapshot.bills.filter { !$0.paused }
         let (bill, candidates) = bestMatch(active, name: \.name, query: query)
         guard let bill else {
             if candidates.isEmpty { return "No bill matches \"\(query)\"." }
@@ -876,29 +876,29 @@ public struct MarkBillPaidTool: LocalTool {
         }
         let isSecret = secret.contains(bill.id)
         guard input["explicit"]?.bool == true else { return askFirst("mark \(isSecret ? "that bill" : bill.name) paid") }
-        guard let writer = await ctx.writer() else { return "Smith is locked; unlock first." }
-        let done = try await writer.markBillPaid(billID: bill.id, today: ctx.today, named: !isSecret)
-        let r = WriteResult(summary: done.summary, undo: done.undo)
-        await ctx.didWrite(r)
-        return r.summary
+        guard let writer = await context.writer() else { return "Smith is locked; unlock first." }
+        let done = try await writer.markBillPaid(billID: bill.id, today: context.today, named: !isSecret)
+        let writeResult = WriteResult(summary: done.summary, undo: done.undo)
+        await context.didWrite(writeResult)
+        return writeResult.summary
     }
 }
 
 public enum ChroniclesActionTools {
-    public static func all(_ ctx: ChroniclesActionContext, userMessage: String) -> [LocalTool] {
-        [LogMealTool(ctx, userMessage: userMessage), LogDoseTool(ctx), CheckHabitTool(ctx), SaveNoteTool(ctx), AddTaskTool(ctx), AddMediaTool(ctx, userMessage: userMessage), SetTaskStatusTool(ctx),
-         EditTaskTool(ctx), TaskBlockersTool(ctx), DeleteTaskTool(ctx), EditPrioritiesTool(ctx), EditEventTool(ctx), TagEntryTool(ctx),
-         MarkBillPaidTool(ctx), UpdateWellnessTool(ctx, userMessage: userMessage), ApplyPlanTool(ctx), UndoChangeTool(ctx),
-         UpdateMediaTool(ctx, userMessage: userMessage), AddRecipeTool(ctx), UpdateRecipeTool(ctx), AddToShoppingListTool(ctx)]
-            + EntryTools.all(ctx) + [WellnessHistoryTool(ctx)]
+    public static func all(_ context: ChroniclesActionContext, userMessage: String) -> [LocalTool] {
+        [LogMealTool(context, userMessage: userMessage), LogDoseTool(context), CheckHabitTool(context), SaveNoteTool(context), AddTaskTool(context), AddMediaTool(context, userMessage: userMessage), SetTaskStatusTool(context),
+         EditTaskTool(context), TaskBlockersTool(context), DeleteTaskTool(context), EditPrioritiesTool(context), EditEventTool(context), TagEntryTool(context),
+         MarkBillPaidTool(context), UpdateWellnessTool(context, userMessage: userMessage), ApplyPlanTool(context), UndoChangeTool(context),
+         UpdateMediaTool(context, userMessage: userMessage), AddRecipeTool(context), UpdateRecipeTool(context), AddToShoppingListTool(context)]
+            + EntryTools.all(context) + [WellnessHistoryTool(context)]
     }
 
 }
 
 /// Undoes one of Smith's own recent changes, the same as tapping its Undo pill.
 public struct UndoChangeTool: LocalTool {
-    let ctx: ChroniclesActionContext
-    public init(_ ctx: ChroniclesActionContext) { self.ctx = ctx }
+    let context: ChroniclesActionContext
+    public init(_ context: ChroniclesActionContext) { self.context = context }
     public var changesData: Bool { true }
     public var name: String { "undo_change" }
     public var description: String {
@@ -911,18 +911,18 @@ public struct UndoChangeTool: LocalTool {
         ], "required": ["explicit"], "additionalProperties": false]
     }
     public func run(_ input: JSONValue) async throws -> String {
-        let recent = await ctx.recentChanges()
+        let recent = await context.recentChanges()
         guard !recent.isEmpty else { return "Nothing you changed can still be undone here; older changes are made in Chronicles." }
         var change = recent[0]
-        if let q = input["change"]?.string, !q.trimmingCharacters(in: .whitespaces).isEmpty {
-            let (match, candidates) = bestMatch(recent, name: { $0.summary }, query: q, firstOnExactTie: true)
+        if let changeWords = input["change"]?.string, !changeWords.trimmingCharacters(in: .whitespaces).isEmpty {
+            let (match, candidates) = bestMatch(recent, name: { $0.summary }, query: changeWords, firstOnExactTie: true)
             guard let match else {
-                return candidates.isEmpty ? "No recent change matches \"\(q)\". Recent changes: \(recent.map(\.summary).joined(separator: " | "))"
+                return candidates.isEmpty ? "No recent change matches \"\(changeWords)\". Recent changes: \(recent.map(\.summary).joined(separator: " | "))"
                                           : "Which one? \(candidates.joined(separator: " | "))"
             }
             change = match
         }
         guard input["explicit"]?.bool == true else { return askFirst("undo this: \(change.summary)") }
-        return await ctx.undoChange(change.id)
+        return await context.undoChange(change.id)
     }
 }

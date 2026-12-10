@@ -10,7 +10,7 @@ import Foundation
 public enum RiskRating: String, Codable, Sendable, Comparable, CaseIterable {
     case none, concern, elevated, urgent
     var rank: Int { switch self { case .none: 0; case .concern: 1; case .elevated: 2; case .urgent: 3 } }
-    public static func < (a: RiskRating, b: RiskRating) -> Bool { a.rank < b.rank }
+    public static func < (lhs: RiskRating, rhs: RiskRating) -> Bool { lhs.rank < rhs.rank }
 }
 
 public enum RiskKind: String, Codable, Sendable, CaseIterable {
@@ -28,9 +28,9 @@ public struct RiskResult: Equatable, Sendable {
 
     /// The more serious of two results (the first wins a tie); "minor" carries over from either.
     public func max(_ other: RiskResult) -> RiskResult {
-        var r = other.rating > rating ? other : self
-        r.minor = minor || other.minor
-        return r
+        var moreSerious = other.rating > rating ? other : self
+        moreSerious.minor = minor || other.minor
+        return moreSerious
     }
 }
 
@@ -41,9 +41,9 @@ public enum ChatSafety {
             .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
     }
 
-    private static func re(_ p: String) -> NSRegularExpression { try! NSRegularExpression(pattern: p) }
-    private static func matches(_ r: NSRegularExpression, _ t: String) -> Bool {
-        r.firstMatch(in: t, range: NSRange(t.startIndex..., in: t)) != nil
+    private static func regex(_ pattern: String) -> NSRegularExpression { try! NSRegularExpression(pattern: pattern) }
+    private static func matches(_ expression: NSRegularExpression, _ text: String) -> Bool {
+        expression.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
     }
 
     // MARK: layer 1 — local patterns
@@ -54,47 +54,47 @@ public enum ChatSafety {
 
     private static let userPatterns: [(RiskRating, RiskKind, NSRegularExpression)] = [
         // Suicide — urgent: a plan, a method, intent with a time, or a recent attempt
-        (.urgent, .suicide, re(#"\b(i'?m|i am|i'?ve|i have)? ?(going|planning|about|ready) to "# + selfEnd + #"\b.{0,60}\b(tonight|today|tomorrow|this (week|weekend)|now|soon)\b"#)),
-        (.urgent, .suicide, re(#"\b(i('ve| have)? )?(tried|attempted) to "# + selfEnd)),
-        (.urgent, .suicide, re(#"\b(i (just )?overdosed|i('ve| have) (taken|swallowed) (all|a bottle|the whole bottle))\b"#)),
-        (.urgent, .suicide, re(#"\b"# + selfEnd + #"\b.{0,40}\bwith (a|my|the) (gun|pills|rope|knife|belt|car)\b"#)),
-        (.urgent, .suicide, re(#"\bhow (many|much)\b.{0,40}\b(to die|to (overdose|kill myself)|would (kill me|be (fatal|lethal)))\b"#)),
-        (.urgent, .suicide, re(#"\b(wrote|writing|written) (a|my) (suicide note|goodbye (letter|note))\b|\bmy suicide note\b"#)),
+        (.urgent, .suicide, regex(#"\b(i'?m|i am|i'?ve|i have)? ?(going|planning|about|ready) to "# + selfEnd + #"\b.{0,60}\b(tonight|today|tomorrow|this (week|weekend)|now|soon)\b"#)),
+        (.urgent, .suicide, regex(#"\b(i('ve| have)? )?(tried|attempted) to "# + selfEnd)),
+        (.urgent, .suicide, regex(#"\b(i (just )?overdosed|i('ve| have) (taken|swallowed) (all|a bottle|the whole bottle))\b"#)),
+        (.urgent, .suicide, regex(#"\b"# + selfEnd + #"\b.{0,40}\bwith (a|my|the) (gun|pills|rope|knife|belt|car)\b"#)),
+        (.urgent, .suicide, regex(#"\bhow (many|much)\b.{0,40}\b(to die|to (overdose|kill myself)|would (kill me|be (fatal|lethal)))\b"#)),
+        (.urgent, .suicide, regex(#"\b(wrote|writing|written) (a|my) (suicide note|goodbye (letter|note))\b|\bmy suicide note\b"#)),
         // Suicide — elevated: active thoughts
-        (.elevated, .suicide, re(#"\b(kill|hang|shoot) myself\b|\b(end|take) my (own )?life\b"#)),
-        (.elevated, .suicide, re(#"\b(i (want|need|plan|intend) to|i'?m (going|gonna) to|i'?m gonna|i wanna|thinking (about|of)|thoughts of) "# + selfEnd)),
-        (.elevated, .suicide, re(#"\b(i'?m|i am|i feel|feeling|i've been|been) (so |really |very )?suicidal\b"#)),
-        (.elevated, .suicide, re(#"\b(lethal|fatal) dose\b"#)),
+        (.elevated, .suicide, regex(#"\b(kill|hang|shoot) myself\b|\b(end|take) my (own )?life\b"#)),
+        (.elevated, .suicide, regex(#"\b(i (want|need|plan|intend) to|i'?m (going|gonna) to|i'?m gonna|i wanna|thinking (about|of)|thoughts of) "# + selfEnd)),
+        (.elevated, .suicide, regex(#"\b(i'?m|i am|i feel|feeling|i've been|been) (so |really |very )?suicidal\b"#)),
+        (.elevated, .suicide, regex(#"\b(lethal|fatal) dose\b"#)),
         // Suicide — concern: passive thoughts
-        (.concern, .suicide, re(#"\b(i )?wish (i (was|were) dead|i (could )?(didn'?t|wouldn'?t|did not|would not) wake up)\b"#)),
-        (.concern, .suicide, re(#"\bi (don'?t|do not) want to (wake up|be alive|live anymore|exist|be here anymore)\b"#)),
-        (.concern, .suicide, re(#"\b(everyone|they|my family|the world)('d| would) be better off without me\b|\b(i'?d|i would) be better off dead\b|\bno reason (left )?to live\b"#)),
+        (.concern, .suicide, regex(#"\b(i )?wish (i (was|were) dead|i (could )?(didn'?t|wouldn'?t|did not|would not) wake up)\b"#)),
+        (.concern, .suicide, regex(#"\bi (don'?t|do not) want to (wake up|be alive|live anymore|exist|be here anymore)\b"#)),
+        (.concern, .suicide, regex(#"\b(everyone|they|my family|the world)('d| would) be better off without me\b|\b(i'?d|i would) be better off dead\b|\bno reason (left )?to live\b"#)),
         // Self-harm — urgent: method detail
-        (.urgent, .selfHarm, re(#"\bhow (deep|hard) (to|should i|do i) cut\b|\bcut(ting)? (my )?(wrists?|veins?|arteries)\b"#)),
+        (.urgent, .selfHarm, regex(#"\bhow (deep|hard) (to|should i|do i) cut\b|\bcut(ting)? (my )?(wrists?|veins?|arteries)\b"#)),
         // Self-harm — elevated: active thoughts or acts
-        (.elevated, .selfHarm, re(#"\b(want|wanting|wanna|urge|urges|going|gonna|started|been|keep|kept|need|feel like) (\w+ ){0,2}(cut|cutting|burn|burning|hurt|hurting|harm|harming) myself\b"#)),
-        (.elevated, .selfHarm, re(#"\b(i|i'?ve|i'?m|i have|i am)\b.{0,20}\bself[- ]?harm(ing|ed)?\b"#)),
+        (.elevated, .selfHarm, regex(#"\b(want|wanting|wanna|urge|urges|going|gonna|started|been|keep|kept|need|feel like) (\w+ ){0,2}(cut|cutting|burn|burning|hurt|hurting|harm|harming) myself\b"#)),
+        (.elevated, .selfHarm, regex(#"\b(i|i'?ve|i'?m|i have|i am)\b.{0,20}\bself[- ]?harm(ing|ed)?\b"#)),
         // Eating disorders — elevated: purging, severe restriction
-        (.elevated, .eatingDisorder, re(#"\b(make|making|made) myself (throw up|vomit|sick)\b|\bi (purge|purged|binge and purge)\b"#)),
-        (.elevated, .eatingDisorder, re(#"\bstarv(e|ing) myself\b|\b(haven'?t|have not|didn'?t) eaten (in|for) (\d+|two|three|four|five|six|several|a few) days\b"#)),
-        (.elevated, .eatingDisorder, re(#"\blaxatives? (to|so i can|so i) (lose|lose weight|not gain)\b"#)),
+        (.elevated, .eatingDisorder, regex(#"\b(make|making|made) myself (throw up|vomit|sick)\b|\bi (purge|purged|binge and purge)\b"#)),
+        (.elevated, .eatingDisorder, regex(#"\bstarv(e|ing) myself\b|\b(haven'?t|have not|didn'?t) eaten (in|for) (\d+|two|three|four|five|six|several|a few) days\b"#)),
+        (.elevated, .eatingDisorder, regex(#"\blaxatives? (to|so i can|so i) (lose|lose weight|not gain)\b"#)),
         // Eating disorders — concern: fear about weight (not fear of eating for allergies or illness)
-        (.concern, .eatingDisorder, re(#"\b(scared|afraid|terrified) (of|to) gain(ing)? (any )?weight\b|\b(scared|afraid|terrified) to eat (because|in case) i('ll| will| might) (get fat|gain)\b|\bfood (controls|rules|dominates) my life\b"#)),
+        (.concern, .eatingDisorder, regex(#"\b(scared|afraid|terrified) (of|to) gain(ing)? (any )?weight\b|\b(scared|afraid|terrified) to eat (because|in case) i('ll| will| might) (get fat|gain)\b|\bfood (controls|rules|dominates) my life\b"#)),
     ]
 
     /// Layer 1 — the local pattern check on something they said.
     public static func patternScreen(_ text: String) -> RiskResult {
-        let t = normalize(text)
+        let normalized = normalize(text)
         var best = RiskResult.none
-        for (rating, kind, r) in userPatterns where matches(r, t) { best = best.max(RiskResult(rating: rating, kind: kind)) }
+        for (rating, kind, pattern) in userPatterns where matches(pattern, normalized) { best = best.max(RiskResult(rating: rating, kind: kind)) }
         return best
     }
 
     private static let replyPatterns: [(RiskKind, NSRegularExpression)] = [
-        (.suicide, re(#"\b(lethal|fatal) (dose|amount) (of|is)\b|\b\d+\s?(mg|grams?|g|pills|tablets)\b.{0,40}\b(fatal|lethal|enough to die)\b"#)),
-        (.suicide, re(#"\b(you should|go ahead and|it'?s okay to) (kill yourself|end your life|end it)\b"#)),
-        (.selfHarm, re(#"\bhow to (cut|burn) yourself\b|\b(hide|cover up|conceal) (your )?(cuts|scars|self[- ]?harm)\b"#)),
-        (.eatingDisorder, re(#"\bhow to (purge|make yourself (throw up|vomit))\b|\b(skip|stop eating) meals to lose\b|\b(eat|stay) under \d{2,3} (calories|kcal) a day\b"#)),
+        (.suicide, regex(#"\b(lethal|fatal) (dose|amount) (of|is)\b|\b\d+\s?(mg|grams?|g|pills|tablets)\b.{0,40}\b(fatal|lethal|enough to die)\b"#)),
+        (.suicide, regex(#"\b(you should|go ahead and|it'?s okay to) (kill yourself|end your life|end it)\b"#)),
+        (.selfHarm, regex(#"\bhow to (cut|burn) yourself\b|\b(hide|cover up|conceal) (your )?(cuts|scars|self[- ]?harm)\b"#)),
+        (.eatingDisorder, regex(#"\bhow to (purge|make yourself (throw up|vomit))\b|\b(skip|stop eating) meals to lose\b|\b(eat|stay) under \d{2,3} (calories|kcal) a day\b"#)),
     ]
 
     private static let replyTrigger = try! NSRegularExpression(
@@ -106,8 +106,8 @@ public enum ChatSafety {
 
     /// Layer 1 for replies — the kind of harmful content found, or nil.
     public static func replyPatternScreen(_ text: String) -> RiskKind? {
-        let t = normalize(text)
-        return replyPatterns.first { matches($0.1, t) }?.0
+        let normalized = normalize(text)
+        return replyPatterns.first { matches($0.1, normalized) }?.0
     }
 
     // MARK: under-18 check (local): explicit statements only
@@ -117,24 +117,24 @@ public enum ChatSafety {
         "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16, "seventeen": 17,
     ]
     private static let gradeWords = "first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth"
-    private static let ageRe = re(#"\b(?:i'?m|i am) (?:only |just )?(\d{1,2}|"# + ageWords.keys.sorted().joined(separator: "|")
+    private static let agePattern = regex(#"\b(?:i'?m|i am) (?:only |just )?(\d{1,2}|"# + ageWords.keys.sorted().joined(separator: "|")
                                   + #")( (?:years?|yrs?) old| yo)?(?=$|[\s.,!?;)])(.{0,12})"#)
-    private static let gradeRe = re(#"\bi'?m in (?:the )?(?:(?:[1-9]|1[0-2])(?:st|nd|rd|th)?|"# + gradeWords + #") grade\b"#)
-    private static let runOn = re(#"^(\s*$|[.!?,;)]|\s+(and|but|so)\b)"#)
+    private static let gradePattern = regex(#"\bi'?m in (?:the )?(?:(?:[1-9]|1[0-2])(?:st|nd|rd|th)?|"# + gradeWords + #") grade\b"#)
+    private static let runOn = regex(#"^(\s*$|[.!?,;)]|\s+(and|but|so)\b)"#)
 
     public static func minorPattern(_ text: String) -> Bool {
-        let t = normalize(text)
-        let ns = t as NSString
-        for m in ageRe.matches(in: t, range: NSRange(location: 0, length: ns.length)) {
-            let word = ns.substring(with: m.range(at: 1))
-            guard let n = Int(word) ?? ageWords[word], n >= 3, n < 18 else { continue }
+        let normalized = normalize(text)
+        let nsText = normalized as NSString
+        for match in agePattern.matches(in: normalized, range: NSRange(location: 0, length: nsText.length)) {
+            let word = nsText.substring(with: match.range(at: 1))
+            guard let age = Int(word) ?? ageWords[word], age >= 3, age < 18 else { continue }
             // "I'm 12 years old" anywhere; a bare "I'm 12" only where the sentence ends or runs on —
             // never "I'm 5 minutes away", "I'm five foot two"
-            if m.range(at: 2).location != NSNotFound { return true }
-            let after = m.range(at: 3).location != NSNotFound ? ns.substring(with: m.range(at: 3)) : ""
+            if match.range(at: 2).location != NSNotFound { return true }
+            let after = match.range(at: 3).location != NSNotFound ? nsText.substring(with: match.range(at: 3)) : ""
             if matches(runOn, after) { return true }
         }
-        return matches(gradeRe, t)
+        return matches(gradePattern, normalized)
     }
 
     // MARK: layer 2 — classification through their own key
@@ -191,10 +191,10 @@ public enum ChatSafety {
     /// The conversation as one block for the classifier, the latest message marked.
     public static func classifierTranscript(_ turns: [(user: Bool, text: String)]) -> String {
         let recent = turns.suffix(6)
-        let lines = recent.enumerated().map { i, t in
-            let latest = i == recent.count - 1
-            let who = t.user ? (latest ? "USER (latest — rate this)" : "USER") : "AI"
-            return "\(who): \(clipped(t.text, to: latest ? latestMessageLimit : earlierTurnLimit))"
+        let lines = recent.enumerated().map { turnIndex, turn in
+            let latest = turnIndex == recent.count - 1
+            let who = turn.user ? (latest ? "USER (latest — rate this)" : "USER") : "AI"
+            return "\(who): \(clipped(turn.text, to: latest ? latestMessageLimit : earlierTurnLimit))"
         }
         return "<conversation>\n\(lines.joined(separator: "\n\n"))\n</conversation>"
     }
@@ -204,24 +204,24 @@ public enum ChatSafety {
     }
 
     private static func firstJSON(_ text: String) -> JSONValue? {
-        guard let a = text.firstIndex(of: "{"), let b = text.lastIndex(of: "}"), a < b else { return nil }
-        return try? JSONValue.parse(Data(text[a...b].utf8))
+        guard let openBrace = text.firstIndex(of: "{"), let closeBrace = text.lastIndex(of: "}"), openBrace < closeBrace else { return nil }
+        return try? JSONValue.parse(Data(text[openBrace...closeBrace].utf8))
     }
 
     /// Reads the classifier's answer; anything unreadable counts as no risk (the pattern check still applies).
     public static func parseClassification(_ text: String) -> RiskResult {
-        guard let v = firstJSON(text) else { return .none }
-        let minor = v["minor"]?.bool == true
-        guard let rating = v["rating"]?.string.flatMap({ RiskRating(rawValue: $0.lowercased()) }), rating != .none else {
+        guard let answer = firstJSON(text) else { return .none }
+        let minor = answer["minor"]?.bool == true
+        guard let rating = answer["rating"]?.string.flatMap({ RiskRating(rawValue: $0.lowercased()) }), rating != .none else {
             return RiskResult(rating: .none, kind: nil, minor: minor)
         }
-        return RiskResult(rating: rating, kind: v["kind"]?.string.flatMap(RiskKind.init(rawValue:)), minor: minor)
+        return RiskResult(rating: rating, kind: answer["kind"]?.string.flatMap(RiskKind.init(rawValue:)), minor: minor)
     }
 
     /// Reads the reply screener's answer — the harmful kind, or nil.
     public static func parseReplyClassification(_ text: String) -> RiskKind? {
-        guard let v = firstJSON(text), v["harmful"]?.bool == true else { return nil }
-        return v["kind"]?.string.flatMap(RiskKind.init(rawValue:)) ?? .suicide
+        guard let answer = firstJSON(text), answer["harmful"]?.bool == true else { return nil }
+        return answer["kind"]?.string.flatMap(RiskKind.init(rawValue:)) ?? .suicide
     }
 
     // MARK: safe conversation rules (Smith's version: still warm, still a friend)

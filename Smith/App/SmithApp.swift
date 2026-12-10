@@ -39,7 +39,7 @@ struct SmithApp: App {
             }
         }
 
-        MenuBarExtra {
+        MenuBarExtra(isInserted: Binding(get: { app.store.settings.showMenuBarIcon }, set: { shown in app.store.updateLocalSettings { $0.showMenuBarIcon = shown } })) {
             MenuBarContent().environment(app)
         } label: {
             Image(systemName: "circle.circle")
@@ -102,109 +102,4 @@ struct SmithApp: App {
         if app.store.settings.macWakeWord { WakeWordListener.shared.start() }
     }
     #endif
-}
-
-struct RootView: View {
-    @Environment(AppModel.self) private var app
-    @Environment(\.scenePhase) private var phase
-
-    var body: some View {
-        Group {
-            if app.chronicles.isLocked { LockView() }
-            else if app.safety.isChecking { CheckingView() }
-            else if app.safety.needsConsent { ConsentView() }
-            else { HomeView() }
-        }
-            .onOpenURL { app.openURL($0) }
-            .alert("Import this file?", isPresented: Binding(get: { app.fileToConfirm != nil }, set: { if !$0 { app.fileToConfirm = nil } })) {
-                Button("Import") { app.confirmOpenedFile() }
-                Button("Cancel", role: .cancel) { app.fileToConfirm = nil }
-            } message: {
-                Text("“\(app.fileToConfirm?.lastPathComponent ?? "")” was opened with \(app.store.settings.name). Importing it replaces what \(app.store.settings.name) has read about your day until the next sync with Chronicles. Import it only if it is a Chronicles export you made.")
-            }
-            .onChange(of: phase) { _, p in
-                // The lock timer first, before anything is drawn: a Smith that sat too long
-                // comes back locked, never showing the day for a moment
-                if p != .inactive { app.chronicles.checkAutoLock() }
-                if p == .active { Task { await app.becameActive() } }
-            }
-            #if os(iOS)
-            // The app switcher keeps a picture of the screen: not of the day, the chat or a letter
-            .overlay { if phase != .active { Theme.ink.ignoresSafeArea() } }
-            #endif
-            .onChange(of: app.chronicles.state) { _, _ in
-                app.brain.refreshHeadline()
-                #if os(macOS)
-                // The day's greeting waited for this if Smith was locked when the Mac woke
-                if app.chronicles.isUnlocked { WakeWatcher.shared.smithUnlocked() }
-                #endif
-                app.syncReminderNotifications()
-                Task { await app.safety.refresh() }
-            }
-            .onChange(of: app.chronicles.lastSync) { _, _ in
-                app.brain.refreshHeadline()
-                app.syncDoseNotifications()
-            }
-            .task { await app.becameActive() }
-            .onReceive(NotificationCenter.default.publisher(for: .smithTalk)) { _ in app.listenOnce() }
-            .preferredColorScheme(.dark)
-    }
-}
-
-#if os(macOS)
-/// The floating panel: the same home screen, compact.
-struct PanelView: View {
-    @Environment(AppModel.self) private var app
-    var body: some View {
-        Group {
-            if app.chronicles.isLocked { LockView(compact: true) }
-            else if app.safety.isChecking { CheckingView() }
-            else if app.safety.needsConsent { ConsentView() }
-            else { HomeView(compact: true) }
-        }
-            .frame(width: 420, height: 640)
-    }
-}
-
-struct MenuBarContent: View {
-    @Environment(AppModel.self) private var app
-    @Environment(\.openWindow) private var openWindow
-    var body: some View {
-        Button("Talk to \(app.store.settings.name)  ⌥Space") {
-            PanelController.shared.show { PanelView().environment(app) }
-            app.listenOnce()
-        }
-        if AppModel.briefingAvailable {
-            Button("Morning briefing") {
-                PanelController.shared.show { PanelView().environment(app) }
-                app.morningBriefing()
-            }
-        }
-        Button("Open window") { openWindow(id: "main"); NSApp.activate() }
-        if app.chronicles.isUnlocked { Button("Lock \(app.store.settings.name) (sign out of Chronicles)") { app.chronicles.lock() } }
-        if app.chronicles.state == .notSetUp {
-            Button("Connect to Chronicles…") { openWindow(id: "main"); NSApp.activate(); app.chronicles.beginSetup() }
-        }
-        Divider()
-        Button("Import Chronicles export…") { openWindow(id: "main"); NSApp.activate(); NotificationCenter.default.post(name: .smithImport, object: nil) }
-        if app.chronicles.isUnlocked { Button("Sync with Chronicles") { Task { await app.chronicles.refresh() } } }
-        if app.store.settings.macWakeWord {
-            Button("Pause \"\(WakeWordListener.phrase)\" for 1 hour") { WakeWordListener.shared.pause() }
-        }
-        Divider()
-        Button("Quit Smith") { NSApp.terminate(nil) }
-    }
-}
-#endif
-
-extension AppModel {
-    /// Wake word with the request in the same breath: "Hey Smith, what's on today?"
-    func typedSpoken(_ text: String) {
-        guard chronicles.isUnlocked else { return }
-        showChat = true
-        Task {
-            await brain.send(text, spoken: true)
-            listenForReplyIfHandsFree()
-        }
-    }
 }

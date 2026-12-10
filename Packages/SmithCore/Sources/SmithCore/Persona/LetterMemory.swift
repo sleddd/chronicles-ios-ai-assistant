@@ -12,16 +12,16 @@ public enum LetterMemory {
     /// The specific words of a text ("chocolate", "glass", "garden"), reduced to a
     /// simple stem and keyed to the first form seen, so it can be named back as written.
     public static func details(in text: String) -> [String: String] {
-        var out: [String: String] = [:]
+        var detailsByStem: [String: String] = [:]
         let lower = straightApostrophes(text.lowercased())
         for raw in lower.split(whereSeparator: { !$0.isLetter && $0 != "'" }) {
             let word = withoutContraction(String(raw))
             guard word.count >= 4, !generic.contains(word) else { continue }
-            let s = stem(word)
-            guard s.count >= 3, !generic.contains(s) else { continue }
-            if out[s] == nil { out[s] = word }
+            let wordStem = stem(word)
+            guard wordStem.count >= 3, !generic.contains(wordStem) else { continue }
+            if detailsByStem[wordStem] == nil { detailsByStem[wordStem] = word }
         }
-        return out
+        return detailsByStem
     }
 
     /// "didn't" → "did", "they're" → "they", "garden's" → "garden": the word a contraction
@@ -36,11 +36,11 @@ public enum LetterMemory {
         return word.replacingOccurrences(of: "'", with: "")
     }
 
-    static func stem(_ w: String) -> String {
-        if w.hasSuffix("ies"), w.count > 4 { return String(w.dropLast(3)) + "y" }
-        if w.hasSuffix("sses") { return String(w.dropLast(2)) }
-        if w.hasSuffix("s"), !w.hasSuffix("ss"), !w.hasSuffix("us"), !w.hasSuffix("is"), w.count > 4 { return String(w.dropLast()) }
-        return w
+    static func stem(_ word: String) -> String {
+        if word.hasSuffix("ies"), word.count > 4 { return String(word.dropLast(3)) + "y" }
+        if word.hasSuffix("sses") { return String(word.dropLast(2)) }
+        if word.hasSuffix("s"), !word.hasSuffix("ss"), !word.hasSuffix("us"), !word.hasSuffix("is"), word.count > 4 { return String(word.dropLast()) }
+        return word
     }
 
     public struct Review: Equatable, Sendable {
@@ -64,24 +64,24 @@ public enum LetterMemory {
         let perLetter = letters.map { details(in: splitClosing($0).body) }
         var seen: [String: Int] = [:]          // stem → how many letters used it
         var surface: [String: String] = [:]
-        for d in perLetter {
-            for (s, w) in d { seen[s, default: 0] += 1; if surface[s] == nil { surface[s] = w } }
+        for letterDetails in perLetter {
+            for (wordStem, written) in letterDetails { seen[wordStem, default: 0] += 1; if surface[wordStem] == nil { surface[wordStem] = written } }
         }
         let allowed = Set(details(in: theirMessage ?? "").keys)
 
         var review = Review()
         var fromContext = Set<String>()
-        for (i, fact) in facts.enumerated() {
+        for (factIndex, fact) in facts.enumerated() {
             let words = details(in: fact)
             fromContext.formUnion(words.keys)
             let hits = words.keys.filter { seen[$0] != nil }
-            if hits.contains(where: { $0.count >= 5 }) || hits.count >= 2 { review.usedFacts.insert(i) }
+            if hits.contains(where: { $0.count >= 5 }) || hits.count >= 2 { review.usedFacts.insert(factIndex) }
         }
         fromContext.formUnion(details(in: context ?? "").keys)
 
         let used = seen.keys.filter { fromContext.contains($0) || seen[$0, default: 0] >= 2 }
         let ranked = used.filter { !allowed.contains($0) }
-            .sorted { (fromContext.contains($0) ? 1 : 0, seen[$0, default: 0], $1) > (fromContext.contains($1) ? 1 : 0, seen[$1, default: 0], $0) }
+            .sorted { firstStem, secondStem in (fromContext.contains(firstStem) ? 1 : 0, seen[firstStem, default: 0], secondStem) > (fromContext.contains(secondStem) ? 1 : 0, seen[secondStem, default: 0], firstStem) }
             .prefix(maxOffLimits)
         review.offLimitStems = Set(ranked)
         review.offLimits = ranked.map { surface[$0] ?? $0 }

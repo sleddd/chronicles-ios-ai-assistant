@@ -49,32 +49,32 @@ public enum OpenAIFormat {
     /// The Chat Completions body for a Messages API request.
     /// `noReasoning`: asks for no reasoning. Some OpenAI models refuse function tools on
     /// this endpoint unless reasoning is off; the transport sets it after such a refusal.
-    public static func body(_ r: ClaudeRequest, model: String, provider: AIProvider, noReasoning: Bool = false) -> JSONValue {
-        var msgs: [JSONValue] = []
-        let system = r.system.map(\.text).filter { !$0.isEmpty }.joined(separator: "\n\n")
-        if !system.isEmpty { msgs.append(["role": "system", "content": .string(system)]) }
-        for m in r.messages { msgs += messages(from: m, provider: provider) }
-        if provider == .gemini { msgs = mergingUserTurns(msgs) }
+    public static func body(_ request: ClaudeRequest, model: String, provider: AIProvider, noReasoning: Bool = false) -> JSONValue {
+        var chatMessages: [JSONValue] = []
+        let system = request.system.map(\.text).filter { !$0.isEmpty }.joined(separator: "\n\n")
+        if !system.isEmpty { chatMessages.append(["role": "system", "content": .string(system)]) }
+        for message in request.messages { chatMessages += messages(from: message, provider: provider) }
+        if provider == .gemini { chatMessages = mergingUserTurns(chatMessages) }
 
-        var o: [String: JSONValue] = ["model": .string(model), "messages": .array(msgs), "stream": true]
-        let functions = r.tools.compactMap(function(from:))
-        if !functions.isEmpty { o["tools"] = .array(functions) }
-        if noReasoning { o["reasoning_effort"] = "none" }
+        var chatBody: [String: JSONValue] = ["model": .string(model), "messages": .array(chatMessages), "stream": true]
+        let functions = request.tools.compactMap(function(from:))
+        if !functions.isEmpty { chatBody["tools"] = .array(functions) }
+        if noReasoning { chatBody["reasoning_effort"] = "none" }
         // How hard to think, as Smith asks for it. Left out, OpenAI uses the model's default: every request
         // without tools (summaries, wrap-ups, memory upkeep) ran at the default instead of Smith's "low".
         // With tools, a model that won't combine the two refuses, and the transport retries on the
         // Responses API, which takes both.
-        else if provider == .openai, ["none", "low", "medium", "high"].contains(r.effort) { o["reasoning_effort"] = .string(r.effort) }
-        if let schema = r.jsonSchema {
-            o["response_format"] = ["type": "json_schema", "json_schema": ["name": "reply", "schema": schema]]
+        else if provider == .openai, ["none", "low", "medium", "high"].contains(request.effort) { chatBody["reasoning_effort"] = .string(request.effort) }
+        if let schema = request.jsonSchema {
+            chatBody["response_format"] = ["type": "json_schema", "json_schema": ["name": "reply", "schema": schema]]
         }
         if provider == .openai, supportsExplicitPromptCaching(model) {
             // Explicit-only mode with no breakpoints opts out of implicit caching.
-            o["prompt_cache_options"] = ["mode": "explicit"]
+            chatBody["prompt_cache_options"] = ["mode": "explicit"]
         }
         // OpenAI's per-person id for its abuse checks: anonymized, never a name or email
-        if provider == .openai, let id = r.userID, !id.isEmpty { o["safety_identifier"] = .string(id) }
-        return .object(o)
+        if provider == .openai, let id = request.userID, !id.isEmpty { chatBody["safety_identifier"] = .string(id) }
+        return .object(chatBody)
     }
 
     /// Chat Completions exposes the cache mode option on GPT-5.6 and later.
@@ -87,9 +87,9 @@ public enum OpenAIFormat {
     }
 
     /// One Messages API message as one or more Chat Completions messages.
-    static func messages(from m: JSONValue, provider: AIProvider) -> [JSONValue] {
-        let role = m["role"]?.string ?? "user"
-        let content = m["content"]
+    static func messages(from message: JSONValue, provider: AIProvider) -> [JSONValue] {
+        let role = message["role"]?.string ?? "user"
+        let content = message["content"]
         switch role {
         case "system":
             let text = plainText(content)
@@ -100,25 +100,25 @@ public enum OpenAIFormat {
                 ? [["role": "user", "content": .string("(A note from the Smith app, not from them:)\n" + text)]]
                 : [["role": "system", "content": .string(text)]]
         case "assistant":
-            if let s = content?.string { return s.isEmpty ? [] : [["role": "assistant", "content": .string(s)]] }
+            if let plainContent = content?.string { return plainContent.isEmpty ? [] : [["role": "assistant", "content": .string(plainContent)]] }
             let blocks = content?.array ?? []
             let text = blocks.filter { $0["type"]?.string == "text" }.compactMap { $0["text"]?.string }.joined()
-            let calls: [JSONValue] = blocks.filter { $0["type"]?.string == "tool_use" }.map { b in
-                ["id": b["id"] ?? "", "type": "function",
-                 "function": ["name": b["name"] ?? "", "arguments": .string((b["input"] ?? [:]).jsonText)]]
+            let calls: [JSONValue] = blocks.filter { $0["type"]?.string == "tool_use" }.map { block in
+                ["id": block["id"] ?? "", "type": "function",
+                 "function": ["name": block["name"] ?? "", "arguments": .string((block["input"] ?? [:]).jsonText)]]
             }
             if calls.isEmpty { return text.isEmpty ? [] : [["role": "assistant", "content": .string(text)]] }
             return [["role": "assistant", "content": text.isEmpty ? .null : .string(text), "tool_calls": .array(calls)]]
         default:
-            if let s = content?.string { return [["role": "user", "content": .string(s)]] }
+            if let plainContent = content?.string { return [["role": "user", "content": .string(plainContent)]] }
             let blocks = content?.array ?? []
             // Tool answers come first: they must follow the assistant's tool calls directly
-            var out: [JSONValue] = blocks.filter { $0["type"]?.string == "tool_result" }.map { b in
-                ["role": "tool", "tool_call_id": b["tool_use_id"] ?? "", "content": .string(plainText(b["content"]))]
+            var chatMessages: [JSONValue] = blocks.filter { $0["type"]?.string == "tool_result" }.map { block in
+                ["role": "tool", "tool_call_id": block["tool_use_id"] ?? "", "content": .string(plainText(block["content"]))]
             }
             let text = blocks.filter { $0["type"]?.string == "text" }.compactMap { $0["text"]?.string }.joined(separator: "\n")
-            if !text.isEmpty { out.append(["role": "user", "content": .string(text)]) }
-            return out
+            if !text.isEmpty { chatMessages.append(["role": "user", "content": .string(text)]) }
+            return chatMessages
         }
     }
 
@@ -130,23 +130,23 @@ public enum OpenAIFormat {
     }
 
     /// Text from a string, or from text blocks.
-    static func plainText(_ v: JSONValue?) -> String {
-        if let s = v?.string { return s }
-        return (v?.array ?? []).compactMap { $0["text"]?.string }.joined(separator: "\n")
+    static func plainText(_ content: JSONValue?) -> String {
+        if let text = content?.string { return text }
+        return (content?.array ?? []).compactMap { $0["text"]?.string }.joined(separator: "\n")
     }
 
     /// Back-to-back user turns joined into one (Gemini expects turns to alternate).
-    static func mergingUserTurns(_ msgs: [JSONValue]) -> [JSONValue] {
-        var out: [JSONValue] = []
-        for m in msgs {
-            if m["role"]?.string == "user", let prev = out.last, prev["role"]?.string == "user",
-               let a = prev["content"]?.string, let b = m["content"]?.string {
-                out[out.count - 1] = ["role": "user", "content": .string(a + "\n\n" + b)]
+    static func mergingUserTurns(_ chatMessages: [JSONValue]) -> [JSONValue] {
+        var merged: [JSONValue] = []
+        for message in chatMessages {
+            if message["role"]?.string == "user", let previous = merged.last, previous["role"]?.string == "user",
+               let previousText = previous["content"]?.string, let messageText = message["content"]?.string {
+                merged[merged.count - 1] = ["role": "user", "content": .string(previousText + "\n\n" + messageText)]
             } else {
-                out.append(m)
+                merged.append(message)
             }
         }
-        return out
+        return merged
     }
 }
 
@@ -166,53 +166,53 @@ public struct OpenAIStreamTranslator {
     public init() {}
 
     public mutating func translate(_ chunk: JSONValue) -> [SSEEvent] {
-        var out: [SSEEvent] = []
+        var events: [SSEEvent] = []
         if let message = chunk["error"]?["message"]?.string ?? chunk["error"]?.string {
-            out.append(Self.event(["type": "error", "error": ["message": .string(message)]]))
-            return out
+            events.append(Self.event(["type": "error", "error": ["message": .string(message)]]))
+            return events
         }
         if !started {
             started = true
-            out.append(Self.event(["type": "message_start", "message": ["model": chunk["model"] ?? ""]]))
+            events.append(Self.event(["type": "message_start", "message": ["model": chunk["model"] ?? ""]]))
         }
-        guard let choice = chunk["choices"]?.array?.first else { return out }
+        guard let choice = chunk["choices"]?.array?.first else { return events }
         let delta = choice["delta"] ?? [:]
         if let text = delta["content"]?.string, !text.isEmpty {
             if textIndex == nil {
                 textIndex = nextIndex; nextIndex += 1
-                out.append(Self.event(["type": "content_block_start", "index": .number(Double(textIndex!)),
+                events.append(Self.event(["type": "content_block_start", "index": .number(Double(textIndex!)),
                                        "content_block": ["type": "text", "text": ""]]))
             }
-            out.append(Self.event(["type": "content_block_delta", "index": .number(Double(textIndex!)),
+            events.append(Self.event(["type": "content_block_delta", "index": .number(Double(textIndex!)),
                                    "delta": ["type": "text_delta", "text": .string(text)]]))
         }
-        if let r = delta["refusal"]?.string, !r.isEmpty { refused = true }
+        if let refusal = delta["refusal"]?.string, !refusal.isEmpty { refused = true }
         for (position, call) in (delta["tool_calls"]?.array ?? []).enumerated() {
             let key = call["index"]?.int ?? position
             if toolBlocks[key] == nil {
-                let i = nextIndex; nextIndex += 1
-                toolBlocks[key] = i
-                out.append(Self.event(["type": "content_block_start", "index": .number(Double(i)),
-                                       "content_block": ["type": "tool_use", "id": call["id"] ?? .string("call_\(i)"),
+                let blockIndex = nextIndex; nextIndex += 1
+                toolBlocks[key] = blockIndex
+                events.append(Self.event(["type": "content_block_start", "index": .number(Double(blockIndex)),
+                                       "content_block": ["type": "tool_use", "id": call["id"] ?? .string("call_\(blockIndex)"),
                                                          "name": call["function"]?["name"] ?? "", "input": [:]]]))
             }
-            if let args = call["function"]?["arguments"]?.string, !args.isEmpty, let i = toolBlocks[key] {
-                out.append(Self.event(["type": "content_block_delta", "index": .number(Double(i)),
-                                       "delta": ["type": "input_json_delta", "partial_json": .string(args)]]))
+            if let arguments = call["function"]?["arguments"]?.string, !arguments.isEmpty, let blockIndex = toolBlocks[key] {
+                events.append(Self.event(["type": "content_block_delta", "index": .number(Double(blockIndex)),
+                                       "delta": ["type": "input_json_delta", "partial_json": .string(arguments)]]))
             }
         }
-        if let r = choice["finish_reason"]?.string { finishReason = r }
-        return out
+        if let reason = choice["finish_reason"]?.string { finishReason = reason }
+        return events
     }
 
     /// Closes the open blocks and reports why the answer stopped, in the Messages API's words.
     public mutating func finish() -> [SSEEvent] {
         guard !finished else { return [] }
         finished = true
-        var out: [SSEEvent] = []
-        if !started { out.append(Self.event(["type": "message_start", "message": ["model": ""]])) }
+        var events: [SSEEvent] = []
+        if !started { events.append(Self.event(["type": "message_start", "message": ["model": ""]])) }
         let open = ([textIndex].compactMap { $0 } + toolBlocks.values).sorted()
-        for i in open { out.append(Self.event(["type": "content_block_stop", "index": .number(Double(i))])) }
+        for blockIndex in open { events.append(Self.event(["type": "content_block_stop", "index": .number(Double(blockIndex))])) }
         let stop: String
         if refused || finishReason == "content_filter" { stop = "refusal" }
         // Cut off by the length limit, perhaps half-way through a tool call: never "tool_use",
@@ -220,9 +220,9 @@ public struct OpenAIStreamTranslator {
         else if finishReason == "length" { stop = "max_tokens" }
         else if !toolBlocks.isEmpty { stop = "tool_use" }   // some providers say "stop" even with tool calls
         else { stop = "end_turn" }
-        out.append(Self.event(["type": "message_delta", "delta": ["stop_reason": .string(stop)]]))
-        out.append(Self.event(["type": "message_stop"]))
-        return out
+        events.append(Self.event(["type": "message_delta", "delta": ["stop_reason": .string(stop)]]))
+        events.append(Self.event(["type": "message_stop"]))
+        return events
     }
 
     static func event(_ json: JSONValue) -> SSEEvent {
@@ -253,15 +253,15 @@ public struct OpenAICompatibleTransport: ClaudeTransport {
             }
             guard let url = provider.chatURL else { throw ClaudeError.malformed }
             emitter.asking(model: model)
-            var req = URLRequest(url: url)
-            req.httpMethod = "POST"
-            req.timeoutInterval = 600
-            req.setValue("application/json", forHTTPHeaderField: "content-type")
-            req.setValue("Bearer \(key)", forHTTPHeaderField: "authorization")
-            req.httpBody = try OpenAIFormat.body(request, model: model, provider: provider).encoded()
+            var urlRequest = URLRequest(url: url)
+            urlRequest.httpMethod = "POST"
+            urlRequest.timeoutInterval = 600
+            urlRequest.setValue("application/json", forHTTPHeaderField: "content-type")
+            urlRequest.setValue("Bearer \(key)", forHTTPHeaderField: "authorization")
+            urlRequest.httpBody = try OpenAIFormat.body(request, model: model, provider: provider).encoded()
             // The fallback for a model that refuses tools with reasoning on Chat Completions: on OpenAI,
             // its Responses API (which takes both); elsewhere, the same request with reasoning off
-            var fallback = req
+            var fallback = urlRequest
             let responsesAPI = provider == .openai
             if responsesAPI {
                 fallback.url = OpenAIResponsesFormat.url
@@ -272,9 +272,9 @@ public struct OpenAICompatibleTransport: ClaudeTransport {
             // Web search on OpenAI is the Responses API's own tool: a request offering it goes there directly
             let offersWebSearch = request.tools.contains { ($0["type"]?.string ?? "").hasPrefix("web_search") }
             let useFallback = OSAllocatedUnfairLock(initialState: responsesAPI && (ResponsesModels.needs(model) || offersWebSearch))
-            let first = req, second = fallback
+            let primaryRequest = urlRequest, fallbackRequest = fallback
 
-            let bytes = try await HTTPRetry.bytes(session: session, makeRequest: { useFallback.withLock { $0 } ? second : first }) { status, http, body, retries in
+            let bytes = try await HTTPRetry.bytes(session: session, makeRequest: { useFallback.withLock { $0 } ? fallbackRequest : primaryRequest }) { status, http, body, retries in
                 if let wait = HTTPRetry.politeWait(status: status, response: http, retries: retries) { return .retry(after: wait) }
                 let parsed = try? JSONValue.parse(body)
                 let message = parsed?["error"]?["message"]?.string ?? parsed?.array?.first?["error"]?["message"]?.string
@@ -319,9 +319,9 @@ public enum AIModelList {
     /// models that can't hold a conversation are left out.
     public static func fetch(_ provider: AIProvider, key: String, session: URLSession = .shared) async throws -> [String] {
         guard let url = provider.modelsURL else { return [] }
-        var req = URLRequest(url: url)
-        req.setValue("Bearer \(key)", forHTTPHeaderField: "authorization")
-        let (data, response) = try await session.data(for: req)
+        var urlRequest = URLRequest(url: url)
+        urlRequest.setValue("Bearer \(key)", forHTTPHeaderField: "authorization")
+        let (data, response) = try await session.data(for: urlRequest)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else {
             let message = (try? JSONValue.parse(data))?["error"]?["message"]?.string ?? String(decoding: data, as: UTF8.self)

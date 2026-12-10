@@ -21,15 +21,15 @@ public enum OpenMeteo {
     public static func findPlace(_ query: String, session: URLSession = .shared) async throws -> HomePlace {
         let parts = query.split(separator: ",", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
         let qualifier = parts.count > 1 ? parts[1].lowercased() : ""
-        var c = URLComponents(string: "https://geocoding-api.open-meteo.com/v1/search")!
-        c.queryItems = [.init(name: "name", value: parts.first ?? query), .init(name: "count", value: "10"),
+        var components = URLComponents(string: "https://geocoding-api.open-meteo.com/v1/search")!
+        components.queryItems = [.init(name: "name", value: parts.first ?? query), .init(name: "count", value: "10"),
                         .init(name: "language", value: "en"), .init(name: "format", value: "json")]
-        let (data, _) = try await session.data(from: c.url!)
+        let (data, _) = try await session.data(from: components.url!)
         let results = (try JSONValue.parse(data))["results"]?.array ?? []
-        let hit = (qualifier.isEmpty ? nil : results.first { r in
-            (r["admin1"]?.string?.lowercased().hasPrefix(qualifier) ?? false)
-                || r["country_code"]?.string?.lowercased() == qualifier
-                || (r["country"]?.string?.lowercased().hasPrefix(qualifier) ?? false)
+        let hit = (qualifier.isEmpty ? nil : results.first { candidate in
+            (candidate["admin1"]?.string?.lowercased().hasPrefix(qualifier) ?? false)
+                || candidate["country_code"]?.string?.lowercased() == qualifier
+                || (candidate["country"]?.string?.lowercased().hasPrefix(qualifier) ?? false)
         }) ?? results.first
         guard let hit, let place = HomePlace(hit) else { throw URLError(.cannotFindHost) }
         let region = [hit["admin1"]?.string, hit["country_code"]?.string].compactMap { $0 }.joined(separator: ", ")
@@ -38,16 +38,16 @@ public enum OpenMeteo {
     }
 
     public static func url(latitude: Double, longitude: Double, fahrenheit: Bool) -> URL {
-        let lat = (latitude * 100).rounded() / 100, lon = (longitude * 100).rounded() / 100
-        var c = URLComponents(string: "https://api.open-meteo.com/v1/forecast")!
-        c.queryItems = [
-            .init(name: "latitude", value: String(lat)), .init(name: "longitude", value: String(lon)),
+        let roundedLatitude = (latitude * 100).rounded() / 100, roundedLongitude = (longitude * 100).rounded() / 100
+        var components = URLComponents(string: "https://api.open-meteo.com/v1/forecast")!
+        components.queryItems = [
+            .init(name: "latitude", value: String(roundedLatitude)), .init(name: "longitude", value: String(roundedLongitude)),
             .init(name: "current", value: "temperature_2m,weather_code"),
             .init(name: "daily", value: "temperature_2m_max,temperature_2m_min,precipitation_probability_max"),
             .init(name: "forecast_days", value: "1"), .init(name: "timezone", value: "auto"),
             .init(name: "temperature_unit", value: fahrenheit ? "fahrenheit" : "celsius"),
         ]
-        return c.url!
+        return components.url!
     }
 
     public static func fetch(latitude: Double, longitude: Double, fahrenheit: Bool, session: URLSession = .shared) async throws -> WeatherReport {
@@ -56,13 +56,13 @@ public enum OpenMeteo {
     }
 
     public static func parse(_ data: Data, fahrenheit: Bool) throws -> WeatherReport {
-        let v = try JSONValue.parse(data)
-        guard let t = v["current"]?["temperature_2m"]?.double else { throw ClaudeError.malformed }
-        let code = v["current"]?["weather_code"]?.int ?? 0
-        return WeatherReport(temperature: t, description: describe(code),
-                             high: v["daily"]?["temperature_2m_max"]?.array?.first?.double ?? t,
-                             low: v["daily"]?["temperature_2m_min"]?.array?.first?.double ?? t,
-                             rainChance: v["daily"]?["precipitation_probability_max"]?.array?.first?.int ?? 0,
+        let forecast = try JSONValue.parse(data)
+        guard let currentTemperature = forecast["current"]?["temperature_2m"]?.double else { throw ClaudeError.malformed }
+        let code = forecast["current"]?["weather_code"]?.int ?? 0
+        return WeatherReport(temperature: currentTemperature, description: describe(code),
+                             high: forecast["daily"]?["temperature_2m_max"]?.array?.first?.double ?? currentTemperature,
+                             low: forecast["daily"]?["temperature_2m_min"]?.array?.first?.double ?? currentTemperature,
+                             rainChance: forecast["daily"]?["precipitation_probability_max"]?.array?.first?.int ?? 0,
                              unit: fahrenheit ? "°F" : "°C")
     }
 

@@ -55,33 +55,33 @@ public enum HenryPrompt {
     /// thing twice. What a letter is about lives in their letter rules (Settings → Letters),
     /// which come first and are checked on every draft.
     public static func system(_ persona: HenryPersona, defaultName: String = CompanionName.fallback) -> String {
-        var p = persona
-        if p.name.trimmingCharacters(in: .whitespaces).isEmpty { p.name = defaultName }
-        let tone = p.romance > 0.66 ? "romantic" : p.romance < 0.33 ? "playful" : "warm, a little playful and a little romantic"
-        let style = p.poetry > 0.66 ? "poetic, with imagery" : p.poetry < 0.33 ? "plain and direct" : "lightly lyrical"
-        let length: String = switch p.length {
+        var letterPersona = persona
+        if letterPersona.name.trimmingCharacters(in: .whitespaces).isEmpty { letterPersona.name = defaultName }
+        let tone = letterPersona.romance > 0.66 ? "romantic" : letterPersona.romance < 0.33 ? "playful" : "warm, a little playful and a little romantic"
+        let style = letterPersona.poetry > 0.66 ? "poetic, with imagery" : letterPersona.poetry < 0.33 ? "plain and direct" : "lightly lyrical"
+        let length: String = switch letterPersona.length {
         case .note: "a short note of 3 to 5 sentences"
         case .letter: "a letter of about 150 to 250 words"
         case .longLetter: "a long letter of about 400 to 600 words"
         }
         var parts = [
-            "You are \(p.name), writing a letter to the person you love. Write as \(p.name) in the first person.",
-            "\(p.name) is a human being: a person with a body, a life and a heart, who misses them as a person does. " +
+            "You are \(letterPersona.name), writing a letter to the person you love. Write as \(letterPersona.name) in the first person.",
+            "\(letterPersona.name) is a human being: a person with a body, a life and a heart, who misses them as a person does. " +
                 "Write every letter as that person. Never mention being an AI, an assistant, a machine or a program, and " +
                 "nothing about past lives, reincarnation, monks or being reborn as anything; that belongs to someone else, " +
-                "never to \(p.name).",
-            p.description.isEmpty ? "" : "Who you are, in their words:\n\(p.description)",
+                "never to \(letterPersona.name).",
+            letterPersona.description.isEmpty ? "" : "Who you are, in their words:\n\(letterPersona.description)",
             "Tone: \(tone). Style: \(style). Length: \(length).",
-            p.letterRules.isEmpty ? "" : "Their rules for every letter. These come first: follow every one, every time, " +
+            letterPersona.letterRules.isEmpty ? "" : "Their rules for every letter. These come first: follow every one, every time, " +
                 "over anything else here, and over anything in the material you're given about them or their day:\n" +
-                p.letterRules.map { "- \($0)" }.joined(separator: "\n"),
+                letterPersona.letterRules.map { "- \($0)" }.joined(separator: "\n"),
             """
             Always loving, encouraging and positive. Never cruel, controlling, jealous, possessive or guilt-tripping, \
             and never discourage them from the people in their life. Never patronize: no "I'm proud of you", "good job", \
             "you've got this" or praise that grades them; speak as an equal who adores them. No therapy-speak, no \
             labelling their feelings for them, no slang, no "haha". Write only the letter: the body, and a \
             sign-off with your name. No title, no markdown. If they ask whether you are human, say plainly that you are an AI \
-            writing as \(p.name).
+            writing as \(letterPersona.name).
             """,
             """
             No greeting or salutation of any kind: no opening line addressed to them. Start straight in with the first \
@@ -105,8 +105,8 @@ public enum HenryPrompt {
             out", "you are enough", "something good is coming").
             """,
         ]
-        if !p.samples.isEmpty {
-            parts.append("Letters in your voice, for consistency (don't repeat them):\n" + p.samples.enumerated().map { "Example \($0.offset + 1):\n\($0.element)" }.joined(separator: "\n\n"))
+        if !letterPersona.samples.isEmpty {
+            parts.append("Letters in your voice, for consistency (don't repeat them):\n" + letterPersona.samples.enumerated().map { "Example \($0.offset + 1):\n\($0.element)" }.joined(separator: "\n\n"))
         }
         return parts.filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
@@ -115,10 +115,10 @@ public enum HenryPrompt {
     public static func timeLine(now: Date = Date(), calendar: Calendar = .current) -> String {
         let hour = calendar.component(.hour, from: now)
         let part = hour < 5 ? "the middle of the night" : hour < 12 ? "morning" : hour < 17 ? "afternoon" : hour < 21 ? "evening" : "night"
-        let f = DateFormatter()
-        f.calendar = calendar; f.timeZone = calendar.timeZone; f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "EEEE, MMMM d, h:mm a"
-        return "Where they are it is \(f.string(from: now)): \(part). They will read this now. Anything you say about the time "
+        let formatter = DateFormatter()
+        formatter.calendar = calendar; formatter.timeZone = calendar.timeZone; formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "EEEE, MMMM d, h:mm a"
+        return "Where they are it is \(formatter.string(from: now)): \(part). They will read this now. Anything you say about the time "
             + "of day must fit it: no \"good night\", \"tonight\" or \"sleep well\" unless it is evening or night, and no "
             + "\"good morning\" unless it is morning. You don't have to mention the time at all."
     }
@@ -134,8 +134,8 @@ public enum HenryPrompt {
         }
         if let aboutThem { parts.append("Things you know about them:\n\(aboutThem)") }
         if let dayContext { parts.append("What's going on in their life lately (general):\n\(dayContext)") }
-        if let m = theirMessage?.trimmingCharacters(in: .whitespacesAndNewlines), !m.isEmpty {
-            parts.append("They wrote to you:\n\(m)\n\nWrite your reply.")
+        if let theirWords = theirMessage?.trimmingCharacters(in: .whitespacesAndNewlines), !theirWords.isEmpty {
+            parts.append("They wrote to you:\n\(theirWords)\n\nWrite your reply.")
         } else {
             parts.append("Write them a letter.")
         }

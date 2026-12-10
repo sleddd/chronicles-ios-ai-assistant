@@ -11,11 +11,11 @@ public enum MemorySemantics {
     /// The notes (by id) that are close in meaning to `query`: well below the typical distance
     /// of all of them, and close in absolute terms too. Empty when the embedding isn't available.
     public static func close(to query: String, among notes: [(id: UUID, text: String)], limit: Int = 8) -> [UUID] {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard q.count >= 3, notes.count >= 2 else { return [] }
-        let distances = notes.compactMap { n -> (UUID, Double)? in
-            guard let d = distance(q, n.text) else { return nil }
-            return (n.id, d)
+        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmedQuery.count >= 3, notes.count >= 2 else { return [] }
+        let distances = notes.compactMap { note -> (UUID, Double)? in
+            guard let noteDistance = distance(trimmedQuery, note.text) else { return nil }
+            return (note.id, noteDistance)
         }
         guard distances.count >= 2 else { return [] }
         let sorted = distances.map(\.1).sorted()
@@ -37,26 +37,26 @@ public enum MemorySemantics {
     nonisolated(unsafe) private static var vectors: [String: [Double]] = [:]
 
     static func vector(_ text: String) -> [Double]? {
-        let t = String(text.prefix(500))
-        if let v = vectors[t] { return v }
+        let clippedText = String(text.prefix(500))
+        if let cachedVector = vectors[clippedText] { return cachedVector }
         if case .none = embedding { embedding = .some(NLEmbedding.sentenceEmbedding(for: .english)) }
-        guard case .some(let e?) = embedding, let v = e.vector(for: t) else { return nil }
+        guard case .some(let sentenceEmbedding?) = embedding, let textVector = sentenceEmbedding.vector(for: clippedText) else { return nil }
         if vectors.count > 5000 { vectors.removeAll() }
-        vectors[t] = v
-        return v
+        vectors[clippedText] = textVector
+        return textVector
     }
 
     /// Cosine distance, 1 − cos: 0 for the same meaning. (NLEmbedding's own `distance` is √(2·this).)
-    static func distance(_ a: String, _ b: String) -> Double? {
+    static func distance(_ firstText: String, _ secondText: String) -> Double? {
         lock.lock(); defer { lock.unlock() }
-        guard let x = vector(a), let y = vector(b), x.count == y.count else { return nil }
-        var dot = 0.0, nx = 0.0, ny = 0.0
-        for i in x.indices { dot += x[i] * y[i]; nx += x[i] * x[i]; ny += y[i] * y[i] }
-        guard nx > 0, ny > 0 else { return nil }
-        let d = 1 - dot / (nx.squareRoot() * ny.squareRoot())
-        return d.isFinite ? d : nil
+        guard let firstVector = vector(firstText), let secondVector = vector(secondText), firstVector.count == secondVector.count else { return nil }
+        var dot = 0.0, firstNormSquared = 0.0, secondNormSquared = 0.0
+        for dimension in firstVector.indices { dot += firstVector[dimension] * secondVector[dimension]; firstNormSquared += firstVector[dimension] * firstVector[dimension]; secondNormSquared += secondVector[dimension] * secondVector[dimension] }
+        guard firstNormSquared > 0, secondNormSquared > 0 else { return nil }
+        let cosineDistance = 1 - dot / (firstNormSquared.squareRoot() * secondNormSquared.squareRoot())
+        return cosineDistance.isFinite ? cosineDistance : nil
     }
     #else
-    static func distance(_ a: String, _ b: String) -> Double? { nil }
+    static func distance(_ firstText: String, _ secondText: String) -> Double? { nil }
     #endif
 }

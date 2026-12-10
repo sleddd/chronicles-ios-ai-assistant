@@ -61,17 +61,17 @@ public enum MemorySummary {
     }
 
     /// The section a memory belongs in, if any. Memories no longer current are left out.
-    public static func section(of f: Fact) -> Section? {
-        guard f.category != .sensitive, !MemoryDigest.isPast(f) else { return nil }
-        if MemoryRecall.subject(of: f) == .companion { return .companion }
-        if f.tagged("interaction") || f.category == .style { return .interaction }
-        if f.tagged("project") { return .endeavors }
-        if f.metadata?.state == .unresolved || f.tagged("event") || f.category == .updates { return .circumstances }
-        if f.tagged("relationship") || f.metadata?.subject == .shared { return .shared }
-        if f.tagged("personality") || f.tagged("values") { return .personality }
-        if f.tagged("preference") || f.category == .likes || f.category == .dislikes { return .preferences }
-        if f.tagged("interest") || f.tagged("idea") { return .interests }
-        if f.tagged("background") || f.tagged("people") || f.category == .aboutYou || f.category == .people || f.category == .routines {
+    public static func section(of memory: Fact) -> Section? {
+        guard memory.category != .sensitive, !MemoryDigest.isPast(memory) else { return nil }
+        if MemoryRecall.subject(of: memory) == .companion { return .companion }
+        if memory.tagged("interaction") || memory.category == .style { return .interaction }
+        if memory.tagged("project") { return .endeavors }
+        if memory.metadata?.state == .unresolved || memory.tagged("event") || memory.category == .updates { return .circumstances }
+        if memory.tagged("relationship") || memory.metadata?.subject == .shared { return .shared }
+        if memory.tagged("personality") || memory.tagged("values") { return .personality }
+        if memory.tagged("preference") || memory.category == .likes || memory.category == .dislikes { return .preferences }
+        if memory.tagged("interest") || memory.tagged("idea") { return .interests }
+        if memory.tagged("background") || memory.tagged("people") || memory.category == .aboutYou || memory.category == .people || memory.category == .routines {
             return .background
         }
         return nil
@@ -79,16 +79,16 @@ public enum MemorySummary {
 
     /// The memories behind each section, newest first.
     public static func inputs(_ store: AboutYouStore) -> [Section: [Fact]] {
-        var out: [Section: [Fact]] = [:]
-        for f in MemoryDigest.available(store) { if let s = section(of: f) { out[s, default: []].append(f) } }
-        return out.mapValues { $0.sorted { $0.updatedAt > $1.updatedAt } }
+        var bySection: [Section: [Fact]] = [:]
+        for memory in MemoryDigest.available(store) { if let memorySection = section(of: memory) { bySection[memorySection, default: []].append(memory) } }
+        return bySection.mapValues { $0.sorted { $0.updatedAt > $1.updatedAt } }
     }
 
     /// What a section's memories are now, in one string: any change to any of them changes it.
     static func fingerprint(_ facts: [Fact]) -> String {
-        let parts = facts.sorted { $0.id.uuidString < $1.id.uuidString }.map { f in
-            [f.id.uuidString, f.text, f.allTags.joined(separator: ","), f.metadata?.evidence?.rawValue ?? "",
-             f.metadata?.state?.rawValue ?? ""].joined(separator: "\u{1F}")
+        let parts = facts.sorted { $0.id.uuidString < $1.id.uuidString }.map { memory in
+            [memory.id.uuidString, memory.text, memory.allTags.joined(separator: ","), memory.metadata?.evidence?.rawValue ?? "",
+             memory.metadata?.state?.rawValue ?? ""].joined(separator: "\u{1F}")
         }
         return Insecure.hash(parts.joined(separator: "\u{1E}"))
     }
@@ -108,19 +108,19 @@ public enum MemorySummary {
         /// The sections that are current: written from exactly the memories there are now.
         public func current(_ store: AboutYouStore) -> [(section: Section, text: String)] {
             let inputs = MemorySummary.inputs(store)
-            return Section.allCases.compactMap { s in
-                guard let facts = inputs[s], !facts.isEmpty, let w = sections[s.rawValue],
-                      w.fingerprint == MemorySummary.fingerprint(facts) else { return nil }
-                return (s, w.text)
+            return Section.allCases.compactMap { section in
+                guard let facts = inputs[section], !facts.isEmpty, let written = sections[section.rawValue],
+                      written.fingerprint == MemorySummary.fingerprint(facts) else { return nil }
+                return (section, written.text)
             }
         }
 
         /// The sections to write (again): new memories, changed ones, or never written.
         public func stale(_ store: AboutYouStore) -> [Section] {
             let inputs = MemorySummary.inputs(store)
-            return Section.allCases.filter { s in
-                guard let facts = inputs[s], !facts.isEmpty else { return false }
-                return sections[s.rawValue]?.fingerprint != MemorySummary.fingerprint(facts)
+            return Section.allCases.filter { section in
+                guard let facts = inputs[section], !facts.isEmpty else { return false }
+                return sections[section.rawValue]?.fingerprint != MemorySummary.fingerprint(facts)
             }
         }
 
@@ -132,23 +132,23 @@ public enum MemorySummary {
 
         /// Sections written from `asked` (the memories as they were when the writer was asked) go
         /// in only where `now` still has exactly those memories; the rest stay stale.
-        public mutating func apply(_ written: [Section: String], from asked: AboutYouStore, now: AboutYouStore, at: Date = Date()) {
+        public mutating func apply(_ written: [Section: String], from asked: AboutYouStore, now: AboutYouStore, at date: Date = Date()) {
             let before = MemorySummary.inputs(asked), after = MemorySummary.inputs(now)
-            let unchanged = written.filter { s, _ in
-                guard let a = before[s], let b = after[s] else { return false }
-                return MemorySummary.fingerprint(a) == MemorySummary.fingerprint(b)
+            let unchanged = written.filter { section, _ in
+                guard let factsBefore = before[section], let factsAfter = after[section] else { return false }
+                return MemorySummary.fingerprint(factsBefore) == MemorySummary.fingerprint(factsAfter)
             }
-            apply(unchanged, store: now, at: at)
+            apply(unchanged, store: now, at: date)
         }
 
         /// Written sections in, sections whose memories are all gone out.
-        public mutating func apply(_ written: [Section: String], store: AboutYouStore, at: Date = Date()) {
+        public mutating func apply(_ written: [Section: String], store: AboutYouStore, at date: Date = Date()) {
             let inputs = MemorySummary.inputs(store)
-            for (s, text) in written {
-                guard let facts = inputs[s], !facts.isEmpty else { continue }
-                let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !t.isEmpty else { continue }
-                sections[s.rawValue] = Written(text: t, fingerprint: MemorySummary.fingerprint(facts), sources: facts.map(\.id), writtenAt: at)
+            for (section, text) in written {
+                guard let facts = inputs[section], !facts.isEmpty else { continue }
+                let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmedText.isEmpty else { continue }
+                sections[section.rawValue] = Written(text: trimmedText, fingerprint: MemorySummary.fingerprint(facts), sources: facts.map(\.id), writtenAt: date)
             }
             sections = sections.filter { key, _ in Section(rawValue: key).map { !(inputs[$0] ?? []).isEmpty } ?? false }
         }
@@ -186,50 +186,50 @@ public enum MemorySummary {
     /// The memories for the sections to write, as the writer reads them.
     public static func input(_ store: AboutYouStore, sections: [Section], name: String, maxPerSection: Int = 60) -> String {
         let inputs = inputs(store)
-        return sections.compactMap { s -> String? in
-            guard let facts = inputs[s], !facts.isEmpty else { return nil }
-            let lines = facts.prefix(maxPerSection).map { f -> String in
+        return sections.compactMap { section -> String? in
+            guard let facts = inputs[section], !facts.isEmpty else { return nil }
+            let lines = facts.prefix(maxPerSection).map { memory -> String in
                 var marks: [String] = []
-                if let e = f.metadata?.evidence, e == .inferred || e == .reflection { marks.append(e.rawValue) }
-                if let st = f.metadata?.state, st != .active { marks.append(st.rawValue) }
-                if let d = f.metadata?.occurredAt { marks.append(String(ISO8601DateFormatter().string(from: d).prefix(10))) }
-                return "- " + String(f.text.prefix(600)) + (marks.isEmpty ? "" : " (" + marks.joined(separator: ", ") + ")")
+                if let evidence = memory.metadata?.evidence, evidence == .inferred || evidence == .reflection { marks.append(evidence.rawValue) }
+                if let state = memory.metadata?.state, state != .active { marks.append(state.rawValue) }
+                if let occurredAt = memory.metadata?.occurredAt { marks.append(String(ISO8601DateFormatter().string(from: occurredAt).prefix(10))) }
+                return "- " + String(memory.text.prefix(600)) + (marks.isEmpty ? "" : " (" + marks.joined(separator: ", ") + ")")
             }
-            return "Section \"\(s.rawValue)\" (\(s.title(name: name))): \(s.covers).\n" + lines.joined(separator: "\n")
+            return "Section \"\(section.rawValue)\" (\(section.title(name: name))): \(section.covers).\n" + lines.joined(separator: "\n")
         }.joined(separator: "\n\n")
     }
 
     public static func request(_ store: AboutYouStore, sections: [Section], model: ClaudeModel, name: String) -> ClaudeRequest? {
         let text = input(store, sections: sections, name: name)
         guard !text.isEmpty else { return nil }
-        var r = ClaudeRequest(model: model, maxTokens: 3000, effort: "low", system: [SystemBlock(instructions(name: name))],
+        var summaryRequest = ClaudeRequest(model: model, maxTokens: 3000, effort: "low", system: [SystemBlock(instructions(name: name))],
                               messages: [["role": "user", "content": .string(text)]], jsonSchema: schema(sections))
         // Smith's own housekeeping: a summary the AI declines is never counted against them
-        r.countsRefusals = false
-        return r
+        summaryRequest.countsRefusals = false
+        return summaryRequest
     }
 
     public static func parse(_ text: String, asked: [Section]) -> [Section: String] {
-        guard let v = try? JSONValue.parse(Data(text.utf8)) else { return [:] }
-        var out: [Section: String] = [:]
-        for item in v["sections"]?.array ?? [] {
-            guard let s = item["section"]?.string.flatMap(Section.init(rawValue:)), asked.contains(s),
-                  let t = item["text"]?.string else { continue }
-            out[s] = t
+        guard let response = try? JSONValue.parse(Data(text.utf8)) else { return [:] }
+        var parsed: [Section: String] = [:]
+        for item in response["sections"]?.array ?? [] {
+            guard let section = item["section"]?.string.flatMap(Section.init(rawValue:)), asked.contains(section),
+                  let sectionText = item["text"]?.string else { continue }
+            parsed[section] = sectionText
         }
-        return out
+        return parsed
     }
 
     /// The summary for the start of a conversation: the current sections that matter in every one.
     public static func contextText(_ cache: Cache, store: AboutYouStore, user: String?, maxCharacters: Int = 2500) -> String? {
-        let current = Dictionary(cache.current(store).map { ($0.section, $0.text) }, uniquingKeysWith: { a, _ in a })
+        let current = Dictionary(cache.current(store).map { ($0.section, $0.text) }, uniquingKeysWith: { firstText, _ in firstText })
         var remaining = maxCharacters
         var parts: [String] = []
-        for s in Section.inContext {
-            guard let t = current[s], remaining > 0 else { continue }
-            let clipped = String(t.prefix(remaining))
+        for section in Section.inContext {
+            guard let sectionText = current[section], remaining > 0 else { continue }
+            let clipped = String(sectionText.prefix(remaining))
             remaining -= clipped.count
-            parts.append(s.contextTitle(user: user) + ": " + clipped)
+            parts.append(section.contextTitle(user: user) + ": " + clipped)
         }
         return parts.isEmpty ? nil : parts.joined(separator: "\n")
     }
@@ -237,10 +237,10 @@ public enum MemorySummary {
 
 /// A short, stable fingerprint (not for security).
 enum Insecure {
-    static func hash(_ s: String) -> String {
+    static func hash(_ text: String) -> String {
         // FNV-1a, 64-bit
-        var h: UInt64 = 0xcbf29ce484222325
-        for b in s.utf8 { h ^= UInt64(b); h = h &* 0x100000001b3 }
-        return String(h, radix: 16)
+        var fnvHash: UInt64 = 0xcbf29ce484222325
+        for byte in text.utf8 { fnvHash ^= UInt64(byte); fnvHash = fnvHash &* 0x100000001b3 }
+        return String(fnvHash, radix: 16)
     }
 }

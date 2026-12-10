@@ -82,8 +82,8 @@ public enum Attunement {
         var text = "The recent conversation (\"Them\" is the user; the last line is their latest message):\n"
             + WrapUp.transcript(Array(said.suffix(12)), name: "Sam")
         let stated = energy?.source == .stated ? energy : nil
-        if let r = stated {
-            text += "\n\nTheir energy from earlier in the conversation (the app's reading, already aged): \(r.value) (they said so, \(r.age) message\(r.age == 1 ? "" : "s") ago)."
+        if let statedEnergy = stated {
+            text += "\n\nTheir energy from earlier in the conversation (the app's reading, already aged): \(statedEnergy.value) (they said so, \(statedEnergy.age) message\(statedEnergy.age == 1 ? "" : "s") ago)."
         } else {
             text += "\n\nTheir energy from earlier in the conversation (the app's reading, already aged): unknown."
         }
@@ -91,10 +91,10 @@ public enum Attunement {
     }
 
     public static func request(messages: [JSONValue], energy: ConversationState.Reading?) -> ClaudeRequest {
-        var r = ClaudeRequest(model: .sonnet, maxTokens: 300, effort: effort, system: [SystemBlock(prompt)],
+        var judgmentRequest = ClaudeRequest(model: .sonnet, maxTokens: 300, effort: effort, system: [SystemBlock(prompt)],
                               messages: [["role": "user", "content": .string(input(messages: messages, energy: energy))]], jsonSchema: schema)
-        r.countsRefusals = false
-        return r
+        judgmentRequest.countsRefusals = false
+        return judgmentRequest
     }
 
     /// What the judgment saw, and what policy makes of it.
@@ -111,9 +111,9 @@ public enum Attunement {
 
     /// The judgment's answer; nil when it can't be read (the reply then goes out as it is).
     public static func parse(_ text: String) -> Decision? {
-        guard let v = try? JSONValue.parse(Data(text.utf8)), let c = v["demonstration_category"]?.string, categories.contains(c) else { return nil }
-        return Decision(category: c, explicitDelivery: v["explicit_delivery_preference"]?.bool ?? false,
-                        emotional: v["emotionally_significant_context"]?.bool ?? false)
+        guard let response = try? JSONValue.parse(Data(text.utf8)), let category = response["demonstration_category"]?.string, categories.contains(category) else { return nil }
+        return Decision(category: category, explicitDelivery: response["explicit_delivery_preference"]?.bool ?? false,
+                        emotional: response["emotionally_significant_context"]?.bool ?? false)
     }
 }
 
@@ -138,11 +138,11 @@ public actor CommitGate {
     public func accept() { settle(.accepted) }
     public func reject() { settle(.rejected) }
 
-    private func settle(_ o: Outcome) {
+    private func settle(_ newOutcome: Outcome) {
         guard outcome == .pending else { return }
-        outcome = o
-        let w = waiting; waiting = []
-        for c in w { if o == .accepted { c.resume() } else { c.resume(throwing: CancellationError()) } }
+        outcome = newOutcome
+        let continuations = waiting; waiting = []
+        for continuation in continuations { if newOutcome == .accepted { continuation.resume() } else { continuation.resume(throwing: CancellationError()) } }
     }
 }
 
@@ -156,16 +156,16 @@ public final class HeldEvents: @unchecked Sendable {
 
     public init(_ sink: AsyncStream<ChatEvent>.Continuation) { self.sink = sink }
 
-    public func yield(_ e: ChatEvent) {
+    public func yield(_ event: ChatEvent) {
         lock.withLock {
             guard !discarded else { return }
-            if released { sink.yield(e) } else { buffer.append(e) }
+            if released { sink.yield(event) } else { buffer.append(event) }
         }
     }
     public func release() {
         lock.withLock {
             guard !discarded, !released else { return }
-            for e in buffer { sink.yield(e) }
+            for event in buffer { sink.yield(event) }
             buffer = []; released = true
         }
     }
@@ -184,9 +184,9 @@ public final class HeldEvents: @unchecked Sendable {
 public enum AttunedTurn {
     /// Where a turn's timeline lands, from the reply's own task.
     public final class Box: @unchecked Sendable {
-        private let lock = NSLock(); private var v: Timeline?
+        private let lock = NSLock(); private var storedTimeline: Timeline?
         public init() {}
-        public var value: Timeline? { get { lock.withLock { v } } set { lock.withLock { v = newValue } } }
+        public var value: Timeline? { get { lock.withLock { storedTimeline } } set { lock.withLock { storedTimeline = newValue } } }
     }
 
     public struct Timeline: Sendable {
@@ -212,29 +212,29 @@ public enum AttunedTurn {
         let held = HeldEvents(sink)
         var speculative = runner
         speculative.beforeTool = { try await gate.pass() }
-        let spec = Task { [speculative] in
+        let speculativeReply = Task { [speculative] in
             try await speculative.run(request, readTheWeb: readTheWeb, personSaidYes: personSaidYes) { held.yield($0) }
         }
         return try await withTaskCancellationHandler {
-            var t = Timeline()
-            t.judgmentStarted = ContinuousClock.now
+            var turnTimeline = Timeline()
+            turnTimeline.judgmentStarted = ContinuousClock.now
             let outcome = await judgment(judge: judge, request: request, energy: energy, deadline: deadline)
-            t.judgmentResolved = ContinuousClock.now
-            if case .decided(let d) = outcome, let d, let direction = d.direction {
-                t.judgment = "\(d.category): written again with a direction"
-                t.directed = true
-                await gate.reject(); spec.cancel(); held.discard()
-                t.selected = ContinuousClock.now
-                timeline(t)
+            turnTimeline.judgmentResolved = ContinuousClock.now
+            if case .decided(let decision) = outcome, let decision, let direction = decision.direction {
+                turnTimeline.judgment = "\(decision.category): written again with a direction"
+                turnTimeline.directed = true
+                await gate.reject(); speculativeReply.cancel(); held.discard()
+                turnTimeline.selected = ContinuousClock.now
+                timeline(turnTimeline)
                 return try await runner.run(withDirection(request, direction), readTheWeb: readTheWeb, personSaidYes: personSaidYes) { sink.yield($0) }
             }
-            t.judgment = describe(outcome)
+            turnTimeline.judgment = describe(outcome)
             await gate.accept(); held.release()
-            t.selected = ContinuousClock.now
-            timeline(t)
-            return try await spec.value
+            turnTimeline.selected = ContinuousClock.now
+            timeline(turnTimeline)
+            return try await speculativeReply.value
         } onCancel: {
-            spec.cancel()
+            speculativeReply.cancel()
         }
     }
 
@@ -252,10 +252,10 @@ public enum AttunedTurn {
         }
     }
 
-    static func describe(_ o: Outcome) -> String {
-        switch o {
+    static func describe(_ outcome: Outcome) -> String {
+        switch outcome {
         case .late: "not in time: the reply went out as it was"
-        case .decided(let d): d.map { "\($0.category): no direction" } ?? "unreadable: the reply went out as it was"
+        case .decided(let decision): decision.map { "\($0.category): no direction" } ?? "unreadable: the reply went out as it was"
         }
     }
 
@@ -276,21 +276,21 @@ public enum AttunedTurn {
     static func sequential(runner: ChatRunner, request: ClaudeRequest, judge: ClaudeTransport, energy: ConversationState.Reading?,
                            readTheWeb: Bool, personSaidYes: Bool, deadline: Duration, sink: AsyncStream<ChatEvent>.Continuation,
                            timeline: @escaping @Sendable (Timeline) -> Void) async throws -> ChatTurnResult {
-        var t = Timeline()
-        t.sequential = true
-        t.judgmentStarted = ContinuousClock.now
+        var turnTimeline = Timeline()
+        turnTimeline.sequential = true
+        turnTimeline.judgmentStarted = ContinuousClock.now
         let outcome = await judgment(judge: judge, request: request, energy: energy, deadline: deadline)
-        t.judgmentResolved = ContinuousClock.now
+        turnTimeline.judgmentResolved = ContinuousClock.now
         var chosen = request
-        if case .decided(let d) = outcome, let d, let direction = d.direction {
-            t.judgment = "\(d.category): written with a direction (judged first: the turn offered web search)"
-            t.directed = true
+        if case .decided(let decision) = outcome, let decision, let direction = decision.direction {
+            turnTimeline.judgment = "\(decision.category): written with a direction (judged first: the turn offered web search)"
+            turnTimeline.directed = true
             chosen = withDirection(request, direction)
         } else {
-            t.judgment = describe(outcome) + " (judged first: the turn offered web search)"
+            turnTimeline.judgment = describe(outcome) + " (judged first: the turn offered web search)"
         }
-        t.selected = ContinuousClock.now
-        timeline(t)
+        turnTimeline.selected = ContinuousClock.now
+        timeline(turnTimeline)
         return try await runner.run(chosen, readTheWeb: readTheWeb, personSaidYes: personSaidYes) { sink.yield($0) }
     }
 }

@@ -9,7 +9,7 @@ enum Fixture {
 
     static let today = "2026-11-25"
     static let now: Date = ISO8601DateFormatter().date(from: "2026-11-25T14:00:00Z")!
-    static let tz = TimeZone(identifier: "America/New_York")!
+    static let timeZone = TimeZone(identifier: "America/New_York")!
 
     /// Every marker planted in private parts of the export (journal, notes, finance, wellness, saved chats…).
     static let canaries = [
@@ -46,40 +46,40 @@ final class RecordingTransport: ClaudeTransport, @unchecked Sendable {
             _bodies.append(body)
             return replies.isEmpty ? SSE.textReply("Okay.") : replies.removeFirst()
         }
-        return AsyncThrowingStream { c in
-            for e in events { c.yield(e) }
-            c.finish()
+        return AsyncThrowingStream { continuation in
+            for event in events { continuation.yield(event) }
+            continuation.finish()
         }
     }
 }
 
 enum SSE {
-    static func ev(_ json: JSONValue) -> SSEEvent { SSEEvent(event: json["type"]?.string ?? "", data: json.jsonText) }
+    static func event(_ eventJSON: JSONValue) -> SSEEvent { SSEEvent(event: eventJSON["type"]?.string ?? "", data: eventJSON.jsonText) }
 
     static func textReply(_ text: String, chunks: Int = 3) -> [SSEEvent] {
-        var out = [ev(["type": "message_start", "message": ["model": "claude-opus-5-5"]]),
-                   ev(["type": "content_block_start", "index": 0, "content_block": ["type": "thinking", "thinking": ""]]),
-                   ev(["type": "content_block_delta", "index": 0, "delta": ["type": "signature_delta", "signature": "sig"]]),
-                   ev(["type": "content_block_stop", "index": 0]),
-                   ev(["type": "content_block_start", "index": 1, "content_block": ["type": "text", "text": ""]])]
+        var events = [event(["type": "message_start", "message": ["model": "claude-opus-5-5"]]),
+                   event(["type": "content_block_start", "index": 0, "content_block": ["type": "thinking", "thinking": ""]]),
+                   event(["type": "content_block_delta", "index": 0, "delta": ["type": "signature_delta", "signature": "sig"]]),
+                   event(["type": "content_block_stop", "index": 0]),
+                   event(["type": "content_block_start", "index": 1, "content_block": ["type": "text", "text": ""]])]
         let size = max(1, text.count / chunks)
         var rest = Substring(text)
         while !rest.isEmpty {
             let piece = rest.prefix(size); rest = rest.dropFirst(piece.count)
-            out.append(ev(["type": "content_block_delta", "index": 1, "delta": ["type": "text_delta", "text": .string(String(piece))]]))
+            events.append(event(["type": "content_block_delta", "index": 1, "delta": ["type": "text_delta", "text": .string(String(piece))]]))
         }
-        out += [ev(["type": "content_block_stop", "index": 1]),
-                ev(["type": "message_delta", "delta": ["stop_reason": "end_turn"]]),
-                ev(["type": "message_stop"])]
-        return out
+        events += [event(["type": "content_block_stop", "index": 1]),
+                event(["type": "message_delta", "delta": ["stop_reason": "end_turn"]]),
+                event(["type": "message_stop"])]
+        return events
     }
 
     static func toolCall(id: String, name: String, input: String) -> [SSEEvent] {
-        [ev(["type": "message_start", "message": ["model": "claude-opus-5-5"]]),
-         ev(["type": "content_block_start", "index": 0, "content_block": ["type": "tool_use", "id": .string(id), "name": .string(name), "input": [:]]]),
-         ev(["type": "content_block_delta", "index": 0, "delta": ["type": "input_json_delta", "partial_json": .string(input)]]),
-         ev(["type": "content_block_stop", "index": 0]),
-         ev(["type": "message_delta", "delta": ["stop_reason": "tool_use"]]),
-         ev(["type": "message_stop"])]
+        [event(["type": "message_start", "message": ["model": "claude-opus-5-5"]]),
+         event(["type": "content_block_start", "index": 0, "content_block": ["type": "tool_use", "id": .string(id), "name": .string(name), "input": [:]]]),
+         event(["type": "content_block_delta", "index": 0, "delta": ["type": "input_json_delta", "partial_json": .string(input)]]),
+         event(["type": "content_block_stop", "index": 0]),
+         event(["type": "message_delta", "delta": ["stop_reason": "tool_use"]]),
+         event(["type": "message_stop"])]
     }
 }

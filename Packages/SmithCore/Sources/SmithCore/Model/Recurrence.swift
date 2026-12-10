@@ -18,14 +18,14 @@ public struct RepeatRule: Codable, Equatable, Sendable {
     }
 
     /// From an entry's custom fields; nil when it doesn't repeat.
-    public init?(fields cf: JSONValue) {
-        guard let raw = cf["repeat"]?.string, let kind = Kind(rawValue: raw) else { return nil }
-        let everyRaw = cf["repeatEvery"].flatMap { $0.double ?? $0.string.flatMap(Double.init) } ?? 1
+    public init?(fields customFields: JSONValue) {
+        guard let raw = customFields["repeat"]?.string, let kind = Kind(rawValue: raw) else { return nil }
+        let everyRaw = customFields["repeatEvery"].flatMap { $0.double ?? $0.string.flatMap(Double.init) } ?? 1
         // Clamped as a Double first: Int(1e30) would stop the app
         let every = Int(max(1, min(99, everyRaw.isFinite ? everyRaw : 1)))
-        let days = Array(Set((cf["repeatDays"]?.array ?? []).compactMap { $0.int ?? $0.string.flatMap(Int.init) }
+        let days = Array(Set((customFields["repeatDays"]?.array ?? []).compactMap { $0.int ?? $0.string.flatMap(Int.init) }
             .filter { (0...6).contains($0) })).sorted()
-        let until = cf["repeatUntil"]?.string.flatMap { Day.isValid($0) && $0.count == 10 ? $0 : nil } ?? ""
+        let until = customFields["repeatUntil"]?.string.flatMap { Day.isValid($0) && $0.count == 10 ? $0 : nil } ?? ""
         self.init(kind: kind, every: every, days: days, until: until)
     }
 }
@@ -38,52 +38,52 @@ public enum Recurrence {
         let last = !rule.until.isEmpty && rule.until < to ? rule.until : to
         let first = start > from ? start : from
         if first > last { return [] }
-        var out: [String] = []
-        func push(_ d: String) { if d >= first && d <= last && out.count < limit { out.append(d) } }
+        var occurrenceDays: [String] = []
+        func push(_ day: String) { if day >= first && day <= last && occurrenceDays.count < limit { occurrenceDays.append(day) } }
         // A decoded rule could carry 0 or less, which would divide by zero or never advance
         let every = max(1, rule.every)
 
         switch rule.kind {
         case .daily:
             let skip = max(0, Int(ceil(Double(Day.daysBetween(start, first)) / Double(every))))
-            var d = Day.addDays(start, skip * every)
-            while d <= last && out.count < limit { push(d); d = Day.addDays(d, every) }
+            var occurrenceDay = Day.addDays(start, skip * every)
+            while occurrenceDay <= last && occurrenceDays.count < limit { push(occurrenceDay); occurrenceDay = Day.addDays(occurrenceDay, every) }
         case .weekly:
-            let wd = { (s: String) in Day.weekday(s) - 1 } // 0 = Sunday
-            let days = rule.days.isEmpty ? [wd(start)] : rule.days
-            let weekOf = { (s: String) in Day.addDays(s, -wd(s)) }
+            let weekdayIndex = { (date: String) in Day.weekday(date) - 1 } // 0 = Sunday
+            let days = rule.days.isEmpty ? [weekdayIndex(start)] : rule.days
+            let weekOf = { (date: String) in Day.addDays(date, -weekdayIndex(date)) }
             let startWeek = weekOf(start)
             let weeks = max(0, Int(floor(Double(Day.daysBetween(startWeek, weekOf(first))) / 7 / Double(every))))
-            var w = Day.addDays(startWeek, weeks * 7 * every)
-            while w <= last && out.count < limit {
-                for day in days { push(Day.addDays(w, day)) }
-                w = Day.addDays(w, 7 * every)
+            var weekStart = Day.addDays(startWeek, weeks * 7 * every)
+            while weekStart <= last && occurrenceDays.count < limit {
+                for day in days { push(Day.addDays(weekStart, day)) }
+                weekStart = Day.addDays(weekStart, 7 * every)
             }
         case .monthly:
-            guard let s = Day.parse(start), let f = Day.parse(first) else { return [] }
-            var i = max(0, Int(floor(Double((f.y - s.y) * 12 + f.m - s.m) / Double(every))) - 1) * every
+            guard let startParts = Day.parse(start), let firstParts = Day.parse(first) else { return [] }
+            var monthOffset = max(0, Int(floor(Double((firstParts.year - startParts.year) * 12 + firstParts.month - startParts.month) / Double(every))) - 1) * every
             while true {
-                let d = dayOfMonth(s.y, s.m + i, s.d)
-                if d > last || out.count >= limit { break }
-                push(d); i += every
+                let occurrenceDay = dayOfMonth(startParts.year, startParts.month + monthOffset, startParts.day)
+                if occurrenceDay > last || occurrenceDays.count >= limit { break }
+                push(occurrenceDay); monthOffset += every
             }
         case .yearly:
-            guard let s = Day.parse(start), let f = Day.parse(first) else { return [] }
-            var y = max(0, Int(floor(Double(f.y - s.y) / Double(every))) - 1) * every
+            guard let startParts = Day.parse(start), let firstParts = Day.parse(first) else { return [] }
+            var yearOffset = max(0, Int(floor(Double(firstParts.year - startParts.year) / Double(every))) - 1) * every
             while true {
-                let d = dayOfMonth(s.y + y, s.m, s.d)
-                if d > last || out.count >= limit { break }
-                push(d); y += every
+                let occurrenceDay = dayOfMonth(startParts.year + yearOffset, startParts.month, startParts.day)
+                if occurrenceDay > last || occurrenceDays.count >= limit { break }
+                push(occurrenceDay); yearOffset += every
             }
         }
-        return out
+        return occurrenceDays
     }
 
-    /// Day `day` of month `m` (may overflow past 12) in year `y`, clamped to the month's last day.
-    static func dayOfMonth(_ y: Int, _ m: Int, _ day: Int) -> String {
-        let total = m - 1
-        let ny = y + Int(floor(Double(total) / 12))
-        let nm = ((total % 12) + 12) % 12 + 1
-        return String(format: "%04d-%02d-%02d", ny, nm, min(day, Day.daysInMonth(ny, nm)))
+    /// Day `day` of month `month` (may overflow past 12) in year `year`, clamped to the month's last day.
+    static func dayOfMonth(_ year: Int, _ month: Int, _ day: Int) -> String {
+        let total = month - 1
+        let normalizedYear = year + Int(floor(Double(total) / 12))
+        let normalizedMonth = ((total % 12) + 12) % 12 + 1
+        return String(format: "%04d-%02d-%02d", normalizedYear, normalizedMonth, min(day, Day.daysInMonth(normalizedYear, normalizedMonth)))
     }
 }

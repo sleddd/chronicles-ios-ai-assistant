@@ -14,53 +14,53 @@ private enum Vectors {
     static func key(_ name: String) -> SymmetricKey {
         SymmetricKey(data: try! ChroniclesCrypto.base64Decode(all[name]!.string!))
     }
-    static var mk: SymmetricKey { key("masterKey") }
-    static var oldMK: SymmetricKey { key("oldMasterKey") }
+    static var masterKey: SymmetricKey { key("masterKey") }
+    static var oldMasterKey: SymmetricKey { key("oldMasterKey") }
     static var post: JSONValue { all["post"]! }
     static var settings: [JSONValue] { all["settings"]!.array! }
     static var records: [JSONValue] { all["records"]!.array! }
     static var wraps: [JSONValue] { all["wrap"]!.array! }
 
     static var wire: EncryptedPost {
-        let w = post["wire"]!
-        return EncryptedPost(contentEncrypted: w["contentEncrypted"]!.string!, contentIv: w["contentIv"]!.string!,
-                             metadataEncrypted: w["metadataEncrypted"]!.string!, metadataIv: w["metadataIv"]!.string!)
+        let postWire = post["wire"]!
+        return EncryptedPost(contentEncrypted: postWire["contentEncrypted"]!.string!, contentIv: postWire["contentIv"]!.string!,
+                             metadataEncrypted: postWire["metadataEncrypted"]!.string!, metadataIv: postWire["metadataIv"]!.string!)
     }
 }
 
 private func raw(_ key: SymmetricKey) -> Data { key.withUnsafeBytes { Data($0) } }
-private func b64(_ s: String) -> Data { try! ChroniclesCrypto.base64Decode(s) }
+private func decodedBase64(_ base64Text: String) -> Data { try! ChroniclesCrypto.base64Decode(base64Text) }
 
 /// Flip one bit of a base64 value's last byte (the end of the GCM tag), or of byte `at`.
-private func tampered(_ s: String, at index: Int? = nil) -> String {
-    var d = b64(s)
-    d[index ?? d.count - 1] ^= 0x01
-    return d.base64EncodedString()
+private func tampered(_ base64Text: String, at index: Int? = nil) -> String {
+    var bytes = decodedBase64(base64Text)
+    bytes[index ?? bytes.count - 1] ^= 0x01
+    return bytes.base64EncodedString()
 }
 
 @Suite struct ChroniclesCryptoVectorTests {
     @Test func authSecretMatchesChronicles() throws {
-        for v in Vectors.all["authSecret"]!.array! {
+        for vector in Vectors.all["authSecret"]!.array! {
             let secret = try ChroniclesCrypto.authSecret(
-                password: v["password"]!.string!, email: v["email"]!.string!,
-                iterations: v["iterations"]!.int!, asTyped: v["asTyped"]!.bool!)
-            #expect(secret == v["secret"]!.string!)
+                password: vector["password"]!.string!, email: vector["email"]!.string!,
+                iterations: vector["iterations"]!.int!, asTyped: vector["asTyped"]!.bool!)
+            #expect(secret == vector["secret"]!.string!)
         }
     }
 
     @Test func masterKeyUnwrapsFromEveryWrap() throws {
         // Includes the as-typed (pre-normalization) wrap, which only the fallback opens
-        for v in Vectors.wraps {
+        for wrapVector in Vectors.wraps {
             let key = try ChroniclesCrypto.unwrapMasterKey(
-                password: v["password"]!.string!, salt: v["salt"]!.string!, iv: v["iv"]!.string!,
-                wrapped: v["wrapped"]!.string!, iterations: v["iterations"]!.int!)
-            #expect(raw(key) == raw(Vectors.mk))
+                password: wrapVector["password"]!.string!, salt: wrapVector["salt"]!.string!, iv: wrapVector["iv"]!.string!,
+                wrapped: wrapVector["wrapped"]!.string!, iterations: wrapVector["iterations"]!.int!)
+            #expect(raw(key) == raw(Vectors.masterKey))
         }
     }
 
     @Test func wrapRefusesWrongPasswordAndBadParameters() throws {
-        let v = Vectors.wraps[0]
-        let salt = v["salt"]!.string!, iv = v["iv"]!.string!, wrapped = v["wrapped"]!.string!
+        let wrapVector = Vectors.wraps[0]
+        let salt = wrapVector["salt"]!.string!, iv = wrapVector["iv"]!.string!, wrapped = wrapVector["wrapped"]!.string!
         #expect(throws: ChroniclesCryptoError.decryptFailed) {
             try ChroniclesCrypto.unwrapMasterKey(password: "wrong", salt: salt, iv: iv, wrapped: wrapped, iterations: 600_000)
         }
@@ -83,52 +83,52 @@ private func tampered(_ s: String, at index: Int? = nil) -> String {
     }
 
     @Test func decryptsPostVector() throws {
-        let p = Vectors.post
-        let (content, metadata) = try ChroniclesCrypto.decryptPost(Vectors.wire, id: p["id"]!.int!, keys: [Vectors.mk])
-        #expect(content == p["content"]!.string!)
-        #expect(metadata == p["metadata"]!)
+        let postVector = Vectors.post
+        let (content, metadata) = try ChroniclesCrypto.decryptPost(Vectors.wire, id: postVector["id"]!.int!, keys: [Vectors.masterKey])
+        #expect(content == postVector["content"]!.string!)
+        #expect(metadata == postVector["metadata"]!)
         #expect(metadata["_taxonomyId"] == 7)
         #expect(metadata["_customFields"]?["tags"] == ["walk", "river"])
     }
 
     @Test func encryptsPostExactlyLikeChronicles() throws {
-        let p = Vectors.post, w = Vectors.wire
+        let postVector = Vectors.post, postWire = Vectors.wire
         let mine = try ChroniclesCrypto.encryptPost(
-            content: p["content"]!.string!, metadataPlaintext: Data(p["metadataPlaintext"]!.string!.utf8),
-            id: p["id"]!.int!, key: Vectors.mk, contentIV: b64(w.contentIv), metadataIV: b64(w.metadataIv))
-        #expect(mine == w)
+            content: postVector["content"]!.string!, metadataPlaintext: Data(postVector["metadataPlaintext"]!.string!.utf8),
+            id: postVector["id"]!.int!, key: Vectors.masterKey, contentIV: decodedBase64(postWire.contentIv), metadataIV: decodedBase64(postWire.metadataIv))
+        #expect(mine == postWire)
         // Swift's own JSON (sorted keys) differs in bytes but opens to the same value
         let viaJSONValue = try ChroniclesCrypto.encryptPost(
-            content: p["content"]!.string!, metadata: p["metadata"]!, id: p["id"]!.int!, key: Vectors.mk,
-            contentIV: b64(w.contentIv), metadataIV: b64(w.metadataIv))
-        #expect(viaJSONValue.contentEncrypted == w.contentEncrypted)
-        #expect(try ChroniclesCrypto.decryptPost(viaJSONValue, id: p["id"]!.int!, keys: [Vectors.mk]).metadata == p["metadata"]!)
+            content: postVector["content"]!.string!, metadata: postVector["metadata"]!, id: postVector["id"]!.int!, key: Vectors.masterKey,
+            contentIV: decodedBase64(postWire.contentIv), metadataIV: decodedBase64(postWire.metadataIv))
+        #expect(viaJSONValue.contentEncrypted == postWire.contentEncrypted)
+        #expect(try ChroniclesCrypto.decryptPost(viaJSONValue, id: postVector["id"]!.int!, keys: [Vectors.masterKey]).metadata == postVector["metadata"]!)
     }
 
     @Test func decryptsAndSealsEverySetting() throws {
         #expect(Vectors.settings.count == 5)
-        for s in Vectors.settings {
-            let key = s["key"]!.string!, sealed = s["sealed"]!
-            #expect(s["aad"]!.string! == ChroniclesCrypto.settingAAD(key))
-            #expect(try ChroniclesCrypto.openSetting(key: key, sealed: sealed, keys: [Vectors.mk]) == s["value"]!)
-            let mine = try ChroniclesCrypto.sealSetting(key: key, plaintext: Data(s["plaintext"]!.string!.utf8),
-                                                        mk: Vectors.mk, iv: b64(sealed["iv"]!.string!))
+        for settingVector in Vectors.settings {
+            let key = settingVector["key"]!.string!, sealed = settingVector["sealed"]!
+            #expect(settingVector["aad"]!.string! == ChroniclesCrypto.settingAAD(key))
+            #expect(try ChroniclesCrypto.openSetting(key: key, sealed: sealed, keys: [Vectors.masterKey]) == settingVector["value"]!)
+            let mine = try ChroniclesCrypto.sealSetting(key: key, plaintext: Data(settingVector["plaintext"]!.string!.utf8),
+                                                        masterKey: Vectors.masterKey, iv: decodedBase64(sealed["iv"]!.string!))
             #expect(mine == sealed)
         }
     }
 
     @Test func decryptsAndSealsEveryRecord() throws {
-        for r in Vectors.records {
-            let kind = r["kind"]!.string!, id = r["id"]!.string!
-            let key = r["key"]!.string! == "oldMasterKey" ? Vectors.oldMK : Vectors.mk
-            #expect(r["aad"]!.string! == ChroniclesCrypto.recordAAD(kind: kind, id: id))
+        for recordVector in Vectors.records {
+            let kind = recordVector["kind"]!.string!, id = recordVector["id"]!.string!
+            let key = recordVector["key"]!.string! == "oldMasterKey" ? Vectors.oldMasterKey : Vectors.masterKey
+            #expect(recordVector["aad"]!.string! == ChroniclesCrypto.recordAAD(kind: kind, id: id))
             // During a re-key every record is tried with [new, old]
-            let opened = try ChroniclesCrypto.openRecord(kind: kind, id: id, payload: r["payload"]!.string!,
-                                                         iv: r["iv"]!.string!, keys: [Vectors.mk, Vectors.oldMK])
-            #expect(opened == r["record"]!)
-            let mine = try ChroniclesCrypto.sealRecord(kind: kind, id: id, plaintext: Data(r["plaintext"]!.string!.utf8),
-                                                       key: key, iv: b64(r["iv"]!.string!))
-            #expect(mine == SealedRecord(payload: r["payload"]!.string!, iv: r["iv"]!.string!))
+            let opened = try ChroniclesCrypto.openRecord(kind: kind, id: id, payload: recordVector["payload"]!.string!,
+                                                         iv: recordVector["iv"]!.string!, keys: [Vectors.masterKey, Vectors.oldMasterKey])
+            #expect(opened == recordVector["record"]!)
+            let mine = try ChroniclesCrypto.sealRecord(kind: kind, id: id, plaintext: Data(recordVector["plaintext"]!.string!.utf8),
+                                                       key: key, iv: decodedBase64(recordVector["iv"]!.string!))
+            #expect(mine == SealedRecord(payload: recordVector["payload"]!.string!, iv: recordVector["iv"]!.string!))
         }
     }
 
@@ -146,11 +146,11 @@ private func tampered(_ s: String, at index: Int? = nil) -> String {
     }
 
     @Test func oldKeyRecordNeedsOldKey() throws {
-        let r = Vectors.records[3]
-        #expect(r["key"]!.string! == "oldMasterKey")
+        let recordVector = Vectors.records[3]
+        #expect(recordVector["key"]!.string! == "oldMasterKey")
         #expect(throws: ChroniclesCryptoError.decryptFailed) {
-            try ChroniclesCrypto.openRecord(kind: r["kind"]!.string!, id: r["id"]!.string!, payload: r["payload"]!.string!,
-                                            iv: r["iv"]!.string!, keys: [Vectors.mk])
+            try ChroniclesCrypto.openRecord(kind: recordVector["kind"]!.string!, id: recordVector["id"]!.string!, payload: recordVector["payload"]!.string!,
+                                            iv: recordVector["iv"]!.string!, keys: [Vectors.masterKey])
         }
     }
 }
@@ -160,97 +160,97 @@ private func tampered(_ s: String, at index: Int? = nil) -> String {
 
     @Test func postRoundTrip() throws {
         let metadata: JSONValue = ["_taxonomyId": 3, "_customFields": ["a": [1, 2.5, "x", nil, true]], "title": "Héllo / there"]
-        let a = try ChroniclesCrypto.encryptPost(content: "Body ✓", metadata: metadata, id: 9, key: key)
-        let b = try ChroniclesCrypto.encryptPost(content: "Body ✓", metadata: metadata, id: 9, key: key)
-        #expect(a.contentIv != b.contentIv && a.contentEncrypted != b.contentEncrypted)
-        let back = try ChroniclesCrypto.decryptPost(a, id: 9, keys: [SymmetricKey(size: .bits256), key])
+        let firstSealed = try ChroniclesCrypto.encryptPost(content: "Body ✓", metadata: metadata, id: 9, key: key)
+        let secondSealed = try ChroniclesCrypto.encryptPost(content: "Body ✓", metadata: metadata, id: 9, key: key)
+        #expect(firstSealed.contentIv != secondSealed.contentIv && firstSealed.contentEncrypted != secondSealed.contentEncrypted)
+        let back = try ChroniclesCrypto.decryptPost(firstSealed, id: 9, keys: [SymmetricKey(size: .bits256), key])
         #expect(back.content == "Body ✓")
         #expect(back.metadata == metadata)
     }
 
     @Test func nonObjectMetadataOpensAsEmpty() throws {
-        let p = try ChroniclesCrypto.encryptPost(content: "c", metadata: ["a", "b"], id: 1, key: key)
-        #expect(try ChroniclesCrypto.decryptPost(p, id: 1, keys: [key]).metadata == .object([:]))
+        let sealedPost = try ChroniclesCrypto.encryptPost(content: "c", metadata: ["a", "b"], id: 1, key: key)
+        #expect(try ChroniclesCrypto.decryptPost(sealedPost, id: 1, keys: [key]).metadata == .object([:]))
     }
 
     @Test func settingAndRecordRoundTrip() throws {
-        let sealed = try ChroniclesCrypto.sealSetting(key: "displayName", value: "Henry", mk: key)
+        let sealed = try ChroniclesCrypto.sealSetting(key: "displayName", value: "Henry", masterKey: key)
         #expect(sealed["v"] == 2)
         #expect(try ChroniclesCrypto.openSetting(key: "displayName", sealed: sealed, keys: [key]) == "Henry")
-        let rec: JSONValue = ["name": "Rent", "amount": 1200, "autopay": false]
-        let r = try ChroniclesCrypto.sealRecord(kind: "bills", id: "abc", record: rec, key: key)
-        #expect(try ChroniclesCrypto.openRecord(kind: "bills", id: "abc", payload: r.payload, iv: r.iv, keys: [key]) == rec)
+        let billRecord: JSONValue = ["name": "Rent", "amount": 1200, "autopay": false]
+        let sealedBill = try ChroniclesCrypto.sealRecord(kind: "bills", id: "abc", record: billRecord, key: key)
+        #expect(try ChroniclesCrypto.openRecord(kind: "bills", id: "abc", payload: sealedBill.payload, iv: sealedBill.iv, keys: [key]) == billRecord)
     }
 
     @Test func masterKeyWrapRoundTrip() throws {
         let password = "Cafe\u{301} ﬁle"
-        let w = try ChroniclesCrypto.wrapMasterKey(key, password: password, salt: Data(repeating: 9, count: 16))
-        let back = try ChroniclesCrypto.unwrapMasterKey(password: password, salt: w.salt, iv: w.iv, wrapped: w.wrapped, iterations: 600_000)
+        let wrappedKey = try ChroniclesCrypto.wrapMasterKey(key, password: password, salt: Data(repeating: 9, count: 16))
+        let back = try ChroniclesCrypto.unwrapMasterKey(password: password, salt: wrappedKey.salt, iv: wrappedKey.iv, wrapped: wrappedKey.wrapped, iterations: 600_000)
         #expect(raw(back) == raw(key))
     }
 }
 
 @Suite struct ChroniclesCryptoRefusalTests {
-    let mk = Vectors.mk
+    let masterKey = Vectors.masterKey
 
     @Test func postBoundToIdAndOtherIV() throws {
-        let w = Vectors.wire, id = Vectors.post["id"]!.int!
-        #expect(throws: ChroniclesCryptoError.decryptFailed) { try ChroniclesCrypto.decryptPost(w, id: id + 1, keys: [mk]) }
+        let postWire = Vectors.wire, id = Vectors.post["id"]!.int!
+        #expect(throws: ChroniclesCryptoError.decryptFailed) { try ChroniclesCrypto.decryptPost(postWire, id: id + 1, keys: [masterKey]) }
         // Swapping the halves, or pairing with another IV, breaks both AADs
-        var swapped = w
-        swapped.contentEncrypted = w.metadataEncrypted; swapped.metadataEncrypted = w.contentEncrypted
-        swapped.contentIv = w.metadataIv; swapped.metadataIv = w.contentIv
-        #expect(throws: ChroniclesCryptoError.decryptFailed) { try ChroniclesCrypto.decryptPost(swapped, id: id, keys: [mk]) }
+        var swapped = postWire
+        swapped.contentEncrypted = postWire.metadataEncrypted; swapped.metadataEncrypted = postWire.contentEncrypted
+        swapped.contentIv = postWire.metadataIv; swapped.metadataIv = postWire.contentIv
+        #expect(throws: ChroniclesCryptoError.decryptFailed) { try ChroniclesCrypto.decryptPost(swapped, id: id, keys: [masterKey]) }
         // A wrong AAD on one half alone: the content opens only with the metadata IV named in its AAD
         let otherIV = Data(repeating: 1, count: 12).base64EncodedString()
         #expect(throws: ChroniclesCryptoError.decryptFailed) {
-            try ChroniclesCrypto.open(ciphertext: w.contentEncrypted, iv: w.contentIv,
-                                      aad: ChroniclesCrypto.postAAD(part: .content, id: id, otherIV: otherIV), keys: [mk])
+            try ChroniclesCrypto.open(ciphertext: postWire.contentEncrypted, iv: postWire.contentIv,
+                                      aad: ChroniclesCrypto.postAAD(part: .content, id: id, otherIV: otherIV), keys: [masterKey])
         }
-        #expect(throws: ChroniclesCryptoError.decryptFailed) { try ChroniclesCrypto.decryptPost(w, id: id, keys: [SymmetricKey(size: .bits256)]) }
-        #expect(throws: ChroniclesCryptoError.noKeys) { try ChroniclesCrypto.decryptPost(w, id: id, keys: []) }
-        #expect(throws: ChroniclesCryptoError.invalidID) { try ChroniclesCrypto.decryptPost(w, id: 0, keys: [mk]) }
+        #expect(throws: ChroniclesCryptoError.decryptFailed) { try ChroniclesCrypto.decryptPost(postWire, id: id, keys: [SymmetricKey(size: .bits256)]) }
+        #expect(throws: ChroniclesCryptoError.noKeys) { try ChroniclesCrypto.decryptPost(postWire, id: id, keys: []) }
+        #expect(throws: ChroniclesCryptoError.invalidID) { try ChroniclesCrypto.decryptPost(postWire, id: 0, keys: [masterKey]) }
     }
 
     @Test func settingBoundToKey() throws {
-        let s = Vectors.settings[0]
+        let settingVector = Vectors.settings[0]
         #expect(throws: ChroniclesCryptoError.decryptFailed) {
-            try ChroniclesCrypto.openSetting(key: "timezone", sealed: s["sealed"]!, keys: [mk])
+            try ChroniclesCrypto.openSetting(key: "timezone", sealed: settingVector["sealed"]!, keys: [masterKey])
         }
         // An unbound (pre-v2) value is refused
-        var o = s["sealed"]!.object!
-        o["v"] = nil
+        var sealedFields = settingVector["sealed"]!.object!
+        sealedFields["v"] = nil
         #expect(throws: ChroniclesCryptoError.invalidSealedValue) {
-            try ChroniclesCrypto.openSetting(key: s["key"]!.string!, sealed: .object(o), keys: [mk])
+            try ChroniclesCrypto.openSetting(key: settingVector["key"]!.string!, sealed: .object(sealedFields), keys: [masterKey])
         }
     }
 
     @Test func recordBoundToKindAndId() throws {
-        let r = Vectors.records[2]
-        let payload = r["payload"]!.string!, iv = r["iv"]!.string!
+        let recordVector = Vectors.records[2]
+        let payload = recordVector["payload"]!.string!, iv = recordVector["iv"]!.string!
         #expect(throws: ChroniclesCryptoError.decryptFailed) {
-            try ChroniclesCrypto.openRecord(kind: "budget", id: r["id"]!.string!, payload: payload, iv: iv, keys: [mk])
+            try ChroniclesCrypto.openRecord(kind: "budget", id: recordVector["id"]!.string!, payload: payload, iv: iv, keys: [masterKey])
         }
         #expect(throws: ChroniclesCryptoError.decryptFailed) {
-            try ChroniclesCrypto.openRecord(kind: "bills", id: "other", payload: payload, iv: iv, keys: [mk])
+            try ChroniclesCrypto.openRecord(kind: "bills", id: "other", payload: payload, iv: iv, keys: [masterKey])
         }
     }
 
     @Test func tamperingFails() throws {
-        let r = Vectors.records[0], kind = r["kind"]!.string!, id = r["id"]!.string!
-        let payload = r["payload"]!.string!, iv = r["iv"]!.string!
-        for bad in [tampered(payload), tampered(payload, at: 0)] {
+        let recordVector = Vectors.records[0], kind = recordVector["kind"]!.string!, id = recordVector["id"]!.string!
+        let payload = recordVector["payload"]!.string!, iv = recordVector["iv"]!.string!
+        for tamperedPayload in [tampered(payload), tampered(payload, at: 0)] {
             #expect(throws: ChroniclesCryptoError.decryptFailed) {
-                try ChroniclesCrypto.openRecord(kind: kind, id: id, payload: bad, iv: iv, keys: [mk])
+                try ChroniclesCrypto.openRecord(kind: kind, id: id, payload: tamperedPayload, iv: iv, keys: [masterKey])
             }
         }
         #expect(throws: ChroniclesCryptoError.decryptFailed) {
-            try ChroniclesCrypto.openRecord(kind: kind, id: id, payload: payload, iv: tampered(iv), keys: [mk])
+            try ChroniclesCrypto.openRecord(kind: kind, id: id, payload: payload, iv: tampered(iv), keys: [masterKey])
         }
-        var w = Vectors.wire
-        w.metadataEncrypted = tampered(w.metadataEncrypted)
+        var tamperedWire = Vectors.wire
+        tamperedWire.metadataEncrypted = tampered(tamperedWire.metadataEncrypted)
         #expect(throws: ChroniclesCryptoError.decryptFailed) {
-            try ChroniclesCrypto.decryptPost(w, id: Vectors.post["id"]!.int!, keys: [mk])
+            try ChroniclesCrypto.decryptPost(tamperedWire, id: Vectors.post["id"]!.int!, keys: [masterKey])
         }
     }
 
@@ -258,11 +258,11 @@ private func tampered(_ s: String, at index: Int? = nil) -> String {
         #expect(throws: ChroniclesCryptoError.invalidBase64) { try ChroniclesCrypto.base64Decode("ab-_") }
         #expect(throws: ChroniclesCryptoError.invalidBase64) { try ChroniclesCrypto.base64Decode("YQ==\n") }
         // A record whose payload is the same bytes in base64url is refused, not opened
-        let r = Vectors.records.first { $0["payload"]!.string!.contains(where: { $0 == "+" || $0 == "/" }) }!
-        let url = r["payload"]!.string!.replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+        let recordVector = Vectors.records.first { candidate in candidate["payload"]!.string!.contains(where: { $0 == "+" || $0 == "/" }) }!
+        let base64URLPayload = recordVector["payload"]!.string!.replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
         #expect(throws: ChroniclesCryptoError.invalidBase64) {
-            try ChroniclesCrypto.openRecord(kind: r["kind"]!.string!, id: r["id"]!.string!, payload: url,
-                                            iv: r["iv"]!.string!, keys: [mk])
+            try ChroniclesCrypto.openRecord(kind: recordVector["kind"]!.string!, id: recordVector["id"]!.string!, payload: base64URLPayload,
+                                            iv: recordVector["iv"]!.string!, keys: [masterKey])
         }
     }
 }

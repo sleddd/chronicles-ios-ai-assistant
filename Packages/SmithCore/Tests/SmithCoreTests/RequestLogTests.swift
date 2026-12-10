@@ -38,19 +38,19 @@ import Testing
         tap.consume(sse(#"{"type":"content_block_start","index":1,"content_block":{"type":"fallback","model":"claude-opus-5-5"}}"#))
         tap.consume(sse(#"{"type":"content_block_delta","index":2,"delta":{"type":"text_delta","text":"again."}}"#))
         tap.consume(sse(#"{"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#))
-        let e = tap.exchange
-        #expect(e.reply == "Oysters again.")
-        #expect(e.fallback)
-        #expect(e.answeredModels == ["claude-sonnet-5-5", "claude-opus-5-5"])
-        #expect(e.answeredBy == "claude-opus-5-5")
-        #expect(e.switchedModel)
-        #expect(e.stopReason == "end_turn")
+        let exchange = tap.exchange
+        #expect(exchange.reply == "Oysters again.")
+        #expect(exchange.fallback)
+        #expect(exchange.answeredModels == ["claude-sonnet-5-5", "claude-opus-5-5"])
+        #expect(exchange.answeredBy == "claude-opus-5-5")
+        #expect(exchange.switchedModel)
+        #expect(exchange.stopReason == "end_turn")
     }
 
     @Test func scanSaysWhetherAWordWasSent() {
-        var e = LoggedExchange(request: request())
-        e.reply = "Your tomatoes are thriving. Have you read Borges? Fingerprinting aside, oysters."
-        let hits = RequestLogScan.scan(e, words: ["tomato", "Borges", "fingerprint", "Oyster", "Dune", " ", "borges"])
+        var exchange = LoggedExchange(request: request())
+        exchange.reply = "Your tomatoes are thriving. Have you read Borges? Fingerprinting aside, oysters."
+        let hits = RequestLogScan.scan(exchange, words: ["tomato", "Borges", "fingerprint", "Oyster", "Dune", " ", "borges"])
         #expect(hits.map(\.word) == ["tomato", "Borges", "fingerprint", "Oyster"])
         #expect(hits[0].sentIn == ["System 2"])
         #expect(!hits[0].notSent)
@@ -60,11 +60,11 @@ import Testing
     }
 
     @Test func wordsMatchAtTheStartOfAWordOnly() {
-        var e = LoggedExchange(request: request())
-        e.reply = "Seashells and a sea story."
-        #expect(RequestLogScan.scan(e, words: ["sea"]).first?.inReply == 2)
-        e.reply = "Overseas."
-        #expect(RequestLogScan.scan(e, words: ["sea"]).isEmpty)
+        var exchange = LoggedExchange(request: request())
+        exchange.reply = "Seashells and a sea story."
+        #expect(RequestLogScan.scan(exchange, words: ["sea"]).first?.inReply == 2)
+        exchange.reply = "Overseas."
+        #expect(RequestLogScan.scan(exchange, words: ["sea"]).isEmpty)
     }
 
     @Test func recordsOnlyWhileOnAndKeepsTheNewestUpToTheLimit() {

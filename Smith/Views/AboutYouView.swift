@@ -48,15 +48,15 @@ struct AboutYouView: View {
                 } else if !stale.isEmpty {
                     Caption("\(stale.count) section\(stale.count == 1 ? "" : "s") to update", size: 9, color: Theme.faint)
                     Button("Update now") { refresh() }.buttonStyle(.tap).foregroundStyle(Theme.violet).font(Theme.rounded(12, .medium))
-                } else if let at = store.memorySummary.updatedAt(store.aboutYou) {
-                    Caption("Updated \(at.formatted(date: .abbreviated, time: .shortened))", size: 9, color: Theme.faint)
+                } else if let updatedAt = store.memorySummary.updatedAt(store.aboutYou) {
+                    Caption("Updated \(updatedAt.formatted(date: .abbreviated, time: .shortened))", size: 9, color: Theme.faint)
                 }
                 Spacer()
             }
             .padding(.top, 14)
 
-            if let at = store.aboutYou.lastMaintained, let changes = store.aboutYou.lastMaintenance {
-                Caption("Tidied \(at.formatted(date: .abbreviated, time: .omitted)): " + (changes.isEmpty ? "nothing needed changing." : changes.joined(separator: " ")),
+            if let tidiedAt = store.aboutYou.lastMaintained, let changes = store.aboutYou.lastMaintenance {
+                Caption("Tidied \(tidiedAt.formatted(date: .abbreviated, time: .omitted)): " + (changes.isEmpty ? "nothing needed changing." : changes.joined(separator: " ")),
                         size: 9, color: Theme.faint)
                     .padding(.top, 4)
             }

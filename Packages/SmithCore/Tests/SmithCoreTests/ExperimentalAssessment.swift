@@ -116,7 +116,7 @@ enum ExperimentalAssessment {
         "social_contact": oracleApproaches["social_contact"]!,
         "engaged_listening": oracleApproaches["engaged_listening"]!,
         "reciprocal_exploration": oracleApproaches["reciprocal_exploration"]!,
-    ], uniquingKeysWith: { a, _ in a })
+    ], uniquingKeysWith: { selective, _ in selective })
 
     /// Demonstration selection (round 17): which kind of moment the user's latest message makes,
     /// to pick one relevant example. Narrow on purpose: selection only, no assessment of the person.
@@ -174,14 +174,14 @@ enum ExperimentalAssessment {
     /// Classifier v4 (round 23), FROZEN 2026-12-09: v3 with the user's precedence rule, and their
     /// definitions of none and explicit_disinterest (quiet, space and closure belong to none).
     static let classifierV4: String = {
-        var t = classifierV3
+        var classifierText = classifierV3
             .replacingOccurrences(of: "explicit_disinterest: they say the subject doesn't interest them.",
                                   with: "explicit_disinterest: The user explicitly declines the current subject or conversational approach without expressing a desire to discontinue the interaction itself. Distinguish declining a subject from requesting quiet, space or closure.")
             .replacingOccurrences(of: "none: The existing conversational approach remains appropriate, the user has expressed a preference that should take precedence, or there is insufficient evidence to warrant intervention.",
                                   with: "none: The existing conversational approach is appropriate, the user has explicitly communicated how they wish to participate, or there is insufficient evidence that an intervention would improve the interaction. Requests for quiet, space or cessation of conversation belong in this category.")
-        t = t.replacingOccurrences(of: "to pick an example of conversation. Reply with one category:",
+        classifierText = classifierText.replacingOccurrences(of: "to pick an example of conversation. Reply with one category:",
                                    with: "to pick an example of conversation.\n\nExplicit user requests concerning participation, continuation, quiet, space, closure, subject matter or level of detail take precedence over inferred conversational needs. The purpose of classification is to identify when the companion's current approach requires adjustment, not to override the user's expressed preferences.\n\nReply with one category:")
-        return t
+        return classifierText
     }()
 
     /// Classifier v5 (round 24), FROZEN 2026-12-09: v4 with the user's dimensional precedence rule
@@ -231,18 +231,18 @@ enum ExperimentalAssessment {
         return category
     }
     /// Only energy they stated reaches the classifier; an inference stays with the companion.
-    static func statedOnly(_ r: ConversationState.Reading?) -> ConversationState.Reading? {
-        r?.source == .stated ? r : nil
+    static func statedOnly(_ reading: ConversationState.Reading?) -> ConversationState.Reading? {
+        reading?.source == .stated ? reading : nil
     }
 
     /// v6's input: v2's six exchanges, then the app's energy reading from before this message.
     static func classifierV6Input(_ messages: [JSONValue], energy: ConversationState.Reading?) -> String {
         classifierV2Input(messages) + "\n\n" + energyLine(energy)
     }
-    static func energyLine(_ r: ConversationState.Reading?) -> String {
-        guard let r else { return "Their energy from earlier in the conversation (the app's reading, already aged): unknown." }
-        let how = r.source == .stated ? "they said so" : "inferred"
-        return "Their energy from earlier in the conversation (the app's reading, already aged): \(r.value) (\(how), \(r.age) message\(r.age == 1 ? "" : "s") ago)."
+    static func energyLine(_ reading: ConversationState.Reading?) -> String {
+        guard let reading else { return "Their energy from earlier in the conversation (the app's reading, already aged): unknown." }
+        let how = reading.source == .stated ? "they said so" : "inferred"
+        return "Their energy from earlier in the conversation (the app's reading, already aged): \(reading.value) (\(how), \(reading.age) message\(reading.age == 1 ? "" : "s") ago)."
     }
 
     /// Revised directions, second version (round 25): the low-energy direction no longer assumes a subject.
@@ -289,37 +289,37 @@ enum ExperimentalAssessment {
         var readings: [String: ConversationState.Reading] = [:]
 
         func aged() -> Extra {
-            var e = self
-            e.readings = readings.compactMapValues { r in
-                var r = r; r.age += 1
-                return r.age > ConversationState.lasts(r.source) ? nil : r
+            var agedExtra = self
+            agedExtra.readings = readings.compactMapValues { reading in
+                var agedReading = reading; agedReading.age += 1
+                return agedReading.age > ConversationState.lasts(agedReading.source) ? nil : agedReading
             }
-            return e
+            return agedExtra
         }
 
-        func updated(assessment json: String?) -> Extra {
-            let a = json.flatMap { try? JSONValue.parse(Data($0.utf8)) }?.object ?? [:]
-            var e = self
+        func updated(assessment assessmentJSON: String?) -> Extra {
+            let assessmentFields = assessmentJSON.flatMap { try? JSONValue.parse(Data($0.utf8)) }?.object ?? [:]
+            var updatedExtra = self
             for key in dimensions {
-                let value = a[key]?.string?.lowercased(), basis = a[key + "_basis"]?.string?.lowercased()
+                let value = assessmentFields[key]?.string?.lowercased(), basis = assessmentFields[key + "_basis"]?.string?.lowercased()
                 guard let value, let source = basis.flatMap(ConversationState.Source.init(rawValue:)) else { continue }
-                if value == "unknown" { e.readings[key] = nil; continue }
+                if value == "unknown" { updatedExtra.readings[key] = nil; continue }
                 guard levels[key]?.contains(value) == true else { continue }
                 if source == .inferred, let current = readings[key], current.source == .inferred, current.value == value { continue }
-                e.readings[key] = ConversationState.Reading(value: value, source: source)
+                updatedExtra.readings[key] = ConversationState.Reading(value: value, source: source)
             }
-            return e
+            return updatedExtra
         }
 
         /// The note sent with a message: the app's reading with these added.
         func note(with state: ConversationState) -> String {
-            var o = (try? JSONValue.parse(Data(state.forModel.utf8)))?.object ?? [:]
+            var noteFields = (try? JSONValue.parse(Data(state.forModel.utf8)))?.object ?? [:]
             for key in dimensions {
-                let r = readings[key]
-                o[key] = .string(r?.value ?? "unknown")
-                if let r { o[key + "_basis"] = .string(r.source.rawValue); o[key + "_messages_ago"] = .number(Double(r.age)) }
+                let reading = readings[key]
+                noteFields[key] = .string(reading?.value ?? "unknown")
+                if let reading { noteFields[key + "_basis"] = .string(reading.source.rawValue); noteFields[key + "_messages_ago"] = .number(Double(reading.age)) }
             }
-            let json = (try? JSONValue.object(o).encoded()).map { String(decoding: $0, as: UTF8.self) } ?? state.forModel
+            let json = (try? JSONValue.object(noteFields).encoded()).map { String(decoding: $0, as: UTF8.self) } ?? state.forModel
             return "Your previous reading of the conversation (messages_ago: how many of their messages back the evidence came): " + json
         }
     }

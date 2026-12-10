@@ -23,9 +23,9 @@ public enum ConversationThreads {
             .sorted { $0.updatedAt > $1.updatedAt }
     }
 
-    static func isDormant(_ f: Fact, now: Date) -> Bool {
-        if now.timeIntervalSince(max(f.updatedAt, f.lastSeen)) > quietFor { return true }
-        if let day = f.metadata?.occurredAt, now.timeIntervalSince(day) > pastFor { return true }
+    static func isDormant(_ fact: Fact, now: Date) -> Bool {
+        if now.timeIntervalSince(max(fact.updatedAt, fact.lastSeen)) > quietFor { return true }
+        if let day = fact.metadata?.occurredAt, now.timeIntervalSince(day) > pastFor { return true }
         return false
     }
 
@@ -33,36 +33,36 @@ public enum ConversationThreads {
     /// new is saved, but settling still applies (it only closes what is there). Returns the ids
     /// of the threads saved.
     @discardableResult
-    public static func record(_ result: WrapUpResult, in store: inout AboutYouStore, open asked: [Fact], at: Date = Date()) -> [UUID] {
+    public static func record(_ result: WrapUpResult, in store: inout AboutYouStore, open asked: [Fact], at date: Date = Date()) -> [UUID] {
         // Settled: only threads that were offered to it, matched by their short id
-        for s in result.settled {
-            guard let f = asked.first(where: { AboutYouStore.shortID($0) == s.ref.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[] ")) }),
-                  let i = store.facts.firstIndex(where: { $0.id == f.id }) else { continue }
-            var m = store.facts[i].metadata ?? MemoryMetadata()
+        for settledThread in result.settled {
+            guard let settledFact = asked.first(where: { AboutYouStore.shortID($0) == settledThread.threadID.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[] ")) }),
+                  let factIndex = store.facts.firstIndex(where: { $0.id == settledFact.id }) else { continue }
+            var settledMetadata = store.facts[factIndex].metadata ?? MemoryMetadata()
             // Resolved: kept as history of what happened; superseded: replaced by events
-            m.state = s.status == .resolved ? .historical : .superseded
-            store.facts[i].metadata = m
-            store.facts[i].updatedAt = at
+            settledMetadata.state = settledThread.status == .resolved ? .historical : .superseded
+            store.facts[factIndex].metadata = settledMetadata
+            store.facts[factIndex].updatedAt = date
         }
         var saved: [UUID] = []
-        let stillOpen = current(store, now: at)
-        for t in result.openThreads {
+        let stillOpen = current(store, now: date)
+        for openThread in result.openThreads {
             // Already open in other words (a later wrap-up of the same conversation, or an earlier
             // one): seen again, not added twice
-            if let same = stillOpen.first(where: { AboutYouStore.likeness($0.text, t.text) >= 0.6 }),
-               let i = store.facts.firstIndex(where: { $0.id == same.id }) {
-                store.facts[i].lastSeen = at
+            if let same = stillOpen.first(where: { AboutYouStore.likeness($0.text, openThread.text) >= 0.6 }),
+               let factIndex = store.facts.firstIndex(where: { $0.id == same.id }) {
+                store.facts[factIndex].lastSeen = date
                 continue
             }
-            var m = MemoryMetadata()
-            m.subject = .user
-            m.kinds = ["prospective"]
-            m.evidence = .observed
-            m.state = .unresolved
-            m.occurredAt = t.day.flatMap(Day.date)
-            guard let f = store.note(t.text, category: .aboutYou, metadata: m, at: at) else { continue }
-            store.setTags(f.id, [tag], at: at)
-            saved.append(f.id)
+            var threadMetadata = MemoryMetadata()
+            threadMetadata.subject = .user
+            threadMetadata.kinds = ["prospective"]
+            threadMetadata.evidence = .observed
+            threadMetadata.state = .unresolved
+            threadMetadata.occurredAt = openThread.day.flatMap(Day.date)
+            guard let threadFact = store.note(openThread.text, category: .aboutYou, metadata: threadMetadata, at: date) else { continue }
+            store.setTags(threadFact.id, [tag], at: date)
+            saved.append(threadFact.id)
         }
         return saved
     }

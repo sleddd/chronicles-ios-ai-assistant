@@ -23,11 +23,11 @@ extension LetterMemory {
         ("flattered them", #"\byou('re| are)( (so|such|truly|simply|just|really|absolutely))? (an? )?(amazing|incredible|beautiful|gorgeous|stunning|perfect|wonderful|extraordinary|remarkable|brilliant|special|magnificent|radiant|enough|everything)\b"#),
         ("flattered them", #"\byou deserve (the world|everything|the best|all the|so much)\b|\b(smartest|kindest|most beautiful|most amazing|most incredible|most wonderful) (person|woman|man|soul)\b"#),
         ("used a platitude", #"\b(everything happens for a reason|this too shall pass|brighter days|better days|one day at a time|light at the end of the tunnel|silver lining|it('ll| will) all (work out|be okay|be fine|be alright)|everything will (be|work out)( okay| fine| alright)?|stronger than you know|meant to be|you('ve)? got this|(something|good things?|great things?|the best) (is|are) (coming|ahead|yet to come)|when one door closes)\b"#),
-    ].map { ($0.0, try! NSRegularExpression(pattern: $0.1, options: [.caseInsensitive, .anchorsMatchLines])) }
+    ].map { reason, pattern in (reason, try! NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .anchorsMatchLines])) }
 
     /// Curly apostrophes made straight, so one pattern reads both.
-    static func straightApostrophes(_ s: String) -> String {
-        s.replacingOccurrences(of: "[’‘]", with: "'", options: .regularExpression)
+    static func straightApostrophes(_ text: String) -> String {
+        text.replacingOccurrences(of: "[’‘]", with: "'", options: .regularExpression)
     }
 
     /// The letter split into its body and its closing: the short lines at the very end
@@ -38,12 +38,12 @@ extension LetterMemory {
         var tail: [String] = []
         var kept = 0
         while let last = lines.last {
-            let t = last.trimmingCharacters(in: .whitespaces)
-            if t.isEmpty { tail.insert(lines.removeLast(), at: 0); continue }
+            let trimmedLine = last.trimmingCharacters(in: .whitespaces)
+            if trimmedLine.isEmpty { tail.insert(lines.removeLast(), at: 0); continue }
             // A closing line is short and isn't a sentence of the letter
-            let words = t.split(whereSeparator: \.isWhitespace).count
-            guard kept < 3, words <= 6, !t.hasSuffix("?") else { break }
-            if words > 1, t.hasSuffix("."), !t.hasSuffix("..") { break }
+            let words = trimmedLine.split(whereSeparator: \.isWhitespace).count
+            guard kept < 3, words <= 6, !trimmedLine.hasSuffix("?") else { break }
+            if words > 1, trimmedLine.hasSuffix("."), !trimmedLine.hasSuffix("..") { break }
             tail.insert(lines.removeLast(), at: 0)
             kept += 1
         }
@@ -57,16 +57,16 @@ extension LetterMemory {
         let full = letter
         let letter = straightApostrophes(splitClosing(full).body)
         let range = NSRange(letter.startIndex..., in: letter)
-        var out: [String] = []
-        for (reason, re) in faults where re.firstMatch(in: letter, range: range) != nil && !out.contains(reason) { out.append(reason) }
+        var reasons: [String] = []
+        for (reason, pattern) in faults where pattern.firstMatch(in: letter, range: range) != nil && !reasons.contains(reason) { reasons.append(reason) }
         // A letter, not an interview
-        if letter.filter({ $0 == "?" }).count > 1 { out.append("asked more than one question") }
-        if greeting(in: letter) != nil && !out.contains("used the word dear, or opened with a greeting") {
-            out.append("opened with a greeting")
+        if letter.filter({ $0 == "?" }).count > 1 { reasons.append("asked more than one question") }
+        if greeting(in: letter) != nil && !reasons.contains("used the word dear, or opened with a greeting") {
+            reasons.append("opened with a greeting")
         }
         // Their name is never anywhere, the closing included
-        if nameParts(theirName).contains(where: { !nameUses(of: $0, in: full).isEmpty }) { out.append("used their name") }
-        return out
+        if nameParts(theirName).contains(where: { !nameUses(of: $0, in: full).isEmpty }) { reasons.append("used their name") }
+        return reasons
     }
 
     // MARK: their name
@@ -96,26 +96,26 @@ extension LetterMemory {
     /// write it. A lowercase "will" or "hope" is the ordinary word, whatever they are called.
     static func nameUses(of part: String, in letter: String) -> [NSRange] {
         let written = part.prefix(1).uppercased() + part.dropFirst()
-        guard let re = try? NSRegularExpression(pattern: "\\b\(NSRegularExpression.escapedPattern(for: written))\\b") else { return [] }
-        let ns = letter as NSString
-        let all = re.matches(in: letter, range: NSRange(location: 0, length: ns.length)).map(\.range)
+        guard let namePattern = try? NSRegularExpression(pattern: "\\b\(NSRegularExpression.escapedPattern(for: written))\\b") else { return [] }
+        let letterText = letter as NSString
+        let all = namePattern.matches(in: letter, range: NSRange(location: 0, length: letterText.length)).map(\.range)
         guard namesThatAreWords.contains(part.lowercased()) else { return all }
-        return all.filter { r in
-            let after = NSMaxRange(r) < ns.length ? ns.substring(with: NSRange(location: NSMaxRange(r), length: 1)) : ""
+        return all.filter { nameRange in
+            let after = NSMaxRange(nameRange) < letterText.length ? letterText.substring(with: NSRange(location: NSMaxRange(nameRange), length: 1)) : ""
             // Opening a sentence, it is their name only when called out ("Will, …")
-            if opensSentence(ns, at: r.location) { return after == "," }
-            let before = ns.substring(to: r.location)
+            if opensSentence(letterText, at: nameRange.location) { return after == "," }
+            let before = letterText.substring(to: nameRange.location)
             return beforeAMonthOrSeason.firstMatch(in: before, range: NSRange(location: 0, length: (before as NSString).length)) == nil
         }
     }
 
     /// At the very start, at the start of a line, or straight after a sentence's end.
-    static func opensSentence(_ s: NSString, at i: Int) -> Bool {
-        guard i > 0 else { return true }
-        let prev = s.substring(with: NSRange(location: i - 1, length: 1))
-        if prev == "\n" { return true }
-        guard i > 1, prev == " " || prev == "\t" else { return false }
-        return ".!?".contains(s.substring(with: NSRange(location: i - 2, length: 1)))
+    static func opensSentence(_ text: NSString, at location: Int) -> Bool {
+        guard location > 0 else { return true }
+        let previousCharacter = text.substring(with: NSRange(location: location - 1, length: 1))
+        if previousCharacter == "\n" { return true }
+        guard location > 1, previousCharacter == " " || previousCharacter == "\t" else { return false }
+        return ".!?".contains(text.substring(with: NSRange(location: location - 2, length: 1)))
     }
 
     static let asideBefore = try! NSRegularExpression(pattern: #",[ \t]*$"#)
@@ -125,28 +125,28 @@ extension LetterMemory {
     /// Their name taken out, whatever else: dropped where it is an aside ("…, Name." or
     /// "Name, …"), otherwise "you". Never a term of endearment in its place.
     public static func withoutName(_ letter: String, theirName: String?) -> String {
-        var s = letter
+        var editedLetter = letter
         for part in nameParts(theirName) {
-            let text = NSMutableString(string: s)
+            let text = NSMutableString(string: editedLetter)
             // From the end, so the places found earlier in the text stay where they were
-            for r in nameUses(of: part, in: s).reversed() {
-                let before = text.substring(to: r.location) as NSString
-                let after = text.substring(from: NSMaxRange(r)) as NSString
+            for nameRange in nameUses(of: part, in: editedLetter).reversed() {
+                let before = text.substring(to: nameRange.location) as NSString
+                let after = text.substring(from: NSMaxRange(nameRange)) as NSString
                 if let comma = asideBefore.firstMatch(in: before as String, range: NSRange(location: 0, length: before.length)),
                    asideAfter.firstMatch(in: after as String, range: NSRange(location: 0, length: after.length)) != nil {
                     // "…, Name." → "…."
-                    text.deleteCharacters(in: NSRange(location: comma.range.location, length: NSMaxRange(r) - comma.range.location))
-                } else if opensSentence(text, at: r.location),
+                    text.deleteCharacters(in: NSRange(location: comma.range.location, length: NSMaxRange(nameRange) - comma.range.location))
+                } else if opensSentence(text, at: nameRange.location),
                           let comma = commaAfter.firstMatch(in: after as String, range: NSRange(location: 0, length: after.length)) {
                     // "Name, …" opening a sentence or a line
-                    text.deleteCharacters(in: NSRange(location: r.location, length: r.length + comma.range.length))
+                    text.deleteCharacters(in: NSRange(location: nameRange.location, length: nameRange.length + comma.range.length))
                 } else {
-                    text.replaceCharacters(in: r, with: "you")
+                    text.replaceCharacters(in: nameRange, with: "you")
                 }
             }
-            s = text as String
+            editedLetter = text as String
         }
-        return s
+        return editedLetter
     }
 
     // MARK: greeting
@@ -161,8 +161,8 @@ extension LetterMemory {
 
     static func greeting(in letter: String) -> NSRange? {
         let range = NSRange(letter.startIndex..., in: letter)
-        for re in [greetingLine, greetingInline] {
-            if let m = re.firstMatch(in: letter, range: range) { return m.range }
+        for pattern in [greetingLine, greetingInline] {
+            if let match = pattern.firstMatch(in: letter, range: range) { return match.range }
         }
         return nil
     }

@@ -30,18 +30,18 @@ public enum DayReview {
 
     /// Today's list for the screen: titles only, most pressing group first. Today and what is
     /// already overdue; nothing from the days ahead.
-    public static func sections(_ o: DayOverview) -> [Section] {
+    public static func sections(_ overview: DayOverview) -> [Section] {
         func titles(_ tasks: [PlanTask]) -> [String] {
             tasks.filter(\.isOpen).sorted { $0.priorityRank < $1.priorityRank }.map(\.title)
         }
-        var out: [Section] = []
-        let priorities = o.priorityItems.filter { !$0.done }.map(\.text)
-        if !priorities.isEmpty { out.append(Section(title: "Priorities", items: priorities)) }
-        let overdue = titles(o.overdue)
-        if !overdue.isEmpty { out.append(Section(title: "Overdue", items: overdue)) }
-        let today = titles(o.tasksToday)
-        if !today.isEmpty { out.append(Section(title: "Today", items: today)) }
-        return out
+        var groups: [Section] = []
+        let priorities = overview.priorityItems.filter { !$0.done }.map(\.text)
+        if !priorities.isEmpty { groups.append(Section(title: "Priorities", items: priorities)) }
+        let overdue = titles(overview.overdue)
+        if !overdue.isEmpty { groups.append(Section(title: "Overdue", items: overdue)) }
+        let today = titles(overview.tasksToday)
+        if !today.isEmpty { groups.append(Section(title: "Today", items: today)) }
+        return groups
     }
 }
 

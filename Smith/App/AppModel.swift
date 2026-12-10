@@ -23,7 +23,7 @@ final class AppModel {
     var pendingOlderImport: URL?
     var showChat = false
     /// What fills the main window under the tabs.
-    enum Page: Equatable { case home, today, goals, reminders, me, letters, settings }
+    enum Page: Equatable { case home, today, goals, reminders, aboutMe, letters, settings }
     var page: Page = .home { didSet { if page != .letters { lettersBoxOpen = false } } }
     /// The Letters page is showing the Letters box.
     var lettersBoxOpen = false
@@ -86,17 +86,17 @@ final class AppModel {
         // "Henry" was the old built-in name; an earlier clean-up missed some devices, so it
         // is cleared again once. A name they type in Settings after this stays.
         if !store.settings.lettersNameReset {
-            store.updateSettings { s in
-                if s.henry.name.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare("Henry") == .orderedSame { s.henry.name = "" }
-                s.lettersRenamed = true
-                s.lettersNameReset = true
+            store.updateSettings { settings in
+                if settings.henry.name.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare("Henry") == .orderedSame { settings.henry.name = "" }
+                settings.lettersRenamed = true
+                settings.lettersNameReset = true
             }
         }
         // Privacy is controlled from Chronicles now; Smith's old duplicates are cleared once
         if !store.settings.privacyFromChronicles {
-            store.updateSettings { s in
-                s.neverMentionTopics = []; s.privateBills = []; s.journalMode = .general
-                s.privacyFromChronicles = true
+            store.updateSettings { settings in
+                settings.neverMentionTopics = []; settings.privateBills = []; settings.journalMode = .general
+                settings.privacyFromChronicles = true
             }
         }
     }
@@ -104,27 +104,27 @@ final class AppModel {
     /// Where the weather is for. Chronicles' home city falls back to this
     /// device's location when Chronicles has none; a chosen city always wins.
     var weatherPlace: HomePlace? {
-        let s = store.settings
-        switch s.weatherSource {
-        case .city: return s.weatherCity ?? s.chroniclesHome
-        case .chronicles: return s.chroniclesHome
+        let settings = store.settings
+        switch settings.weatherSource {
+        case .city: return settings.weatherCity ?? settings.chroniclesHome
+        case .chronicles: return settings.chroniclesHome
         case .device: return nil
         }
     }
 
     /// Smith's voice: ElevenLabs when it's on with a key and a voice chosen, else Apple's.
     var smithSpeaker: VoiceIO.Speaker {
-        let s = store.settings
-        if s.useElevenLabs, let v = s.elevenSmithVoice, ElevenLabs.apiKey != nil { return .eleven(voice: v, model: s.elevenModel) }
-        return .apple(s.smithVoiceID)
+        let settings = store.settings
+        if settings.useElevenLabs, let voiceID = settings.elevenSmithVoice, ElevenLabs.apiKey != nil { return .eleven(voice: voiceID, model: settings.elevenModel) }
+        return .apple(settings.smithVoiceID)
     }
 
     /// The letters voice: letters aren't in a hurry, so the most expressive model.
     /// With no letters voice chosen, they're read in Smith's own voice.
     var henrySpeaker: VoiceIO.Speaker {
-        let s = store.settings
-        if s.useElevenLabs, let v = s.elevenHenryVoice ?? s.elevenSmithVoice, ElevenLabs.apiKey != nil { return .eleven(voice: v, model: .v4) }
-        return .apple(s.henryVoiceID ?? s.smithVoiceID)
+        let settings = store.settings
+        if settings.useElevenLabs, let voiceID = settings.elevenHenryVoice ?? settings.elevenSmithVoice, ElevenLabs.apiKey != nil { return .eleven(voice: voiceID, model: .v4) }
+        return .apple(settings.henryVoiceID ?? settings.smithVoiceID)
     }
 
     func applyVoiceSettings() {
@@ -132,6 +132,7 @@ final class AppModel {
         voice.rate = store.settings.speechRate
         voice.expression = store.settings.elevenExpression
         voice.pauseWait = VoiceIO.pause(store.settings.sendAfterPause)
+        voice.useHeadsetMicrophone = store.settings.useHeadsetMicrophone
         APIKeys.setPreferChronicles(store.settings.useChroniclesAIKey)
         UserDefaults.standard.set(store.settings.fahrenheit, forKey: "fahrenheit")
     }
@@ -201,11 +202,11 @@ final class AppModel {
 
     /// Sends what's in the box.
     func sendDraft() {
-        let t = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let message = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         draftFromVoice = false
-        guard !t.isEmpty else { return }
+        guard !message.isEmpty else { return }
         draft = ""
-        typed(t)
+        typed(message)
     }
 
     /// A conversation started by the wake word: after each reply Sam listens again by itself, so
@@ -249,9 +250,9 @@ final class AppModel {
     }
 
     private func heard(_ text: String) async {
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty else { brain.conversationMode = false; handsFree = false; return }
-        if Self.isGoodbye(t) {
+        let spoken = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !spoken.isEmpty else { brain.conversationMode = false; handsFree = false; return }
+        if Self.isGoodbye(spoken) {
             brain.conversationMode = false
             handsFree = false
             await brain.endConversation()
@@ -259,7 +260,7 @@ final class AppModel {
             return
         }
         showChat = true
-        await brain.send(t, spoken: true)
+        await brain.send(spoken, spoken: true)
         // The microphone doesn't open again by itself after his reply: it waits for the
         // mic button or the orb, so it is on only when they choose. Started with the wake word:
         // it does, so they can simply answer
@@ -267,11 +268,11 @@ final class AppModel {
         listenForReplyIfHandsFree()
     }
 
-    static func isGoodbye(_ t: String) -> Bool {
-        let s = t.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.whitespaces))
+    static func isGoodbye(_ text: String) -> Bool {
+        let phrase = text.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.whitespaces))
         // Only on its own: "I think that's all I ate today" mustn't end the conversation
         return ["that's all", "that is all", "that's all for now", "goodbye", "bye smith", "goodbye smith",
-                "thanks, that's all", "thank you, that's all", "thanks smith, that's all", "ok, that's all", "okay, that's all"].contains(s)
+                "thanks, that's all", "thank you, that's all", "thanks smith, that's all", "ok, that's all", "okay, that's all"].contains(phrase)
     }
 
     func typed(_ text: String) {
@@ -342,8 +343,8 @@ final class AppModel {
     func importFile(_ url: URL, allowOlder: Bool = false) {
         Task {
             do {
-                let r = try await Importer.importFile(url, into: store, allowOlder: allowOlder)
-                importMessage = "Imported: " + r.text
+                let receipt = try await Importer.importFile(url, into: store, allowOlder: allowOlder)
+                importMessage = "Imported: " + receipt.text
                 pendingOlderImport = nil
                 deleteSourceOffer = url
                 brain.refreshHeadline()
@@ -382,5 +383,27 @@ final class AppModel {
         do { try FileManager.default.removeItem(at: url); importMessage = "Deleted the export file." }
         catch { importMessage = "Couldn't delete it. You can remove it in Files or Finder." }
         deleteSourceOffer = nil
+    }
+}
+
+
+extension AppModel {
+    /// Wake word with the request in the same breath: "Hey Smith, what's on today?"
+    func typedSpoken(_ text: String) {
+        guard chronicles.isUnlocked else { return }
+        showChat = true
+        Task {
+            await brain.send(text, spoken: true)
+            listenForReplyIfHandsFree()
+        }
+    }
+}
+
+
+extension AppModel {
+    /// Text only, or spoken replies. Muting stops whatever is being said.
+    func setMuted(_ muted: Bool) {
+        store.updateSettings { settings in settings.muted = muted }
+        if muted { voice.stopSpeaking() }
     }
 }

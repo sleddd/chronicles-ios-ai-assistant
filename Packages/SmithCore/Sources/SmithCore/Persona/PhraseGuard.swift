@@ -59,7 +59,7 @@ public struct PhraseGuard: Sendable {
         // Longest first so "I'm here for you" wins over "I'm here", "hahaha" over "ha".
         self.ordered = phrases
             .sorted { $0.count > $1.count }
-            .compactMap { p in (try? NSRegularExpression(pattern: Self.pattern(for: p), options: [.caseInsensitive])).map { (p, $0) } }
+            .compactMap { phrase in (try? NSRegularExpression(pattern: Self.pattern(for: phrase), options: [.caseInsensitive])).map { (phrase, $0) } }
     }
 
     /// The banned phrases used in `text` (lower-cased, unique). Text in `code` spans is ignored.
@@ -67,7 +67,7 @@ public struct PhraseGuard: Sendable {
         let prose = Self.prose(of: text)
         let range = NSRange(prose.startIndex..., in: prose)
         var found: [String] = []
-        for (phrase, re) in ordered where re.firstMatch(in: prose, range: range) != nil {
+        for (phrase, regex) in ordered where regex.firstMatch(in: prose, range: range) != nil {
             let key = phrase.lowercased()
             if !found.contains(key) { found.append(key) }
         }
@@ -90,26 +90,26 @@ public struct PhraseGuard: Sendable {
     private static let clauseEnds = Set(".!?;:,—–\n".unicodeScalars.map { unichar($0.value) })
 
     private func removing(_ text: String, clause: Bool) -> String {
-        var s = text
-        for (_, re) in ordered {
+        var scrubbed = text
+        for (_, regex) in ordered {
             guard clause else {
-                s = re.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: "")
+                scrubbed = regex.stringByReplacingMatches(in: scrubbed, range: NSRange(scrubbed.startIndex..., in: scrubbed), withTemplate: "")
                 continue
             }
-            let ns = NSMutableString(string: s)
-            for m in re.matches(in: s, range: NSRange(location: 0, length: ns.length)).reversed() {
-                var start = m.range.location, end = m.range.location + m.range.length
-                while start > 0, !Self.clauseEnds.contains(ns.character(at: start - 1)) { start -= 1 }
-                while end < ns.length, !Self.clauseEnds.contains(ns.character(at: end)) { end += 1 }
-                ns.replaceCharacters(in: NSRange(location: start, length: end - start), with: "")
+            let mutableText = NSMutableString(string: scrubbed)
+            for match in regex.matches(in: scrubbed, range: NSRange(location: 0, length: mutableText.length)).reversed() {
+                var start = match.range.location, end = match.range.location + match.range.length
+                while start > 0, !Self.clauseEnds.contains(mutableText.character(at: start - 1)) { start -= 1 }
+                while end < mutableText.length, !Self.clauseEnds.contains(mutableText.character(at: end)) { end += 1 }
+                mutableText.replaceCharacters(in: NSRange(location: start, length: end - start), with: "")
             }
-            s = ns as String
+            scrubbed = mutableText as String
         }
-        return s
+        return scrubbed
     }
 
     private func tidy(_ text: String) -> String {
-        var s = text
+        var tidied = text
         let tidy: [(String, String)] = [
             (#"(?m)^[ \t]*[,;:—–-]+[ \t]*"#, ""),
             (#"([.!?])[ \t]*[,;:—–-]+[ \t]*"#, "$1 "),
@@ -123,10 +123,10 @@ public struct PhraseGuard: Sendable {
             (#"[ \t]{2,}"#, " "),
         ]
         for (pattern, template) in tidy {
-            s = s.replacingOccurrences(of: pattern, with: template, options: .regularExpression)
+            tidied = tidied.replacingOccurrences(of: pattern, with: template, options: .regularExpression)
         }
-        s = Self.capitalizeSentenceStarts(s)
-        return s.split(separator: "\n", omittingEmptySubsequences: false)
+        tidied = Self.capitalizeSentenceStarts(tidied)
+        return tidied.split(separator: "\n", omittingEmptySubsequences: false)
             .map { $0.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression) }
             .joined(separator: "\n")
             .replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
@@ -146,23 +146,23 @@ public struct PhraseGuard: Sendable {
         text.replacingOccurrences(of: "`[^`]*`", with: " ", options: .regularExpression)
     }
 
-    static func capitalizeSentenceStarts(_ s: String) -> String {
-        var out = ""
+    static func capitalizeSentenceStarts(_ text: String) -> String {
+        var capitalized = ""
         var capitalizeNext = true
         var previous: Character? = nil
-        for ch in s {
-            if capitalizeNext, ch.isLetter {
-                out.append(contentsOf: ch.uppercased())
+        for character in text {
+            if capitalizeNext, character.isLetter {
+                capitalized.append(contentsOf: character.uppercased())
                 capitalizeNext = false
             } else {
-                out.append(ch)
-                if ch.isLetter || ch.isNumber { capitalizeNext = false }
+                capitalized.append(character)
+                if character.isLetter || character.isNumber { capitalizeNext = false }
             }
-            if ch == "\n" { capitalizeNext = true }
-            if ch.isWhitespace, let p = previous, ".!?".contains(p) { capitalizeNext = true }
-            previous = ch
+            if character == "\n" { capitalizeNext = true }
+            if character.isWhitespace, let previousCharacter = previous, ".!?".contains(previousCharacter) { capitalizeNext = true }
+            previous = character
         }
-        return out
+        return capitalized
     }
 }
 
@@ -190,14 +190,14 @@ public enum Asterisks {
 
     /// Each *…* in the text: cues replaced by `cue(inner)`, emphasis by `emphasis(inner)`.
     public static func map(_ text: String, cue: (String) -> String, emphasis: (String) -> String) -> String {
-        let ns = text as NSString
-        var out = "", last = 0
-        for m in pair.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
-            out += ns.substring(with: NSRange(location: last, length: m.range.location - last))
-            let inner = ns.substring(with: m.range(at: 1))
-            out += isCue(inner) ? cue(inner) : emphasis(inner)
-            last = m.range.location + m.range.length
+        let nsText = text as NSString
+        var mapped = "", last = 0
+        for match in pair.matches(in: text, range: NSRange(location: 0, length: nsText.length)) {
+            mapped += nsText.substring(with: NSRange(location: last, length: match.range.location - last))
+            let inner = nsText.substring(with: match.range(at: 1))
+            mapped += isCue(inner) ? cue(inner) : emphasis(inner)
+            last = match.range.location + match.range.length
         }
-        return out + ns.substring(from: last)
+        return mapped + nsText.substring(from: last)
     }
 }

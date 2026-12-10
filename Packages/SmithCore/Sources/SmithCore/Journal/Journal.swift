@@ -74,27 +74,27 @@ public enum JournalVaultBuilder {
     /// get no tone, themes or summary line.
     public static func records(for entries: [TransientJournalEntry], existing: [String: JournalRecord],
                                neverMention: Set<String>, summarizer: JournalSummarizer) async -> [JournalRecord] {
-        var out: [JournalRecord] = []
-        for e in entries {
-            let fp = JournalRecord.fingerprint(of: e.text)
-            let excluded = !neverMention.isDisjoint(with: e.topicIDs)
-            if var old = existing[e.id], old.fingerprint == fp {
-                old.day = e.day; old.topicIDs = e.topicIDs; old.tags = e.tags.isEmpty ? nil : e.tags
-                if excluded { old.tone = nil; old.themes = []; old.summaryLine = nil }
-                out.append(old)
+        var records: [JournalRecord] = []
+        for entry in entries {
+            let fingerprint = JournalRecord.fingerprint(of: entry.text)
+            let excluded = !neverMention.isDisjoint(with: entry.topicIDs)
+            if var existingRecord = existing[entry.id], existingRecord.fingerprint == fingerprint {
+                existingRecord.day = entry.day; existingRecord.topicIDs = entry.topicIDs; existingRecord.tags = entry.tags.isEmpty ? nil : entry.tags
+                if excluded { existingRecord.tone = nil; existingRecord.themes = []; existingRecord.summaryLine = nil }
+                records.append(existingRecord)
                 continue
             }
-            var r = JournalRecord(id: e.id, day: e.day, topicIDs: e.topicIDs, fingerprint: fp)
-            r.tags = e.tags.isEmpty ? nil : e.tags
-            if !excluded, !e.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-               let s = await summarizer.summarize(e.text) {
-                r.tone = s.tone
-                r.themes = Array(s.themes.prefix(3))
-                r.summaryLine = s.line
+            var record = JournalRecord(id: entry.id, day: entry.day, topicIDs: entry.topicIDs, fingerprint: fingerprint)
+            record.tags = entry.tags.isEmpty ? nil : entry.tags
+            if !excluded, !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               let summary = await summarizer.summarize(entry.text) {
+                record.tone = summary.tone
+                record.themes = Array(summary.themes.prefix(3))
+                record.summaryLine = summary.line
             }
-            out.append(r)
+            records.append(record)
         }
-        return out
+        return records
     }
 }
 
@@ -118,12 +118,12 @@ public struct JournalDigest: Equatable, Sendable {
         switch mode {
         case .off: return nil
         case .countsOnly, .general:
-            var s = "Journal: \(entriesThisWeek) \(entriesThisWeek == 1 ? "entry" : "entries") in the last 7 days"
-            if let lastWritten { s += ", last one \(Day.relative(lastWritten, today: today))" }
-            guard mode == .general else { return s + "." }
-            if let tone { s += "; overall tone: \(tone.rawValue)" }
-            if !themes.isEmpty { s += "; themes: \(themes.map(\.rawValue).joined(separator: ", "))" }
-            return s + "."
+            var digestText = "Journal: \(entriesThisWeek) \(entriesThisWeek == 1 ? "entry" : "entries") in the last 7 days"
+            if let lastWritten { digestText += ", last one \(Day.relative(lastWritten, today: today))" }
+            guard mode == .general else { return digestText + "." }
+            if let tone { digestText += "; overall tone: \(tone.rawValue)" }
+            if !themes.isEmpty { digestText += "; themes: \(themes.map(\.rawValue).joined(separator: ", "))" }
+            return digestText + "."
         }
     }
 
@@ -134,8 +134,8 @@ public struct JournalDigest: Equatable, Sendable {
         let usable = week.filter { neverMention.isDisjoint(with: $0.topicIDs) }
         let tones = usable.compactMap(\.tone)
         var counts: [JournalTheme: Int] = [:]
-        for t in usable.flatMap(\.themes) { counts[t, default: 0] += 1 }
-        let themes = counts.sorted { ($0.value, $1.key.rawValue) > ($1.value, $0.key.rawValue) }.prefix(3).map(\.key)
+        for theme in usable.flatMap(\.themes) { counts[theme, default: 0] += 1 }
+        let themes = counts.sorted { first, second in (first.value, second.key.rawValue) > (second.value, first.key.rawValue) }.prefix(3).map(\.key)
         return JournalDigest(entriesThisWeek: week.count, lastWritten: records.map(\.day).filter { $0 <= today }.max(),
                              tone: overallTone(tones), themes: themes)
     }
@@ -155,13 +155,13 @@ public struct JournalDigest: Equatable, Sendable {
     public static func heavyWeeks(_ records: [JournalRecord], today: String, neverMention: Set<String>) -> Int {
         let most = 8
         var tones = [[JournalTone]](repeating: [], count: most)
-        for r in records where r.day <= today && neverMention.isDisjoint(with: r.topicIDs) {
-            guard let tone = r.tone else { continue }
-            let week = Day.daysBetween(r.day, today) / 7
+        for record in records where record.day <= today && neverMention.isDisjoint(with: record.topicIDs) {
+            guard let tone = record.tone else { continue }
+            let week = Day.daysBetween(record.day, today) / 7
             if week < most { tones[week].append(tone) }
         }
-        var n = 0
-        while n < most, overallTone(tones[n]) == .heavy { n += 1 }
-        return n
+        var heavyCount = 0
+        while heavyCount < most, overallTone(tones[heavyCount]) == .heavy { heavyCount += 1 }
+        return heavyCount
     }
 }

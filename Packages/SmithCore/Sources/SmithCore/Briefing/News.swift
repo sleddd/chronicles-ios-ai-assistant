@@ -53,7 +53,7 @@ public enum NewsFeeds {
         init(source: String) { self.source = source }
 
         private static let dates: [DateFormatter] = ["EEE, dd MMM yyyy HH:mm:ss zzz", "EEE, dd MMM yyyy HH:mm:ss Z"].map {
-            let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = $0; return f
+            let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX"); formatter.dateFormat = $0; return formatter
         }
 
         func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?, qualifiedName: String?, attributes: [String: String] = [:]) {
@@ -87,20 +87,20 @@ public enum NewsFeeds {
         // Not days-old stories when today's are there
         let recent = list.filter { ($0.published.map { now.timeIntervalSince($0) } ?? 0) < 36 * 3600 }
         if recent.count >= 5 { list = recent }
-        if let q = query?.lowercased(), !q.trimmingCharacters(in: .whitespaces).isEmpty {
-            let words = q.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init).filter { $0.count > 1 }
-            list = list.filter { i in
-                let hay = (i.title + " " + i.summary).lowercased()
-                return words.contains { hay.contains($0) }
+        if let loweredQuery = query?.lowercased(), !loweredQuery.trimmingCharacters(in: .whitespaces).isEmpty {
+            let words = loweredQuery.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init).filter { $0.count > 1 }
+            list = list.filter { item in
+                let searchText = (item.title + " " + item.summary).lowercased()
+                return words.contains { searchText.contains($0) }
             }
-            if list.isEmpty { return "No \(topic) headline mentions \"\(q)\" right now." }
+            if list.isEmpty { return "No \(topic) headline mentions \"\(loweredQuery)\" right now." }
         }
         guard !list.isEmpty else { return "No \(topic) headlines came back." }
-        let rel = RelativeDateTimeFormatter()
-        rel.unitsStyle = .short
-        return "\(topic.prefix(1).uppercased() + topic.dropFirst()) headlines:\n" + list.prefix(limit).map { i in
-            let when = i.published.map { " (\(i.source), \(rel.localizedString(for: $0, relativeTo: now)))" } ?? " (\(i.source))"
-            return "- \(i.title)\(when)" + (i.summary.isEmpty ? "" : ": \(i.summary)")
+        let relativeFormatter = RelativeDateTimeFormatter()
+        relativeFormatter.unitsStyle = .short
+        return "\(topic.prefix(1).uppercased() + topic.dropFirst()) headlines:\n" + list.prefix(limit).map { item in
+            let when = item.published.map { " (\(item.source), \(relativeFormatter.localizedString(for: $0, relativeTo: now)))" } ?? " (\(item.source))"
+            return "- \(item.title)\(when)" + (item.summary.isEmpty ? "" : ": \(item.summary)")
         }.joined(separator: "\n")
     }
 
@@ -119,10 +119,10 @@ public enum NewsFeeds {
             for feed in feeds {
                 group.addTask {
                     if let kept = await cache.get(feed.url, now: now) { return kept }
-                    var req = URLRequest(url: feed.url, timeoutInterval: 10)
-                    req.setValue("Smith", forHTTPHeaderField: "User-Agent")
-                    guard let (data, resp) = try? await URLSession.shared.data(for: req),
-                          (resp as? HTTPURLResponse)?.statusCode == 200 else { return [] }
+                    var request = URLRequest(url: feed.url, timeoutInterval: 10)
+                    request.setValue("Smith", forHTTPHeaderField: "User-Agent")
+                    guard let (data, response) = try? await URLSession.shared.data(for: request),
+                          (response as? HTTPURLResponse)?.statusCode == 200 else { return [] }
                     let items = parse(data, source: feed.source)
                     if !items.isEmpty { await cache.put(feed.url, items, now: now) }
                     return items
@@ -159,7 +159,7 @@ public struct NewsTool: LocalTool {
         ], "additionalProperties": false]
     }
     public func run(_ input: JSONValue) async throws -> String {
-        let topic = input["topic"]?.string.flatMap { t in NewsFeeds.topics.contains { $0.name == t } ? t : nil } ?? "top"
+        let topic = input["topic"]?.string.flatMap { askedTopic in NewsFeeds.topics.contains { $0.name == askedTopic } ? askedTopic : nil } ?? "top"
         let items = await fetch(topic)
         guard !items.isEmpty else { return "The news feeds couldn't be reached just now." }
         return NewsFeeds.text(items, topic: topic == "formula1" ? "Formula 1" : topic == "us" ? "US" : topic, now: now(), query: input["query"]?.string)

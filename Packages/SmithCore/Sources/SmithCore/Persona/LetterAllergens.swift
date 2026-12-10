@@ -11,12 +11,12 @@ extension LetterMemory {
     /// follows "to" or "of" ("allergic to latex"), and what stands just before "allergy".
     /// A line that is only the thing itself ("Eggs") is taken whole.
     public static func allergenWords(_ written: [String]) -> [String] {
-        var out: [String] = []
-        func add(_ w: String) {
+        var foundAllergens: [String] = []
+        func add(_ word: String) {
             // "eggs" → "egg" (short words too, which `stem` leaves alone)
-            let s = w.count > 3 && w.hasSuffix("s") && !w.hasSuffix("ss") && !w.hasSuffix("us") ? String(w.dropLast()) : w
-            out.append(s)
-            if let key = allergenAlias[s] ?? allergenAlias[w] { out += allergenFoods[key] ?? [] }
+            let singular = word.count > 3 && word.hasSuffix("s") && !word.hasSuffix("ss") && !word.hasSuffix("us") ? String(word.dropLast()) : word
+            foundAllergens.append(singular)
+            if let key = allergenAlias[singular] ?? allergenAlias[word] { foundAllergens += allergenFoods[key] ?? [] }
         }
         for line in written {
             let lower = straightApostrophes(line.lowercased())
@@ -25,31 +25,31 @@ extension LetterMemory {
             for clause in lower.split(whereSeparator: { ".;:!?()".contains($0) }) {
                 let words = clause.split(whereSeparator: { !$0.isLetter && $0 != "-" }).map(String.init)
                 guard isSentence else { words.filter { !allergyFiller.contains($0) }.forEach(add); continue }
-                for (i, w) in words.enumerated() {
-                    let single = w.count > 3 && w.hasSuffix("s") && !w.hasSuffix("ss") ? String(w.dropLast()) : w
-                    if allergenAlias[single] != nil || allergenAlias[w] != nil || knownFoods.contains(single) || knownFoods.contains(w) {
-                        add(w)
-                    } else if w == "to" || w == "of", i > 0, allergyLeadIns.contains(words[i - 1]) {
+                for (wordIndex, word) in words.enumerated() {
+                    let single = word.count > 3 && word.hasSuffix("s") && !word.hasSuffix("ss") ? String(word.dropLast()) : word
+                    if allergenAlias[single] != nil || allergenAlias[word] != nil || knownFoods.contains(single) || knownFoods.contains(word) {
+                        add(word)
+                    } else if word == "to" || word == "of", wordIndex > 0, allergyLeadIns.contains(words[wordIndex - 1]) {
                         // The list that follows: "to eggs, coffee and latex"
-                        for next in words[(i + 1)...] {
+                        for next in words[(wordIndex + 1)...] {
                             if clauseEnders.contains(next) { break }
                             if !allergyFiller.contains(next) { add(next) }
                         }
-                    } else if allergyNouns.contains(w), i > 0, !allergyFiller.contains(words[i - 1]), !clauseEnders.contains(words[i - 1]) {
+                    } else if allergyNouns.contains(word), wordIndex > 0, !allergyFiller.contains(words[wordIndex - 1]), !clauseEnders.contains(words[wordIndex - 1]) {
                         // "a latex allergy"
-                        add(words[i - 1])
+                        add(words[wordIndex - 1])
                     }
                 }
             }
         }
         var seen = Set<String>()
-        return out.filter { $0.count >= 3 && seen.insert($0).inserted }
+        return foundAllergens.filter { $0.count >= 3 && seen.insert($0).inserted }
     }
 
     /// Foods from the list in a letter, as written.
     public static func allergens(in letter: String, words: [String]) -> [String] {
-        words.filter { w in
-            letter.range(of: "\\b\(NSRegularExpression.escapedPattern(for: w))(s|es)?\\b", options: [.regularExpression, .caseInsensitive]) != nil
+        words.filter { allergen in
+            letter.range(of: "\\b\(NSRegularExpression.escapedPattern(for: allergen))(s|es)?\\b", options: [.regularExpression, .caseInsensitive]) != nil
         }
     }
 

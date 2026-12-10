@@ -46,31 +46,31 @@ public enum JournalSearch {
 
     /// Whether an entry answers the query: every word somewhere in its text, topic or tags
     /// (case and accents aside), within the days asked for, in the topic asked for.
-    public static func matches(_ q: JournalQuery, day: String, topic: String, tags: [String], text: String) -> Bool {
-        if let f = q.from, day < f { return false }
-        if let t = q.to, day > t { return false }
-        if let want = q.topic?.trimmingCharacters(in: .whitespaces), !want.isEmpty,
+    public static func matches(_ query: JournalQuery, day: String, topic: String, tags: [String], text: String) -> Bool {
+        if let fromDay = query.from, day < fromDay { return false }
+        if let toDay = query.to, day > toDay { return false }
+        if let want = query.topic?.trimmingCharacters(in: .whitespaces), !want.isEmpty,
            topic.compare(want, options: [.caseInsensitive, .diacriticInsensitive]) != .orderedSame { return false }
         let haystack = text + "\n" + topic + "\n" + tags.joined(separator: "\n")
-        return q.words.allSatisfy { haystack.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+        return query.words.allSatisfy { haystack.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
     }
 
     /// The hits as the model reads them, newest first, each cut to a sane length.
     public static func text(_ hits: [JournalHit], query: JournalQuery, total: Int) -> String {
         guard !hits.isEmpty else { return "No journal entries match." }
-        var out = total > hits.count
+        var hitsText = total > hits.count
             ? "\(total) entries match; the newest \(hits.count):\n" : "\(hits.count) \(hits.count == 1 ? "entry matches" : "entries match"):\n"
         var used = 0
-        for h in hits {
-            var head = "\n— \(h.day) · \(h.topic)"
-            if !h.tags.isEmpty { head += " · tags: " + h.tags.joined(separator: ", ") }
-            var body = h.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        for hit in hits {
+            var head = "\n— \(hit.day) · \(hit.topic)"
+            if !hit.tags.isEmpty { head += " · tags: " + hit.tags.joined(separator: ", ") }
+            var body = hit.text.trimmingCharacters(in: .whitespacesAndNewlines)
             if body.count > maxEntryText { body = String(body.prefix(maxEntryText)) + " […the entry goes on]" }
-            if used + body.count > maxTotalText { out += "\n(More entries matched; ask for fewer, or a narrower stretch of days.)"; break }
+            if used + body.count > maxTotalText { hitsText += "\n(More entries matched; ask for fewer, or a narrower stretch of days.)"; break }
             used += body.count
-            out += head + "\n" + body + "\n"
+            hitsText += head + "\n" + body + "\n"
         }
-        return out
+        return hitsText
     }
 }
 
@@ -95,12 +95,12 @@ public struct SearchJournalTool: LocalTool {
         ], "additionalProperties": false]
     }
     public func run(_ input: JSONValue) async throws -> String {
-        let q = JournalQuery(words: JournalQuery.words(input["query"]?.string),
+        let query = JournalQuery(words: JournalQuery.words(input["query"]?.string),
                              from: input["from"]?.string.flatMap { Day.isValid($0) ? $0 : nil },
                              to: input["to"]?.string.flatMap { Day.isValid($0) ? $0 : nil },
                              topic: input["topic"]?.string,
                              limit: input["limit"]?.int ?? JournalQuery.defaultLimit)
-        guard let r = await search(q) else { return "Smith is locked; the journal can be read once it's unlocked." }
-        return JournalSearch.text(r.hits, query: q, total: r.total)
+        guard let found = await search(query) else { return "Smith is locked; the journal can be read once it's unlocked." }
+        return JournalSearch.text(found.hits, query: query, total: found.total)
     }
 }

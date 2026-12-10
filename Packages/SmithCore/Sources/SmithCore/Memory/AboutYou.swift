@@ -41,17 +41,17 @@ public struct Fact: Codable, Equatable, Sendable, Identifiable {
     /// The tags it carries: its own, or for a note from before tags, one from its kind and section.
     public var allTags: [String] {
         if let tags, !tags.isEmpty { return tags }
-        var out: [String] = []
-        if let t = MemoryTags.from(category) { out.append(t) }
-        if let s = section, !s.isEmpty { out = EntryTags.adding(s.lowercased(), to: out) }
-        return out
+        var derivedTags: [String] = []
+        if let categoryTag = MemoryTags.from(category) { derivedTags.append(categoryTag) }
+        if let ownSection = section, !ownSection.isEmpty { derivedTags = EntryTags.adding(ownSection.lowercased(), to: derivedTags) }
+        return derivedTags
     }
 
     public func tagged(_ tag: String) -> Bool { allTags.contains { EntryTags.same($0, tag) } }
 
-    public init(id: UUID = UUID(), text: String, category: Category, source: Source, confirmed: Bool, at: Date = Date()) {
+    public init(id: UUID = UUID(), text: String, category: Category, source: Source, confirmed: Bool, at date: Date = Date()) {
         self.id = id; self.text = text; self.category = category; self.source = source; self.confirmed = confirmed
-        self.createdAt = at; self.updatedAt = at; self.lastSeen = at
+        self.createdAt = date; self.updatedAt = date; self.lastSeen = date
     }
 
     public var sourceLabel: String {
@@ -68,7 +68,7 @@ public struct DontLearn: Codable, Equatable, Sendable, Identifiable {
     public var id: UUID
     public var marker: String
     public var createdAt: Date
-    public init(id: UUID = UUID(), marker: String, at: Date = Date()) { self.id = id; self.marker = marker; self.createdAt = at }
+    public init(id: UUID = UUID(), marker: String, at date: Date = Date()) { self.id = id; self.marker = marker; self.createdAt = date }
 }
 
 /// Deleted records are kept as small markers so a delete syncs and doesn't come back.
@@ -99,11 +99,11 @@ public struct AboutYouStore: Codable, Equatable, Sendable {
     public static let maxInContext = 40
 
     /// A disappearance from Chronicles is a deletion observed by this device.
-    public mutating func applySyncedFacts(_ incoming: [Fact], at: Date = Date()) {
+    public mutating func applySyncedFacts(_ incoming: [Fact], at date: Date = Date()) {
         let retained = Set(incoming.map(\.id))
         let marked = Set(tombstones.map(\.id))
         for fact in facts where !retained.contains(fact.id) && !marked.contains(fact.id) {
-            tombstones.append(Tombstone(id: fact.id, deletedAt: at))
+            tombstones.append(Tombstone(id: fact.id, deletedAt: date))
         }
         // A later explicit restore from another device supersedes the local deletion marker.
         tombstones.removeAll { marker in
@@ -115,64 +115,64 @@ public struct AboutYouStore: Codable, Equatable, Sendable {
     // MARK: changes the person makes
 
     @discardableResult
-    public mutating func remember(_ text: String, category: Fact.Category, section: String? = nil, metadata: MemoryMetadata? = nil, at: Date = Date()) -> Fact {
-        var f = Fact(text: text, category: category, source: .saidInChat, confirmed: true, at: at)
-        f.section = section
-        f.metadata = metadata
-        facts.append(f)
-        return f
+    public mutating func remember(_ text: String, category: Fact.Category, section: String? = nil, metadata: MemoryMetadata? = nil, at date: Date = Date()) -> Fact {
+        var fact = Fact(text: text, category: category, source: .saidInChat, confirmed: true, at: date)
+        fact.section = section
+        fact.metadata = metadata
+        facts.append(fact)
+        return fact
     }
 
-    public mutating func add(_ text: String, category: Fact.Category, at: Date = Date()) {
-        facts.append(Fact(text: text, category: category, source: .addedByYou, confirmed: true, at: at))
+    public mutating func add(_ text: String, category: Fact.Category, at date: Date = Date()) {
+        facts.append(Fact(text: text, category: category, source: .addedByYou, confirmed: true, at: date))
     }
 
     /// An edit makes the fact confirmed and the person's wording the truth.
-    public mutating func edit(_ id: UUID, text: String, category: Fact.Category? = nil, at: Date = Date()) {
-        guard let i = facts.firstIndex(where: { $0.id == id }) else { return }
-        preserveRevision(at: i, revisedAt: at)
-        facts[i].text = text
-        if let category { facts[i].category = category }
-        facts[i].source = .editedByYou
-        facts[i].confirmed = true
-        if facts[i].metadata == nil { facts[i].metadata = MemoryMetadata() }
-        facts[i].metadata?.evidence = .explicit
-        facts[i].updatedAt = at
+    public mutating func edit(_ id: UUID, text: String, category: Fact.Category? = nil, at date: Date = Date()) {
+        guard let factIndex = facts.firstIndex(where: { $0.id == id }) else { return }
+        preserveRevision(at: factIndex, revisedAt: date)
+        facts[factIndex].text = text
+        if let category { facts[factIndex].category = category }
+        facts[factIndex].source = .editedByYou
+        facts[factIndex].confirmed = true
+        if facts[factIndex].metadata == nil { facts[factIndex].metadata = MemoryMetadata() }
+        facts[factIndex].metadata?.evidence = .explicit
+        facts[factIndex].updatedAt = date
     }
 
     /// Deletes a fact (on every device). Returns it for Undo.
     @discardableResult
-    public mutating func delete(_ id: UUID, at: Date = Date()) -> Fact? {
-        guard let i = facts.firstIndex(where: { $0.id == id }) else { return nil }
-        let removed = facts.remove(at: i)
-        tombstones.append(Tombstone(id: id, deletedAt: at))
+    public mutating func delete(_ id: UUID, at date: Date = Date()) -> Fact? {
+        guard let factIndex = facts.firstIndex(where: { $0.id == id }) else { return nil }
+        let removed = facts.remove(at: factIndex)
+        tombstones.append(Tombstone(id: id, deletedAt: date))
         let derived = facts.filter { fact in
             let evidence = fact.metadata?.evidence
             return (evidence == .inferred || evidence == .reflection)
                 && ((fact.metadata?.relatedIDs?.contains(id) ?? false) || fact.metadata?.supersedesID == id)
         }.map(\.id)
-        for derivedID in derived { delete(derivedID, at: at) }
+        for derivedID in derived { delete(derivedID, at: date) }
         for index in facts.indices {
             if facts[index].metadata?.relatedIDs?.contains(id) == true {
                 facts[index].metadata?.relatedIDs?.removeAll { $0 == id }
-                facts[index].updatedAt = at
+                facts[index].updatedAt = date
             }
             if facts[index].metadata?.supersedesID == id {
                 facts[index].metadata?.supersedesID = nil
-                facts[index].updatedAt = at
+                facts[index].updatedAt = date
             }
         }
         return removed
     }
 
-    public mutating func undoDelete(_ fact: Fact, at: Date = Date()) {
+    public mutating func undoDelete(_ fact: Fact, at date: Date = Date()) {
         tombstones.removeAll { $0.id == fact.id }
-        var f = fact; f.updatedAt = at
-        facts.append(f)
+        var restored = fact; restored.updatedAt = date
+        facts.append(restored)
     }
 
-    public mutating func clearAll(at: Date = Date()) {
-        tombstones += facts.map { Tombstone(id: $0.id, deletedAt: at) }
+    public mutating func clearAll(at date: Date = Date()) {
+        tombstones += facts.map { Tombstone(id: $0.id, deletedAt: date) }
         facts = []
     }
 
@@ -182,20 +182,20 @@ public struct AboutYouStore: Codable, Equatable, Sendable {
     /// appointment went, news, a plan, a person, a like). Kept: nothing for them to
     /// approve (they can edit or remove it, on the Me page or in Chronicles).
     /// Returns nil when learning is paused or it's already known.
-    public mutating func note(_ text: String, category: Fact.Category, section: String? = nil, day: String? = nil, metadata: MemoryMetadata? = nil, at: Date = Date()) -> Fact? {
+    public mutating func note(_ text: String, category: Fact.Category, section: String? = nil, day: String? = nil, metadata: MemoryMetadata? = nil, at date: Date = Date()) -> Fact? {
         guard !paused else { return nil }
-        var t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty else { return nil }
+        var noteText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !noteText.isEmpty else { return nil }
         // A life update carries its date, so "today" still makes sense next month
-        if category == .updates, let day, !t.hasPrefix(Day.short(day)) { t = "\(Day.short(day)): \(t)" }
-        var candidate = Fact(text: t, category: category, source: .noticed, confirmed: true, at: at)
+        if category == .updates, let day, !noteText.hasPrefix(Day.short(day)) { noteText = "\(Day.short(day)): \(noteText)" }
+        var candidate = Fact(text: noteText, category: category, source: .noticed, confirmed: true, at: date)
         candidate.section = section
         candidate.metadata = metadata
-        if let i = facts.firstIndex(where: {
-            $0.text.caseInsensitiveCompare(t) == .orderedSame && $0.aboutSmith == candidate.aboutSmith
-                && $0.metadata?.occurredAt == metadata?.occurredAt && $0.metadata?.evidence == metadata?.evidence
+        if let existingIndex = facts.firstIndex(where: { existing in
+            existing.text.caseInsensitiveCompare(noteText) == .orderedSame && existing.aboutSmith == candidate.aboutSmith
+                && existing.metadata?.occurredAt == metadata?.occurredAt && existing.metadata?.evidence == metadata?.evidence
         }) {
-            facts[i].lastSeen = at
+            facts[existingIndex].lastSeen = date
             return nil
         }
         facts.append(candidate)
@@ -206,10 +206,10 @@ public struct AboutYouStore: Codable, Equatable, Sendable {
     /// learning is paused, the fact is sensitive (only an explicit "remember"
     /// saves those), or it's already known: in any words, as `similar(to:)` finds
     /// (the summary runs again after each pause, and Smith may have noted it himself).
-    public mutating func suggest(_ suggestions: [(text: String, category: Fact.Category)], at: Date = Date()) -> [Fact] {
+    public mutating func suggest(_ suggestions: [(text: String, category: Fact.Category)], at date: Date = Date()) -> [Fact] {
         var stated = MemoryMetadata()
         stated.evidence = .explicit; stated.subject = .user; stated.kinds = ["factual"]
-        return suggestNotes(suggestions.prefix(3).map { SuggestedNote(text: $0.text, category: $0.category, metadata: stated) }, at: at)
+        return suggestNotes(suggestions.prefix(3).map { SuggestedNote(text: $0.text, category: $0.category, metadata: stated) }, at: date)
     }
 
     /// A note offered by the end-of-conversation summary.
@@ -225,17 +225,17 @@ public struct AboutYouStore: Codable, Equatable, Sendable {
 
     /// Adds notes from the end-of-conversation summary, as `suggest` does: never while learning is
     /// paused, never a private one, never one already known in other words (about the same one of them).
-    public mutating func suggestNotes(_ notes: [SuggestedNote], at: Date = Date()) -> [Fact] {
+    public mutating func suggestNotes(_ notes: [SuggestedNote], at date: Date = Date()) -> [Fact] {
         guard !paused else { return [] }
         var added: [Fact] = []
-        for s in notes {
-            guard s.category != .sensitive, !s.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
-            var candidate = Fact(text: s.text, category: s.category, source: .noticed, confirmed: true, at: at)
-            candidate.section = s.section
-            candidate.metadata = s.metadata
-            let known = similar(to: s.text).filter { $0.aboutSmith == candidate.aboutSmith }
+        for note in notes {
+            guard note.category != .sensitive, !note.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+            var candidate = Fact(text: note.text, category: note.category, source: .noticed, confirmed: true, at: date)
+            candidate.section = note.section
+            candidate.metadata = note.metadata
+            let known = similar(to: note.text).filter { $0.aboutSmith == candidate.aboutSmith }
             if !known.isEmpty {
-                for f in known { if let i = facts.firstIndex(where: { $0.id == f.id }) { facts[i].lastSeen = at } }
+                for knownFact in known { if let factIndex = facts.firstIndex(where: { $0.id == knownFact.id }) { facts[factIndex].lastSeen = date } }
                 continue
             }
             facts.append(candidate)
@@ -247,62 +247,62 @@ public struct AboutYouStore: Codable, Equatable, Sendable {
     /// Notes from before every note was kept: kept now (none waits for approval or fades).
     public mutating func keepAll() {
         guard facts.contains(where: { !$0.confirmed }) else { return }
-        for i in facts.indices { facts[i].confirmed = true }
+        for factIndex in facts.indices { facts[factIndex].confirmed = true }
     }
 
     /// A memory's tags, replaced.
-    public mutating func setTags(_ id: UUID, _ tags: [String], at: Date = Date()) {
-        guard let i = facts.firstIndex(where: { $0.id == id }) else { return }
-        facts[i].tags = MemoryTags.clean(tags)
-        facts[i].updatedAt = at
+    public mutating func setTags(_ id: UUID, _ tags: [String], at date: Date = Date()) {
+        guard let factIndex = facts.firstIndex(where: { $0.id == id }) else { return }
+        facts[factIndex].tags = MemoryTags.clean(tags)
+        facts[factIndex].updatedAt = date
     }
 
     /// Links memories to one another (each to every other), keeping the links they had.
     /// Returns how many links were new.
     @discardableResult
-    public mutating func associate(_ ids: [UUID], at: Date = Date()) -> Int {
+    public mutating func associate(_ ids: [UUID], at date: Date = Date()) -> Int {
         var added = 0
         for id in ids {
-            guard let i = facts.firstIndex(where: { $0.id == id }) else { continue }
-            var metadata = facts[i].metadata ?? MemoryMetadata()
+            guard let factIndex = facts.firstIndex(where: { $0.id == id }) else { continue }
+            var metadata = facts[factIndex].metadata ?? MemoryMetadata()
             var related = metadata.relatedIDs ?? []
             for other in ids where other != id && !related.contains(other) { related.append(other); added += 1 }
             guard related != (metadata.relatedIDs ?? []) else { continue }
             metadata.relatedIDs = related
-            facts[i].metadata = metadata
-            facts[i].updatedAt = at
+            facts[factIndex].metadata = metadata
+            facts[factIndex].updatedAt = date
         }
         return added
     }
 
     /// A memory no longer current: kept as it was, marked superseded by `by`.
-    public mutating func supersede(_ id: UUID, by newer: UUID, at: Date = Date()) {
-        guard let i = facts.firstIndex(where: { $0.id == id }) else { return }
-        var metadata = facts[i].metadata ?? MemoryMetadata()
+    public mutating func supersede(_ id: UUID, by newer: UUID, at date: Date = Date()) {
+        guard let factIndex = facts.firstIndex(where: { $0.id == id }) else { return }
+        var metadata = facts[factIndex].metadata ?? MemoryMetadata()
         metadata.state = .superseded
         var related = metadata.relatedIDs ?? []
         if !related.contains(newer) { related.append(newer) }
         metadata.relatedIDs = related
-        facts[i].metadata = metadata
-        facts[i].updatedAt = at
+        facts[factIndex].metadata = metadata
+        facts[factIndex].updatedAt = date
     }
 
     /// Smith moving a note: to another section, and/or to being about himself or about them.
-    public mutating func move(_ id: UUID, section: String?, aboutSmith: Bool?, at: Date = Date()) {
-        guard let i = facts.firstIndex(where: { $0.id == id }) else { return }
-        if let section { facts[i].section = section }
-        if let aboutSmith, aboutSmith != facts[i].aboutSmith { facts[i].category = aboutSmith ? .smith : .aboutYou }
-        facts[i].updatedAt = at
+    public mutating func move(_ id: UUID, section: String?, aboutSmith: Bool?, at date: Date = Date()) {
+        guard let factIndex = facts.firstIndex(where: { $0.id == id }) else { return }
+        if let section { facts[factIndex].section = section }
+        if let aboutSmith, aboutSmith != facts[factIndex].aboutSmith { facts[factIndex].category = aboutSmith ? .smith : .aboutYou }
+        facts[factIndex].updatedAt = date
     }
 
     /// Smith renaming one of his sections, on every note in it. Returns how many moved.
     @discardableResult
-    public mutating func renameSection(_ old: String, to new: String, at: Date = Date()) -> Int {
-        var n = 0
-        for i in facts.indices where facts[i].sectionName.caseInsensitiveCompare(old) == .orderedSame {
-            facts[i].section = new; facts[i].updatedAt = at; n += 1
+    public mutating func renameSection(_ old: String, to new: String, at date: Date = Date()) -> Int {
+        var movedCount = 0
+        for factIndex in facts.indices where facts[factIndex].sectionName.caseInsensitiveCompare(old) == .orderedSame {
+            facts[factIndex].section = new; facts[factIndex].updatedAt = date; movedCount += 1
         }
-        return n
+        return movedCount
     }
 
     /// Saved notes that already say much the same as `text`: most of their meaningful words
@@ -321,54 +321,54 @@ public struct AboutYouStore: Codable, Equatable, Sendable {
     /// roots the other has too (1 when one holds the other). `whole`: the share of the longer
     /// one's instead, so a note with something more to say isn't counted as the same. Below
     /// two shared roots is 0, so one word in common is never "the same".
-    static func likeness(_ a: String, _ b: String, whole: Bool = false) -> Double {
-        let pa = plain(a), pb = plain(b)
-        guard !pa.isEmpty, !pb.isEmpty else { return 0 }
-        let wa = words(a), wb = words(b)
-        guard !wa.isEmpty, !wb.isEmpty else { return 0 }
-        if pa.contains(pb) || pb.contains(pa) { return 1 }
-        let shared = wa.intersection(wb).count
+    static func likeness(_ firstNote: String, _ secondNote: String, whole: Bool = false) -> Double {
+        let firstPlain = plain(firstNote), secondPlain = plain(secondNote)
+        guard !firstPlain.isEmpty, !secondPlain.isEmpty else { return 0 }
+        let firstRoots = words(firstNote), secondRoots = words(secondNote)
+        guard !firstRoots.isEmpty, !secondRoots.isEmpty else { return 0 }
+        if firstPlain.contains(secondPlain) || secondPlain.contains(firstPlain) { return 1 }
+        let shared = firstRoots.intersection(secondRoots).count
         guard shared >= 2 else { return 0 }
-        return Double(shared) / Double(whole ? max(wa.count, wb.count) : min(wa.count, wb.count))
+        return Double(shared) / Double(whole ? max(firstRoots.count, secondRoots.count) : min(firstRoots.count, secondRoots.count))
     }
 
-    static func plain(_ s: String) -> String {
-        s.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).joined(separator: " ")
+    static func plain(_ text: String) -> String {
+        text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).joined(separator: " ")
     }
-    public static func plainTextMatches(_ a: String, _ b: String) -> Bool { plain(a) == plain(b) }
+    public static func plainTextMatches(_ firstText: String, _ secondText: String) -> Bool { plain(firstText) == plain(secondText) }
     /// Words that say little about what a note is about.
     static let little: Set<String> = ["the", "and", "that", "with", "they", "them", "their", "have", "has", "had", "for", "this",
                                       "from", "about", "when", "what", "likes", "like", "really", "very", "just", "been", "into",
                                       "got", "get", "gets", "getting", "now", "recently", "today", "yesterday", "was", "were",
                                       "are", "is", "she", "her", "his", "him", "user", "person", "some", "also", "who", "which"]
     /// The meaningful words of a note, each cut to a rough root so plurals and tenses match.
-    static func words(_ s: String) -> Set<String> {
-        Set(s.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+    static func words(_ text: String) -> Set<String> {
+        Set(text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
             .filter { $0.count > 2 && !little.contains($0) }.map(root))
     }
     /// "glasses" → "glass", "stories" → "story", "started" → "start", "running" → "runn": rough,
     /// but the same for both notes being compared, which is all it needs.
-    static func root(_ w: String) -> String {
-        guard w.count > 4 else { return w.hasSuffix("s") && !w.hasSuffix("ss") && w.count > 3 ? String(w.dropLast()) : w }
-        if w.hasSuffix("ies") { return String(w.dropLast(3)) + "y" }
-        for suffix in ["sses", "ing", "es", "ed"] where w.hasSuffix(suffix) {
-            return suffix == "sses" ? String(w.dropLast(2)) : String(w.dropLast(suffix.count))
+    static func root(_ word: String) -> String {
+        guard word.count > 4 else { return word.hasSuffix("s") && !word.hasSuffix("ss") && word.count > 3 ? String(word.dropLast()) : word }
+        if word.hasSuffix("ies") { return String(word.dropLast(3)) + "y" }
+        for suffix in ["sses", "ing", "es", "ed"] where word.hasSuffix(suffix) {
+            return suffix == "sses" ? String(word.dropLast(2)) : String(word.dropLast(suffix.count))
         }
-        if w.hasSuffix("s"), !w.hasSuffix("ss") { return String(w.dropLast()) }
-        return w
+        if word.hasSuffix("s"), !word.hasSuffix("ss") { return String(word.dropLast()) }
+        return word
     }
 
     /// A short id for a note, as recall shows it: the first 8 characters of its UUID.
-    public static func shortID(_ f: Fact) -> String { String(f.id.uuidString.lowercased().prefix(8)) }
+    public static func shortID(_ fact: Fact) -> String { String(fact.id.uuidString.lowercased().prefix(8)) }
 
-    /// The note an id from recall names, or else the one sharing the most words with `ref`.
-    public func find(_ ref: String) -> Fact? {
-        let r = ref.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    /// The note an id from recall names, or else the one sharing the most words with `reference`.
+    public func find(_ reference: String) -> Fact? {
+        let query = reference.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             .trimmingCharacters(in: CharacterSet(charactersIn: "[]#"))
-        if r.count >= 6, let f = facts.first(where: { $0.id.uuidString.lowercased().hasPrefix(r) }) { return f }
-        let needle = Set(r.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init).filter { $0.count > 2 })
-        func overlap(_ f: Fact) -> Int {
-            needle.intersection(f.text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)).count
+        if query.count >= 6, let idMatch = facts.first(where: { $0.id.uuidString.lowercased().hasPrefix(query) }) { return idMatch }
+        let needle = Set(query.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init).filter { $0.count > 2 })
+        func overlap(_ candidate: Fact) -> Int {
+            needle.intersection(candidate.text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)).count
         }
         guard let best = facts.max(by: { overlap($0) < overlap($1) }), overlap(best) > 0 else { return nil }
         return best
@@ -376,12 +376,12 @@ public struct AboutYouStore: Codable, Equatable, Sendable {
 
     /// Smith changing one of his notes (something changed, or he had it wrong). Returns the old text.
     @discardableResult
-    public mutating func revise(_ id: UUID, text: String, at: Date = Date()) -> String? {
-        guard let i = facts.firstIndex(where: { $0.id == id }) else { return nil }
-        let old = facts[i].text
+    public mutating func revise(_ id: UUID, text: String, at date: Date = Date()) -> String? {
+        guard let factIndex = facts.firstIndex(where: { $0.id == id }) else { return nil }
+        let old = facts[factIndex].text
         guard old != text else { return old }
-        preserveRevision(at: i, revisedAt: at)
-        facts[i].text = text; facts[i].updatedAt = at; facts[i].lastSeen = at
+        preserveRevision(at: factIndex, revisedAt: date)
+        facts[factIndex].text = text; facts[factIndex].updatedAt = date; facts[factIndex].lastSeen = date
         return old
     }
 
@@ -396,15 +396,15 @@ public struct AboutYouStore: Codable, Equatable, Sendable {
     public func contextText(excluding: Set<UUID> = []) -> String? {
         // Confirmed first, and within each the most recent: past the limit it is the
         // oldest that drop out, never what they just asked Smith to remember
-        let use = facts.filter { !excluding.contains($0.id) }.sorted { a, b in
-            a.confirmed != b.confirmed ? a.confirmed : a.updatedAt > b.updatedAt
+        let use = facts.filter { !excluding.contains($0.id) }.sorted { firstFact, secondFact in
+            firstFact.confirmed != secondFact.confirmed ? firstFact.confirmed : firstFact.updatedAt > secondFact.updatedAt
         }.prefix(Self.maxInContext)
         guard !use.isEmpty else { return nil }
         var lines = ["What you know about them (use it naturally; don't recite it back):"]
-        for c in Fact.Category.allCases {
-            let items = use.filter { $0.category == c }
+        for category in Fact.Category.allCases {
+            let items = use.filter { $0.category == category }
             guard !items.isEmpty else { continue }
-            lines.append("\(c.label):")
+            lines.append("\(category.label):")
             lines += items.map { "- \($0.text)" }
         }
         return lines.joined(separator: "\n")
@@ -420,7 +420,7 @@ public struct ConversationSummary: Codable, Equatable, Sendable, Identifiable {
     /// The notes it drew on: those saved in its conversation, and deleted notes it resembles.
     /// nil on summaries from before this was recorded.
     public var noteIDs: [UUID]? = nil
-    public init(id: UUID = UUID(), day: String, text: String, at: Date = Date(), noteIDs: [UUID]? = nil) {
-        self.id = id; self.day = day; self.text = text; self.updatedAt = at; self.noteIDs = noteIDs
+    public init(id: UUID = UUID(), day: String, text: String, at date: Date = Date(), noteIDs: [UUID]? = nil) {
+        self.id = id; self.day = day; self.text = text; self.updatedAt = date; self.noteIDs = noteIDs
     }
 }

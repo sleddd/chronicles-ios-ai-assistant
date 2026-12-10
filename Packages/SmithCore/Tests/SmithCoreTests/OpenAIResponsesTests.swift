@@ -7,7 +7,7 @@ import Testing
     let tool: JSONValue = ["name": "find_tasks", "description": "Find tasks", "input_schema": ["type": "object", "properties": [:]]]
 
     @Test func requestCarriesInstructionsItemsAndFunctionTools() throws {
-        var r = ClaudeRequest(model: .sonnet, system: [SystemBlock("You are Sam.")], messages: [
+        var request = ClaudeRequest(model: .sonnet, system: [SystemBlock("You are Sam.")], messages: [
             ["role": "user", "content": "What's on today?"],
             ["role": "system", "content": "It is Tuesday morning."],
             ["role": "assistant", "content": [
@@ -17,12 +17,12 @@ import Testing
             ]],
             ["role": "user", "content": [["type": "tool_result", "tool_use_id": "t1", "content": "Two tasks."]]],
         ], tools: [tool, webSearchTool])
-        r.userID = "anon-1"
-        let body = OpenAIResponsesFormat.body(r, model: "gpt-x")
+        request.userID = "anon-1"
+        let body = OpenAIResponsesFormat.body(request, model: "gpt-x")
         #expect(body["instructions"]?.string == "You are Sam.")
         #expect(body["store"]?.bool == false && body["stream"]?.bool == true)
         #expect(body["reasoning_effort"] == nil)
-        #expect(body["reasoning"]?["effort"]?.string == r.effort)
+        #expect(body["reasoning"]?["effort"]?.string == request.effort)
         #expect(body["safety_identifier"]?.string == "anon-1")
         let tools = try #require(body["tools"]?.array)
         #expect(tools.count == 2)
@@ -42,11 +42,11 @@ import Testing
     }
 
     func run(_ events: [JSONValue]) throws -> StreamAccumulator {
-        var t = OpenAIResponsesTranslator()
-        var acc = StreamAccumulator()
-        for e in events { for s in t.translate(e) { _ = try acc.consume(s) } }
-        for s in t.finish() { _ = try acc.consume(s) }
-        return acc
+        var translator = OpenAIResponsesTranslator()
+        var accumulator = StreamAccumulator()
+        for event in events { for translated in translator.translate(event) { _ = try accumulator.consume(translated) } }
+        for translated in translator.finish() { _ = try accumulator.consume(translated) }
+        return accumulator
     }
 
     @Test func streamedTextAndToolCallsBecomeBlocks() throws {
@@ -72,7 +72,7 @@ import Testing
     }
 
     @Test func aWebSearchCountsAsReadingTheWebAndKeepsTheTextAroundIt() throws {
-        let acc = try run([
+        let accumulated = try run([
             ["type": "response.created", "response": ["model": "gpt-x"]],
             ["type": "response.output_text.delta", "output_index": 0, "delta": "Let me check. "],
             ["type": "response.output_item.added", "output_index": 1, "item": ["type": "web_search_call", "id": "ws1"]],
@@ -81,15 +81,15 @@ import Testing
             ["type": "response.output_text.delta", "output_index": 2, "delta": "It was decided in Abu Dhabi."],
             ["type": "response.completed", "response": ["status": "completed"]],
         ])
-        #expect(acc.stopReason == "end_turn")   // nothing for Smith to run: the search ran on OpenAI's side
-        let types = acc.content.compactMap { $0["type"]?.string }
+        #expect(accumulated.stopReason == "end_turn")   // nothing for Smith to run: the search ran on OpenAI's side
+        let types = accumulated.content.compactMap { $0["type"]?.string }
         #expect(types == ["text", "server_tool_use", "text"])
-        let search = try #require(acc.content.first { $0["type"]?.string == "server_tool_use" })
+        let search = try #require(accumulated.content.first { $0["type"]?.string == "server_tool_use" })
         #expect(search["name"]?.string == "web_search" && search["input"]?["query"]?.string == "F1 champion 2026")
-        #expect(acc.text == "Let me check. It was decided in Abu Dhabi.")
+        #expect(accumulated.text == "Let me check. It was decided in Abu Dhabi.")
         // In the next request to OpenAI the search block is dropped; the text stays
         let next = OpenAIResponsesFormat.body(ClaudeRequest(model: .sonnet, system: [], messages: [
-            ["role": "assistant", "content": .array(acc.content)]]), model: "gpt-x")
+            ["role": "assistant", "content": .array(accumulated.content)]]), model: "gpt-x")
         #expect(next["input"]?.array?.count == 1 && !next.jsonText.contains("server_tool_use"))
     }
 

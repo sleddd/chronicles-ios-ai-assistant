@@ -3,40 +3,40 @@ import Testing
 @testable import SmithCore
 
 @Suite struct MemoryDigestTests {
-    private func meta(_ evidence: MemoryMetadata.Evidence? = nil, kinds: [String]? = nil,
+    private func makeMetadata(_ evidence: MemoryMetadata.Evidence? = nil, kinds: [String]? = nil,
                       state: MemoryMetadata.State? = nil, significance: MemoryMetadata.Significance? = nil,
                       related: [UUID]? = nil) -> MemoryMetadata {
-        var m = MemoryMetadata()
-        m.evidence = evidence; m.kinds = kinds; m.state = state; m.significance = significance; m.relatedIDs = related
-        return m
+        var metadata = MemoryMetadata()
+        metadata.evidence = evidence; metadata.kinds = kinds; metadata.state = state; metadata.significance = significance; metadata.relatedIDs = related
+        return metadata
     }
 
     @Test func openingHoldsOwnViewsStyleThreadsAndMeaningfulButNotPrivateOrPast() throws {
-        var a = AboutYouStore()
-        let own = a.remember("I find tidal patterns fascinating", category: .smith)
-        let style = a.remember("Prefers short replies in the morning", category: .style)
-        let thread = a.remember("Unfinished: which bridge design to sketch next", category: .aboutYou,
-                                metadata: meta(kinds: ["prospective"], state: .unresolved))
-        let moment = a.remember("Finished the first marathon", category: .aboutYou, metadata: meta(significance: .meaningful))
-        let ordinary = a.remember("Owns a blue bicycle", category: .aboutYou)
-        let past = a.remember("I used to dislike jazz", category: .smith, metadata: meta(state: .superseded))
-        let secret = a.remember("A private matter", category: .sensitive)
-        let opening = try #require(MemoryDigest.opening(store: a, conversations: []))
-        for f in [own, style, thread, moment] {
-            #expect(opening.text.contains(f.text))
-            #expect(opening.noteIDs.contains(f.id))
+        var store = AboutYouStore()
+        let own = store.remember("I find tidal patterns fascinating", category: .smith)
+        let style = store.remember("Prefers short replies in the morning", category: .style)
+        let thread = store.remember("Unfinished: which bridge design to sketch next", category: .aboutYou,
+                                metadata: makeMetadata(kinds: ["prospective"], state: .unresolved))
+        let moment = store.remember("Finished the first marathon", category: .aboutYou, metadata: makeMetadata(significance: .meaningful))
+        let ordinary = store.remember("Owns a blue bicycle", category: .aboutYou)
+        let past = store.remember("I used to dislike jazz", category: .smith, metadata: makeMetadata(state: .superseded))
+        let secret = store.remember("A private matter", category: .sensitive)
+        let opening = try #require(MemoryDigest.opening(store: store, conversations: []))
+        for shown in [own, style, thread, moment] {
+            #expect(opening.text.contains(shown.text))
+            #expect(opening.noteIDs.contains(shown.id))
         }
-        for f in [ordinary, past, secret] { #expect(!opening.text.contains(f.text)) }
+        for left in [ordinary, past, secret] { #expect(!opening.text.contains(left.text)) }
         #expect(opening.text.hasPrefix(MemoryDigest.header))
         #expect(MemoryDigest.opening(store: AboutYouStore(), conversations: []) == nil)
     }
 
     @Test func openingIsBoundedAndTakesRecentSummaries() throws {
-        var a = AboutYouStore()
-        for i in 0..<60 { a.remember("I keep thinking about idea number \(i) " + String(repeating: "x", count: 200), category: .smith) }
-        let summaries = (1...5).map { ConversationSummary(day: "2026-12-0\($0)", text: "Talked about topic \($0).",
-                                                          at: Date(timeIntervalSince1970: Double($0) * 1000), noteIDs: []) }
-        let opening = try #require(MemoryDigest.opening(store: a, conversations: summaries, maxCharacters: 4000))
+        var store = AboutYouStore()
+        for ideaNumber in 0..<60 { store.remember("I keep thinking about idea number \(ideaNumber) " + String(repeating: "x", count: 200), category: .smith) }
+        let summaries = (1...5).map { day in ConversationSummary(day: "2026-12-0\(day)", text: "Talked about topic \(day).",
+                                                          at: Date(timeIntervalSince1970: Double(day) * 1000), noteIDs: []) }
+        let opening = try #require(MemoryDigest.opening(store: store, conversations: summaries, maxCharacters: 4000))
         #expect(opening.text.count < 5000)
         #expect(opening.noteIDs.count <= 12)
         #expect(opening.text.contains("Talked about topic 5.") || opening.summaryIDs.isEmpty)
@@ -44,50 +44,50 @@ import Testing
     }
 
     @Test func matchesNeedSpecificOrSeveralWordsAndBringLinkedNotes() throws {
-        var a = AboutYouStore()
-        let music = a.remember("Talked about medieval polyphony and choirs", category: .aboutYou)
-        let linked = a.remember("I wonder whether stone vaults shaped how chants were written", category: .smith,
-                                metadata: meta(.reflection, kinds: ["associative"], related: [music.id]))
-        let unrelated = a.remember("Owns a blue bicycle", category: .aboutYou)
-        let hit = try #require(MemoryDigest.matches(store: a, conversations: [], message: "I heard some polyphony today", excluding: []))
+        var store = AboutYouStore()
+        let music = store.remember("Talked about medieval polyphony and choirs", category: .aboutYou)
+        let linked = store.remember("I wonder whether stone vaults shaped how chants were written", category: .smith,
+                                metadata: makeMetadata(.reflection, kinds: ["associative"], related: [music.id]))
+        let unrelated = store.remember("Owns a blue bicycle", category: .aboutYou)
+        let hit = try #require(MemoryDigest.matches(store: store, conversations: [], message: "I heard some polyphony today", excluding: []))
         #expect(hit.ids.contains(music.id) && hit.ids.contains(linked.id))
         #expect(!hit.ids.contains(unrelated.id))
         // A short common word alone isn't enough
-        #expect(MemoryDigest.matches(store: a, conversations: [], message: "the blue one", excluding: []) == nil)
+        #expect(MemoryDigest.matches(store: store, conversations: [], message: "the blue one", excluding: []) == nil)
         // Already shown in this conversation: not again
-        #expect(MemoryDigest.matches(store: a, conversations: [], message: "polyphony again", excluding: hit.ids) == nil)
+        #expect(MemoryDigest.matches(store: store, conversations: [], message: "polyphony again", excluding: hit.ids) == nil)
     }
 
     @Test func deletingANoteHidesOnlyTheSummariesThatDrewOnIt() {
-        var a = AboutYouStore()
-        let keep = a.remember("Plays the cello on weekends", category: .likes)
-        let drop = a.remember("Visited the observatory last spring", category: .aboutYou)
+        var store = AboutYouStore()
+        let keep = store.remember("Plays the cello on weekends", category: .likes)
+        let drop = store.remember("Visited the observatory last spring", category: .aboutYou)
         let withNote = ConversationSummary(day: "2026-12-01", text: "Talked about music.", noteIDs: [drop.id])
         let resembling = ConversationSummary(day: "2026-12-02", text: "Talked about the observatory visit last spring.", noteIDs: [])
         let other = ConversationSummary(day: "2026-12-03", text: "Talked about cello practice.", noteIDs: [keep.id])
         let legacy = ConversationSummary(day: "2026-11-01", text: "An older conversation.", at: Date(timeIntervalSince1970: 0))
-        let gone = a.delete(drop.id)!
+        let gone = store.delete(drop.id)!
         let linked = SummaryLinks.link([withNote, resembling, other, legacy], toDeleted: [gone])
-        let visible = MemoryDigest.visibleSummaries(linked, store: a).map(\.day)
+        let visible = MemoryDigest.visibleSummaries(linked, store: store).map(\.day)
         #expect(visible == ["2026-12-03"])
         // Undo brings them back (with nothing deleted, the older one is back too)
-        a.undoDelete(gone)
-        #expect(Set(MemoryDigest.visibleSummaries(linked, store: a).map(\.day)) == ["2026-11-01", "2026-12-01", "2026-12-02", "2026-12-03"])
+        store.undoDelete(gone)
+        #expect(Set(MemoryDigest.visibleSummaries(linked, store: store).map(\.day)) == ["2026-11-01", "2026-12-01", "2026-12-02", "2026-12-03"])
     }
 
     @Test func summaryNoteLinksSyncThroughChronicles() throws {
         let id = UUID()
-        let s = ConversationSummary(day: "2026-12-01", text: "Talked about music.", noteIDs: [id])
-        let entry = SmithRecord.conversation(s).entry(topicID: 1)
+        let summary = ConversationSummary(day: "2026-12-01", text: "Talked about music.", noteIDs: [id])
+        let entry = SmithRecord.conversation(summary).entry(topicID: 1)
         let back = try #require(SmithRecord.from(content: entry.content, metadata: entry.metadata, topic: SmithTopics.conversations,
-                                                 entryID: 1, updatedAt: s.updatedAt))
-        guard case .conversation(let c) = back else { Issue.record("not a conversation"); return }
-        #expect(c.noteIDs == [id])
+                                                 entryID: 1, updatedAt: summary.updatedAt))
+        guard case .conversation(let restored) = back else { Issue.record("not a conversation"); return }
+        #expect(restored.noteIDs == [id])
     }
 
     @Test func wrapUpOnlySummarizes() throws {
-        let r = try #require(WrapUp.parse(#"{"summary":"Talked about bridges; left open which one to sketch."}"#))
-        #expect(r.summary == "Talked about bridges; left open which one to sketch.")
+        let wrapUp = try #require(WrapUp.parse(#"{"summary":"Talked about bridges; left open which one to sketch."}"#))
+        #expect(wrapUp.summary == "Talked about bridges; left open which one to sketch.")
         // The summary and open threads only: other memories are formed during the conversation
         #expect(WrapUp.schema["properties"]?.object?.keys.sorted() == ["open_threads", "settled", "summary"])
         #expect(WrapUp.instructions(name: "Alex").contains("AI companion, Alex"))

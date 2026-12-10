@@ -4,40 +4,40 @@ import Testing
 
 @Suite struct ExportParserTests {
     @Test func readsPlanData() throws {
-        let s = try Fixture.parsed().snapshot
-        #expect(s.displayName == "Alex")
-        #expect(s.tasks.count == 3)
-        let deck = try #require(s.tasks.first { $0.id == "101" })
+        let snapshot = try Fixture.parsed().snapshot
+        #expect(snapshot.displayName == "Alex")
+        #expect(snapshot.tasks.count == 3)
+        let deck = try #require(snapshot.tasks.first { $0.id == "101" })
         #expect(deck.title == "Finish launch deck")
         #expect(deck.status == .inProgress)
         #expect(deck.scheduledDate == "2026-11-25")
         #expect(deck.goalID == "201")
-        #expect(s.tasks.first { $0.id == "103" }?.status == .done)
-        #expect(s.goals.map(\.title).sorted() == ["Launch the studio", "Run a half marathon"])
-        #expect(s.milestones.first?.goalID == "201")
-        #expect(s.calendar.count == 2)
-        #expect(s.calendar.first { $0.isMeeting }?.repeatRule == RepeatRule(kind: .weekly, every: 1, days: [1, 2, 3, 4, 5]))
-        #expect(s.habits.first?.count(on: "2026-11-02") == 1)
-        #expect(s.medications.first?.scheduleTimes == ["08:00"])
-        #expect(s.priorities?.items.map(\.text) == ["Send the deck to Sam", "Book flights"])
-        #expect(s.vision.overall == "A calm, creative life")
-        #expect(s.vision.areas.map(\.name) == ["Health", "Career", "Finances", "Relationships", "Growth", "Studio"])
-        #expect(s.vision.areas.first { $0.name == "Career" }?.vision == "Build work I'm proud to show")
+        #expect(snapshot.tasks.first { $0.id == "103" }?.status == .done)
+        #expect(snapshot.goals.map(\.title).sorted() == ["Launch the studio", "Run a half marathon"])
+        #expect(snapshot.milestones.first?.goalID == "201")
+        #expect(snapshot.calendar.count == 2)
+        #expect(snapshot.calendar.first { $0.isMeeting }?.repeatRule == RepeatRule(kind: .weekly, every: 1, days: [1, 2, 3, 4, 5]))
+        #expect(snapshot.habits.first?.count(on: "2026-11-02") == 1)
+        #expect(snapshot.medications.first?.scheduleTimes == ["08:00"])
+        #expect(snapshot.priorities?.items.map(\.text) == ["Send the deck to Sam", "Book flights"])
+        #expect(snapshot.vision.overall == "A calm, creative life")
+        #expect(snapshot.vision.areas.map(\.name) == ["Health", "Career", "Finances", "Relationships", "Growth", "Studio"])
+        #expect(snapshot.vision.areas.first { $0.name == "Career" }?.vision == "Build work I'm proud to show")
     }
 
     @Test func journalEntriesComeOutAsTransientOnly() throws {
-        let r = try Fixture.parsed()
+        let parsed = try Fixture.parsed()
         // The journal topic, an untopiced entry and a custom text topic are all private text entries.
-        #expect(Set(r.journal.map(\.id)) == ["801", "802", "803"])
-        #expect(r.journal.first { $0.id == "801" }?.text.contains("CANARY-JOURNAL-BODY-3KD") == true)
-        #expect(r.journal.first { $0.id == "803" }?.topicIDs == ["10"])
+        #expect(Set(parsed.journal.map(\.id)) == ["801", "802", "803"])
+        #expect(parsed.journal.first { $0.id == "801" }?.text.contains("CANARY-JOURNAL-BODY-3KD") == true)
+        #expect(parsed.journal.first { $0.id == "803" }?.topicIDs == ["10"])
     }
 
     @Test func snapshotHoldsNoPrivateData() throws {
-        let s = try Fixture.parsed().snapshot
-        let json = String(data: try JSONEncoder().encode(s), encoding: .utf8)!
-        for c in Fixture.canaries { #expect(!json.contains(c), "snapshot leaked \(c)") }
-        for p in Fixture.journalPhrases { #expect(!json.contains(p)) }
+        let snapshot = try Fixture.parsed().snapshot
+        let json = String(data: try JSONEncoder().encode(snapshot), encoding: .utf8)!
+        for canary in Fixture.canaries { #expect(!json.contains(canary), "snapshot leaked \(canary)") }
+        for phrase in Fixture.journalPhrases { #expect(!json.contains(phrase)) }
     }
 
     @Test func billsKeepScheduleOnly() throws {
@@ -75,9 +75,9 @@ import Testing
     }
 
     @Test func billDueDates() {
-        let b = BillSchedule(id: "x", name: "Rent", isSubscription: false, frequency: .monthly, anchorDue: "2026-01-31",
+        let rent = BillSchedule(id: "x", name: "Rent", isSubscription: false, frequency: .monthly, anchorDue: "2026-01-31",
                              autopay: false, paused: false, paidDues: [])
-        #expect(b.dueDates(from: "2026-02-01", to: "2026-04-30") == ["2026-02-28", "2026-03-31", "2026-04-30"])
+        #expect(rent.dueDates(from: "2026-02-01", to: "2026-04-30") == ["2026-02-28", "2026-03-31", "2026-04-30"])
         let yearly = BillSchedule(id: "y", name: "Domain", isSubscription: true, frequency: .yearly, anchorDue: "2025-06-10",
                                   autopay: true, paused: false, paidDues: [])
         #expect(yearly.nextDue(from: "2026-11-25") == "2027-06-10")
@@ -88,20 +88,20 @@ import Testing
     }
 
     @Test func dayOverview() throws {
-        let s = try Fixture.parsed().snapshot
-        let o = DayOverview.make(s, today: Fixture.today, privateBillIDs: ["b2"])
-        #expect(o.events.map(\.title) == ["Team standup", "Dinner with Maya"])
-        #expect(o.tasksToday.map(\.title) == ["Finish launch deck", "Water plants"])
-        #expect(o.openTasksToday == 1)
-        #expect(o.overdue.map(\.title) == ["Call the dentist"])
-        #expect(o.doses.first?.status == "taken")
-        #expect(o.priorities == ["Send the deck to Sam"])
-        #expect(o.goalMention?.title == "Run a half marathon")
+        let snapshot = try Fixture.parsed().snapshot
+        let overview = DayOverview.make(snapshot, today: Fixture.today, privateBillIDs: ["b2"])
+        #expect(overview.events.map(\.title) == ["Team standup", "Dinner with Maya"])
+        #expect(overview.tasksToday.map(\.title) == ["Finish launch deck", "Water plants"])
+        #expect(overview.openTasksToday == 1)
+        #expect(overview.overdue.map(\.title) == ["Call the dentist"])
+        #expect(overview.doses.first?.status == "taken")
+        #expect(overview.priorities == ["Send the deck to Sam"])
+        #expect(overview.goalMention?.title == "Run a half marathon")
         // Car insurance due tomorrow is paid; streaming is private and named "a bill".
-        let lines = o.bills.map { $0.line(today: Fixture.today) }
+        let lines = overview.bills.map { $0.line(today: Fixture.today) }
         #expect(lines.contains { $0.hasPrefix("Car insurance, due tomorrow") && $0.hasSuffix("paid") })
         #expect(lines.contains { $0.hasPrefix("a bill, due Friday") && $0.hasSuffix("autopay") })
-        let text = o.contextText()
+        let text = overview.contextText()
         for amount in ["1234", "123456", "60000", "1599", "15.99", "$"] { #expect(!text.contains(amount)) }
     }
 }

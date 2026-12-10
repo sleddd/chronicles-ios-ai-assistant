@@ -83,87 +83,87 @@ public struct DayOverview: Equatable, Sendable {
             ?? overdue.first { (blockedBy[$0.id] ?? []).isEmpty }
     }
 
-    public static func make(_ s: ChroniclesSnapshot, today: String, billDays: Int = 3,
+    public static func make(_ snapshot: ChroniclesSnapshot, today: String, billDays: Int = 3,
                             privateBillIDs: Set<String> = []) -> DayOverview {
-        let events = s.calendar.flatMap { item -> [Event] in
-            let occ = Recurrence.occurrences(start: item.startDate, rule: item.repeatRule, from: today, to: today)
+        let events = snapshot.calendar.flatMap { item -> [Event] in
+            let occurrences = Recurrence.occurrences(start: item.startDate, rule: item.repeatRule, from: today, to: today)
             // A multi-day event without repeats also covers the days it spans.
             let spans = item.repeatRule == nil && item.startDate <= today && (item.endDate ?? item.startDate) >= today
-            guard !occ.isEmpty || spans else { return [] }
+            guard !occurrences.isEmpty || spans else { return [] }
             return [Event(title: item.title, time: item.allDay ? nil : item.startTime, endTime: item.endTime,
                           allDay: item.allDay || item.startTime == nil, location: item.location, isMeeting: item.isMeeting)]
         }.sorted { ($0.allDay ? "" : $0.time ?? "99") < ($1.allDay ? "" : $1.time ?? "99") }
 
-        let open = s.tasks.filter(\.isOpen)
-        let todays = s.tasks.filter { $0.scheduledDate == today || ($0.isOpen && $0.deadline == today) }
+        let open = snapshot.tasks.filter(\.isOpen)
+        let todays = snapshot.tasks.filter { $0.scheduledDate == today || ($0.isOpen && $0.deadline == today) }
             .sorted(by: taskOrder)
         let todayIDs = Set(todays.map(\.id))
-        let overdue = open.filter { t in
+        let overdue = open.filter { task in
             // Planned for today although its deadline has gone: it is on today's list, once
-            guard t.status != .backlog, !todayIDs.contains(t.id) else { return false }
-            if let d = t.deadline, d < today { return true }
-            if let d = t.scheduledDate, d < today, t.deadline == nil || t.deadline! < today { return true }
+            guard task.status != .backlog, !todayIDs.contains(task.id) else { return false }
+            if let deadline = task.deadline, deadline < today { return true }
+            if let scheduledDay = task.scheduledDate, scheduledDay < today, task.deadline == nil || task.deadline! < today { return true }
             return false
         }.sorted(by: taskOrder)
         let soonEnd = Day.addDays(today, 3)
-        let deadlines = open.filter { t in
-            guard let d = t.deadline else { return false }
-            return d > today && d <= soonEnd && !todayIDs.contains(t.id)
+        let deadlines = open.filter { task in
+            guard let deadline = task.deadline else { return false }
+            return deadline > today && deadline <= soonEnd && !todayIDs.contains(task.id)
         }.sorted { ($0.deadline ?? "") < ($1.deadline ?? "") }
 
         var doses: [Dose] = []
-        for m in s.medications where m.isActive && m.frequency != "as_needed" {
-            for time in m.scheduleTimes {
-                let log = s.doseLogs.last { $0.medicationID == m.id && $0.date == today && $0.scheduledTime == String(time.prefix(5)) && !$0.asNeeded }
-                doses.append(Dose(medication: m.name, dosage: m.dosage, time: String(time.prefix(5)), status: log?.status ?? "pending", medicationID: m.id))
+        for medication in snapshot.medications where medication.isActive && medication.frequency != "as_needed" {
+            for time in medication.scheduleTimes {
+                let log = snapshot.doseLogs.last { $0.medicationID == medication.id && $0.date == today && $0.scheduledTime == String(time.prefix(5)) && !$0.asNeeded }
+                doses.append(Dose(medication: medication.name, dosage: medication.dosage, time: String(time.prefix(5)), status: log?.status ?? "pending", medicationID: medication.id))
             }
         }
         doses.sort { $0.time < $1.time }
 
-        let priorities = s.priorities.map { $0.items.filter { !$0.done }.map(\.text) } ?? []
-        let habits = s.habits.filter { $0.isActive && $0.isScheduled(on: today) }.map { h in
-            HabitToday(id: h.id, name: h.name, count: h.count(on: today), target: h.targetPeriod == "day" ? max(1, h.targetCount) : 1)
+        let priorities = snapshot.priorities.map { $0.items.filter { !$0.done }.map(\.text) } ?? []
+        let habits = snapshot.habits.filter { $0.isActive && $0.isScheduled(on: today) }.map { habit in
+            HabitToday(id: habit.id, name: habit.name, count: habit.count(on: today), target: habit.targetPeriod == "day" ? max(1, habit.targetCount) : 1)
         }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        let exercise = (s.routines ?? []).filter { $0.runs(on: today) }.flatMap { r in
-            r.times.map { t in
-                let key = r.linkKey(day: today, time: t)
-                return ExerciseSlot(routine: r, time: String(t.prefix(5)), key: key, sessionID: s.routineSessions?[key])
+        let exercise = (snapshot.routines ?? []).filter { $0.runs(on: today) }.flatMap { routine in
+            routine.times.map { slotTime in
+                let key = routine.linkKey(day: today, time: slotTime)
+                return ExerciseSlot(routine: routine, time: String(slotTime.prefix(5)), key: key, sessionID: snapshot.routineSessions?[key])
             }
         }.sorted { ($0.time, $0.routine.name) < ($1.time, $1.routine.name) }
         var blocked: [String: [String]] = [:]
-        for t in todays + overdue + deadlines {
-            let words = t.blockerWords(in: s.tasks)
-            if !words.isEmpty { blocked[t.id] = words }
+        for task in todays + overdue + deadlines {
+            let words = task.blockerWords(in: snapshot.tasks)
+            if !words.isEmpty { blocked[task.id] = words }
         }
 
-        let goal = s.goals.filter { $0.status == "in_progress" }
+        let goal = snapshot.goals.filter { $0.status == "in_progress" }
             .sorted { ($0.targetDate ?? "9999") < ($1.targetDate ?? "9999") }.first
 
         return DayOverview(today: today, events: events, tasksToday: todays, overdue: overdue, deadlinesSoon: deadlines,
-                           doses: doses, bills: BillsDue.upcoming(s.bills, today: today, days: billDays, privateIDs: privateBillIDs),
-                           priorities: priorities, goalMention: goal, wellness: s.wellness.first { $0.date == today },
-                           blockedBy: blocked, priorityItems: s.priorities?.items ?? [],
-                           wins: s.wins?.items ?? [], shoppingLists: s.shoppingLists ?? [],
+                           doses: doses, bills: BillsDue.upcoming(snapshot.bills, today: today, days: billDays, privateIDs: privateBillIDs),
+                           priorities: priorities, goalMention: goal, wellness: snapshot.wellness.first { $0.date == today },
+                           blockedBy: blocked, priorityItems: snapshot.priorities?.items ?? [],
+                           wins: snapshot.wins?.items ?? [], shoppingLists: snapshot.shoppingLists ?? [],
                            habits: habits, exercise: exercise)
     }
 
-    static func taskOrder(_ a: PlanTask, _ b: PlanTask) -> Bool {
-        (a.scheduledTime ?? "99", a.priorityRank, a.title) < (b.scheduledTime ?? "99", b.priorityRank, b.title)
+    static func taskOrder(_ first: PlanTask, _ second: PlanTask) -> Bool {
+        (first.scheduledTime ?? "99", first.priorityRank, first.title) < (second.scheduledTime ?? "99", second.priorityRank, second.title)
     }
 
     /// Plain text for Smith's context. Facts only; Smith decides what to say.
     public func contextText(includeGoal: Bool = true) -> String {
         var lines: [String] = []
         lines.append(wellness.map { "Wellness check-in today: \($0.line)." } ?? "Wellness check-in today: not filled in yet.")
-        lines.append(events.isEmpty ? "Events today: none." : "Events today:\n" + events.map { e in
-            let when = e.allDay ? "all day" : [e.time, e.endTime].compactMap { $0 }.joined(separator: "–")
-            return "- \(when): \(e.title)\(e.isMeeting ? " (meeting)" : "")\(e.location.map { " at \($0)" } ?? "")"
+        lines.append(events.isEmpty ? "Events today: none." : "Events today:\n" + events.map { event in
+            let when = event.allDay ? "all day" : [event.time, event.endTime].compactMap { $0 }.joined(separator: "–")
+            return "- \(when): \(event.title)\(event.isMeeting ? " (meeting)" : "")\(event.location.map { " at \($0)" } ?? "")"
         }.joined(separator: "\n"))
         lines.append(tasksToday.isEmpty ? "Tasks planned today: none." : "Tasks planned today:\n" + tasksToday.map(taskLine).joined(separator: "\n"))
         if !overdue.isEmpty { lines.append("Overdue tasks:\n" + overdue.prefix(10).map(taskLine).joined(separator: "\n")) }
         if !deadlinesSoon.isEmpty {
-            lines.append("Deadlines in the next 3 days:\n" + deadlinesSoon.map { t in
-                "- \(t.title), due \(Day.relative(t.deadline ?? "", today: today))" + ((blockedBy[t.id] ?? []).isEmpty ? "" : " (blocked by: \(blockedBy[t.id]!.joined(separator: "; ")))")
+            lines.append("Deadlines in the next 3 days:\n" + deadlinesSoon.map { task in
+                "- \(task.title), due \(Day.relative(task.deadline ?? "", today: today))" + ((blockedBy[task.id] ?? []).isEmpty ? "" : " (blocked by: \(blockedBy[task.id]!.joined(separator: "; ")))")
             }.joined(separator: "\n"))
         }
         lines.append(bills.isEmpty ? "Bills due in the next 3 days: none." : "Bills (names and dates only):\n" + bills.map { "- " + $0.line(today: today) }.joined(separator: "\n"))
@@ -180,21 +180,21 @@ public struct DayOverview: Equatable, Sendable {
             let toGet = list.items.filter { !$0.checked }.map(\.name)
             lines.append("Shopping list (\(list.title)): " + (toGet.isEmpty ? "nothing left to get." : "still to get: " + toGet.joined(separator: ", ")))
         }
-        if includeGoal, let g = goalMention {
-            lines.append("A goal in progress: \(g.title)\(g.targetDate.map { ", target \(Day.short($0))" } ?? "").")
+        if includeGoal, let goal = goalMention {
+            lines.append("A goal in progress: \(goal.title)\(goal.targetDate.map { ", target \(Day.short($0))" } ?? "").")
         }
         return lines.joined(separator: "\n\n")
     }
 
-    func taskLine(_ t: PlanTask) -> String {
-        var s = "- \(t.title)"
-        var bits: [String] = []
-        if let time = t.scheduledTime { bits.append(time) } else if let part = t.scheduledPart { bits.append(part) }
-        if t.priority != "none" { bits.append("\(t.priority) priority") }
-        if t.status == .done { bits.append("done") } else if t.status == .inProgress { bits.append("in progress") }
-        if let d = t.deadline, d != today { bits.append("deadline \(Day.relative(d, today: today))") }
-        if let b = blockedBy[t.id], !b.isEmpty, t.isOpen { bits.append("blocked by: \(b.joined(separator: "; "))") }
-        if !bits.isEmpty { s += " (\(bits.joined(separator: ", ")))" }
-        return s
+    func taskLine(_ task: PlanTask) -> String {
+        var line = "- \(task.title)"
+        var details: [String] = []
+        if let time = task.scheduledTime { details.append(time) } else if let part = task.scheduledPart { details.append(part) }
+        if task.priority != "none" { details.append("\(task.priority) priority") }
+        if task.status == .done { details.append("done") } else if task.status == .inProgress { details.append("in progress") }
+        if let deadline = task.deadline, deadline != today { details.append("deadline \(Day.relative(deadline, today: today))") }
+        if let blockers = blockedBy[task.id], !blockers.isEmpty, task.isOpen { details.append("blocked by: \(blockers.joined(separator: "; "))") }
+        if !details.isEmpty { line += " (\(details.joined(separator: ", ")))" }
+        return line
     }
 }

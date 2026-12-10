@@ -72,7 +72,7 @@ struct RemindersView: View {
             }
             if !dated.isEmpty {
                 SectionLabel("Coming up")
-                ForEach(dated) { row($0, late: ($0.day ?? today) < today) }
+                ForEach(dated) { reminder in row(reminder, late: (reminder.day ?? today) < today) }
             }
             if !anyTime.isEmpty {
                 SectionLabel("Any time")
@@ -92,26 +92,26 @@ struct RemindersView: View {
         }
     }
 
-    private func row(_ r: Reminder, late: Bool = false) -> some View {
+    private func row(_ reminder: Reminder, late: Bool = false) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Button {
-                var changed = r
+                var changed = reminder
                 changed.done.toggle(); changed.updatedAt = Date()
                 app.store.saveReminder(changed)
             } label: {
-                Image(systemName: r.done ? "checkmark.circle.fill" : "circle").foregroundStyle(r.done ? Theme.teal : Theme.dim)
+                Image(systemName: reminder.done ? "checkmark.circle.fill" : "circle").foregroundStyle(reminder.done ? Theme.teal : Theme.dim)
             }
-            .buttonStyle(.tap).help(r.done ? "Not done after all" : "Done")
-            .accessibilityLabel(r.done ? "Done. Tap if not done after all" : "Mark done")
+            .buttonStyle(.tap).help(reminder.done ? "Not done after all" : "Done")
+            .accessibilityLabel(reminder.done ? "Done. Tap if not done after all" : "Mark done")
             VStack(alignment: .leading, spacing: 4) {
-                Text(r.text).font(Theme.rounded(15, .regular)).foregroundStyle(r.done ? Theme.dim : Theme.text)
-                    .strikethrough(r.done).fixedSize(horizontal: false, vertical: true)
-                if !r.whenText.isEmpty {
-                    Text(r.whenText + (late && !r.done ? " · past" : "")).font(Theme.rounded(12)).foregroundStyle(Theme.dim)
+                Text(reminder.text).font(Theme.rounded(15, .regular)).foregroundStyle(reminder.done ? Theme.dim : Theme.text)
+                    .strikethrough(reminder.done).fixedSize(horizontal: false, vertical: true)
+                if !reminder.whenText.isEmpty {
+                    Text(reminder.whenText + (late && !reminder.done ? " · past" : "")).font(Theme.rounded(12)).foregroundStyle(Theme.dim)
                 }
             }
             Spacer(minLength: 8)
-            Button { app.store.deleteReminder(r.id) } label: {
+            Button { app.store.deleteReminder(reminder.id) } label: {
                 Image(systemName: "trash").font(.system(size: 12)).foregroundStyle(Theme.faint)
             }
             .buttonStyle(.tap).help("Delete this reminder").accessibilityLabel("Delete this reminder")
@@ -131,7 +131,7 @@ struct RemindersView: View {
             return
         }
         let day = hasDay ? Day.key(for: when) : nil
-        let time = hasDay ? ChroniclesShapes.hhmm(when, calendar: .current) : nil
+        let time = hasDay ? ChroniclesShapes.clockTime(when, calendar: .current) : nil
         app.store.saveReminder(Reminder(text: text, day: day, time: time))
         app.pageDrafts.reminder = ""; hasDay = false; pastNote = nil
         when = Self.anHourFromNow
@@ -140,7 +140,7 @@ struct RemindersView: View {
     /// Finished reminders past the ones listed: deleted, so they stop being kept and synced.
     private func clearOlderDone() {
         let older = app.store.reminders.filter(\.done).sorted { $0.updatedAt > $1.updatedAt }.dropFirst(Self.doneShown)
-        for r in older { app.store.deleteReminder(r.id) }
+        for reminder in older { app.store.deleteReminder(reminder.id) }
     }
 }
 

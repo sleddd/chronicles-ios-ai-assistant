@@ -36,7 +36,7 @@ public struct ClaudeRequest: Sendable {
     }
 
     public var body: JSONValue {
-        var o: [String: JSONValue] = [
+        var requestBody: [String: JSONValue] = [
             "model": .string(model.rawValue),
             "max_tokens": .number(Double(maxTokens)),
             "stream": true,
@@ -49,9 +49,9 @@ public struct ClaudeRequest: Sendable {
             // If a safety classifier declines, the API retries on a fallback model in the same call.
             "fallbacks": "default",
         ]
-        if !tools.isEmpty { o["tools"] = .array(tools) }
-        if let userID, !userID.isEmpty { o["metadata"] = ["user_id": .string(userID)] }
-        return .object(o)
+        if !tools.isEmpty { requestBody["tools"] = .array(tools) }
+        if let userID, !userID.isEmpty { requestBody["metadata"] = ["user_id": .string(userID)] }
+        return .object(requestBody)
     }
 }
 
@@ -82,10 +82,10 @@ public enum ClaudeError: LocalizedError, Equatable {
         case .missingKey: return "Add an API key in Settings → AI."
         case .http(401, _): return "The AI service didn’t accept the API key. Check it in Settings → AI."
         case .http(let status, let message): return "The AI service returned \(status): \(message)"
-        case .api(let m): return m
+        case .api(let message): return message
         case .refused: return "The AI declined that request."
         case .malformed: return "The AI sent a reply I couldn't read."
-        case .unavailable(let m): return m
+        case .unavailable(let reason): return reason
         }
     }
 }
@@ -106,21 +106,21 @@ public struct URLSessionTransport: ClaudeTransport {
     public func stream(_ request: ClaudeRequest) -> AsyncThrowingStream<SSEEvent, Error> {
         GuardedStream.make(request, guardrail: guardrail) { request, emitter in
             guard let key = apiKey(), !key.isEmpty else { throw ClaudeError.missingKey }
-            var req = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
-            req.httpMethod = "POST"
-            req.timeoutInterval = 600
-            req.setValue("application/json", forHTTPHeaderField: "content-type")
-            req.setValue(key, forHTTPHeaderField: "x-api-key")
-            req.setValue("2026-10-21", forHTTPHeaderField: "anthropic-version")
-            req.setValue("server-side-fallback-2026-07-01", forHTTPHeaderField: "anthropic-beta")
-            req.httpBody = try request.body.encoded()
+            var urlRequest = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
+            urlRequest.httpMethod = "POST"
+            urlRequest.timeoutInterval = 600
+            urlRequest.setValue("application/json", forHTTPHeaderField: "content-type")
+            urlRequest.setValue(key, forHTTPHeaderField: "x-api-key")
+            urlRequest.setValue("2026-10-21", forHTTPHeaderField: "anthropic-version")
+            urlRequest.setValue("server-side-fallback-2026-07-01", forHTTPHeaderField: "anthropic-beta")
+            urlRequest.httpBody = try request.body.encoded()
 
             var triedFallback = false
-            let bytes = try await HTTPRetry.bytes(session: session, makeRequest: { req }) { status, http, body, retries in
+            let bytes = try await HTTPRetry.bytes(session: session, makeRequest: { urlRequest }) { status, http, body, retries in
                 // The key was turned down: the other key, once, if there is a different one
-                if status == 401, !triedFallback, let other = fallbackKey(), !other.isEmpty, other != key {
+                if status == 401, !triedFallback, let otherKey = fallbackKey(), !otherKey.isEmpty, otherKey != key {
                     triedFallback = true
-                    req.setValue(other, forHTTPHeaderField: "x-api-key")
+                    urlRequest.setValue(otherKey, forHTTPHeaderField: "x-api-key")
                     return .again
                 }
                 if let wait = HTTPRetry.politeWait(status: status, response: http, retries: retries, alsoBusy: [529]) {
@@ -162,38 +162,38 @@ public struct StreamAccumulator {
 
     public enum Output: Equatable { case text(String), blockStarted(type: String, name: String?), none }
 
-    public mutating func consume(_ e: SSEEvent) throws -> Output {
-        guard let json = try? JSONValue.parse(Data(e.data.utf8)) else { return .none }
+    public mutating func consume(_ event: SSEEvent) throws -> Output {
+        guard let json = try? JSONValue.parse(Data(event.data.utf8)) else { return .none }
         switch json["type"]?.string {
         case "message_start":
             model = json["message"]?["model"]?.string
         case "content_block_start":
-            guard let i = json["index"]?.int, let block = json["content_block"] else { return .none }
-            started[i] = block.object ?? [:]
-            streamed[i] = nil
+            guard let blockIndex = json["index"]?.int, let block = json["content_block"] else { return .none }
+            started[blockIndex] = block.object ?? [:]
+            streamed[blockIndex] = nil
             return .blockStarted(type: block["type"]?.string ?? "", name: block["name"]?.string)
         case "content_block_delta":
-            guard let i = json["index"]?.int, let d = json["delta"], started[i] != nil else { return .none }
-            switch d["type"]?.string {
+            guard let blockIndex = json["index"]?.int, let delta = json["delta"], started[blockIndex] != nil else { return .none }
+            switch delta["type"]?.string {
             case "text_delta":
-                let t = d["text"]?.string ?? ""
-                streamed[i, default: [:]]["text", default: ""] += t
-                return .text(t)
+                let deltaText = delta["text"]?.string ?? ""
+                streamed[blockIndex, default: [:]]["text", default: ""] += deltaText
+                return .text(deltaText)
             case "thinking_delta":
-                streamed[i, default: [:]]["thinking", default: ""] += d["thinking"]?.string ?? ""
+                streamed[blockIndex, default: [:]]["thinking", default: ""] += delta["thinking"]?.string ?? ""
             case "signature_delta":
-                streamed[i, default: [:]]["signature", default: ""] += d["signature"]?.string ?? ""
+                streamed[blockIndex, default: [:]]["signature", default: ""] += delta["signature"]?.string ?? ""
             case "input_json_delta":
-                partialJSON[i, default: ""] += d["partial_json"]?.string ?? ""
+                partialJSON[blockIndex, default: ""] += delta["partial_json"]?.string ?? ""
             case "citations_delta":
-                var list = started[i]?["citations"]?.array ?? []
-                if let c = d["citation"] { list.append(c) }
-                started[i]?["citations"] = .array(list)
+                var list = started[blockIndex]?["citations"]?.array ?? []
+                if let citation = delta["citation"] { list.append(citation) }
+                started[blockIndex]?["citations"] = .array(list)
             default: break
             }
         case "content_block_stop":
-            guard let i = json["index"]?.int, var block = started[i] else { return .none }
-            if let raw = partialJSON[i] {
+            guard let blockIndex = json["index"]?.int, var block = started[blockIndex] else { return .none }
+            if let raw = partialJSON[blockIndex] {
                 // A truncated or invalid tool input is treated as invalid, never run.
                 if raw.isEmpty {
                     block["input"] = .object([:])
@@ -203,11 +203,11 @@ public struct StreamAccumulator {
                     block["input"] = .object([:])
                     if let id = block["id"]?.string { invalidToolIDs.insert(id) }
                 }
-                started[i] = block
-                partialJSON[i] = nil
+                started[blockIndex] = block
+                partialJSON[blockIndex] = nil
             }
         case "message_delta":
-            if let r = json["delta"]?["stop_reason"]?.string { stopReason = r }
+            if let reason = json["delta"]?["stop_reason"]?.string { stopReason = reason }
         case "error":
             throw ClaudeError.api(json["error"]?["message"]?.string ?? "Claude reported an error.")
         default: break
@@ -217,13 +217,13 @@ public struct StreamAccumulator {
 
     /// Every block so far, by its index, with what has streamed into it.
     public var blocks: [Int: JSONValue] {
-        var out: [Int: JSONValue] = [:]
-        for (i, block) in started {
-            var b = block
-            for (field, more) in streamed[i] ?? [:] { b[field] = .string((b[field]?.string ?? "") + more) }
-            out[i] = .object(b)
+        var filledBlocks: [Int: JSONValue] = [:]
+        for (blockIndex, block) in started {
+            var filledBlock = block
+            for (field, more) in streamed[blockIndex] ?? [:] { filledBlock[field] = .string((filledBlock[field]?.string ?? "") + more) }
+            filledBlocks[blockIndex] = .object(filledBlock)
         }
-        return out
+        return filledBlocks
     }
 
     public var content: [JSONValue] {
@@ -245,12 +245,12 @@ public struct StreamAccumulator {
         let all = content
         guard let boundary = all.lastIndex(where: { $0["type"]?.string == "fallback" }) else { return all }
         let resultIDs = Set(all.compactMap { $0["tool_use_id"]?.string })
-        return all.enumerated().compactMap { (i, b) in
-            guard i < boundary else { return b }
-            switch b["type"]?.string {
-            case "text", "fallback": return b
-            case "server_tool_use": return resultIDs.contains(b["id"]?.string ?? "") ? b : nil
-            case let t? where t.hasSuffix("_tool_result"): return b
+        return all.enumerated().compactMap { (position, block) in
+            guard position < boundary else { return block }
+            switch block["type"]?.string {
+            case "text", "fallback": return block
+            case "server_tool_use": return resultIDs.contains(block["id"]?.string ?? "") ? block : nil
+            case let blockType? where blockType.hasSuffix("_tool_result"): return block
             default: return nil
             }
         }

@@ -22,9 +22,9 @@ public enum MemoryDigest {
         let erased = store.erased
         let deleted = Set(erased.map(\.id))
         let lastDeletion = erased.map(\.deletedAt).max()
-        return summaries.filter { s in
-            if let ids = s.noteIDs { return deleted.isDisjoint(with: ids) }
-            return lastDeletion == nil || s.updatedAt > lastDeletion!
+        return summaries.filter { summary in
+            if let ids = summary.noteIDs { return deleted.isDisjoint(with: ids) }
+            return lastDeletion == nil || summary.updatedAt > lastDeletion!
         }
     }
 
@@ -42,14 +42,14 @@ public enum MemoryDigest {
                                timeZone: TimeZone = .current) -> (text: String, noteIDs: Set<UUID>, summaryIDs: Set<UUID>)? {
         let notes = available(store).filter { !isPast($0) || isOpen($0) }
         func ranked(_ list: [Fact]) -> [Fact] {
-            list.sorted { a, b in
-                let am = a.metadata?.significance == .meaningful, bm = b.metadata?.significance == .meaningful
-                return am != bm ? am : a.updatedAt > b.updatedAt
+            list.sorted { firstFact, secondFact in
+                let firstMeaningful = firstFact.metadata?.significance == .meaningful, secondMeaningful = secondFact.metadata?.significance == .meaningful
+                return firstMeaningful != secondMeaningful ? firstMeaningful : firstFact.updatedAt > secondFact.updatedAt
             }
         }
         var used = Set<UUID>()
-        func take(_ list: [Fact], _ n: Int) -> [Fact] {
-            let picked = ranked(list.filter { !used.contains($0.id) }).prefix(n)
+        func take(_ list: [Fact], _ maxCount: Int) -> [Fact] {
+            let picked = ranked(list.filter { !used.contains($0.id) }).prefix(maxCount)
             used.formUnion(picked.map(\.id))
             return Array(picked)
         }
@@ -76,19 +76,19 @@ public enum MemoryDigest {
         var noteIDs = Set<UUID>()
         for (title, facts) in groups where !facts.isEmpty && remaining > 0 {
             var section: [String] = []
-            for f in facts where remaining > 0 {
-                let line = "- " + describe(f, user: user)
+            for fact in facts where remaining > 0 {
+                let line = "- " + describe(fact, user: user)
                 remaining -= line.count
-                section.append(line); noteIDs.insert(f.id)
+                section.append(line); noteIDs.insert(fact.id)
             }
             lines.append(title + ":\n" + section.joined(separator: "\n"))
         }
         var summaryIDs = Set<UUID>()
         var recent: [String] = []
-        for s in summaries where remaining > 0 {
-            let line = "- \(s.day): " + String(s.text.prefix(min(400, remaining)))
+        for recentSummary in summaries where remaining > 0 {
+            let line = "- \(recentSummary.day): " + String(recentSummary.text.prefix(min(400, remaining)))
             remaining -= line.count
-            recent.append(line); summaryIDs.insert(s.id)
+            recent.append(line); summaryIDs.insert(recentSummary.id)
         }
         if !recent.isEmpty { lines.append("Recent conversations:\n" + recent.joined(separator: "\n")) }
         guard !lines.isEmpty else { return nil }
@@ -108,32 +108,32 @@ public enum MemoryDigest {
             return shared.count
         }
         let notes = available(store)
-        let byID = Dictionary(notes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let byID = Dictionary(notes.map { ($0.id, $0) }, uniquingKeysWith: { firstNote, _ in firstNote })
         // Close in meaning though sharing no words: counted as one specific shared word. Only for a
         // message with something to go on; a few words ("the blue one") are too vague
         let close = words.count < 3 ? [] : Set(MemorySemantics.close(to: message, among: notes.filter { !excluding.contains($0.id) }.map { ($0.id, $0.text) }, limit: 3))
         var scored: [(fact: Fact, score: Int)] = []
-        for f in notes where !excluding.contains(f.id) {
-            guard let n = relevant(f.text + " " + f.allTags.joined(separator: " ")) ?? (close.contains(f.id) ? 1 : nil) else { continue }
-            let bonus = (f.metadata?.significance == .meaningful ? 3 : 0) + (isPast(f) ? 0 : 2)
-            scored.append((f, n * 10 + bonus))
+        for note in notes where !excluding.contains(note.id) {
+            guard let sharedCount = relevant(note.text + " " + note.allTags.joined(separator: " ")) ?? (close.contains(note.id) ? 1 : nil) else { continue }
+            let bonus = (note.metadata?.significance == .meaningful ? 3 : 0) + (isPast(note) ? 0 : 2)
+            scored.append((note, sharedCount * 10 + bonus))
         }
         scored.sort { $0.score != $1.score ? $0.score > $1.score : $0.fact.updatedAt > $1.fact.updatedAt }
         let direct = scored.map { $0.fact }
         var picked: [Fact] = []
-        for f in direct where picked.count < limit {
-            guard !picked.contains(where: { $0.id == f.id }) else { continue }
-            picked.append(f)
+        for directMatch in direct where picked.count < limit {
+            guard !picked.contains(where: { $0.id == directMatch.id }) else { continue }
+            picked.append(directMatch)
             // Linked either way: what it points to, and what points to it (a later reflection on it)
-            let pointsTo = (f.metadata?.relatedIDs ?? []).compactMap { byID[$0] }
-            let pointsHere = notes.filter { $0.metadata?.relatedIDs?.contains(f.id) == true }
+            let pointsTo = (directMatch.metadata?.relatedIDs ?? []).compactMap { byID[$0] }
+            let pointsHere = notes.filter { $0.metadata?.relatedIDs?.contains(directMatch.id) == true }
             for linked in pointsTo + pointsHere where picked.count < limit {
                 if !excluding.contains(linked.id), !picked.contains(where: { $0.id == linked.id }) { picked.append(linked) }
             }
         }
         var scoredSummaries: [(summary: ConversationSummary, score: Int)] = []
-        for s in visibleSummaries(conversations, store: store) where !excluding.contains(s.id) {
-            if let n = relevant(s.text) { scoredSummaries.append((s, n)) }
+        for conversation in visibleSummaries(conversations, store: store) where !excluding.contains(conversation.id) {
+            if let sharedCount = relevant(conversation.text) { scoredSummaries.append((conversation, sharedCount)) }
         }
         scoredSummaries.sort { $0.score != $1.score ? $0.score > $1.score : $0.summary.updatedAt > $1.summary.updatedAt }
         let summaries = scoredSummaries.prefix(2).map { $0.summary }
@@ -160,26 +160,26 @@ public enum MemoryDigest {
     }
 
     /// No longer current: replaced, or kept as history.
-    public static func isPast(_ f: Fact) -> Bool { f.metadata?.state == .superseded || f.metadata?.state == .historical }
+    public static func isPast(_ fact: Fact) -> Bool { fact.metadata?.state == .superseded || fact.metadata?.state == .historical }
     /// Something unfinished: an open question, a plan, something to come back to.
-    static func isOpen(_ f: Fact) -> Bool {
-        f.metadata?.state == .unresolved || (f.metadata?.kinds?.contains("prospective") == true && !isPast(f))
+    static func isOpen(_ fact: Fact) -> Bool {
+        fact.metadata?.state == .unresolved || (fact.metadata?.kinds?.contains("prospective") == true && !isPast(fact))
     }
 
     /// One memory, with whom it is about first: `user` is their name (nil: "the user").
-    static func describe(_ f: Fact, user: String? = nil) -> String {
-        let day = String(ISO8601DateFormatter().string(from: f.metadata?.occurredAt ?? f.createdAt).prefix(10))
+    static func describe(_ fact: Fact, user: String? = nil) -> String {
+        let day = String(ISO8601DateFormatter().string(from: fact.metadata?.occurredAt ?? fact.createdAt).prefix(10))
         let about: String
-        switch MemoryRecall.subject(of: f) {
+        switch MemoryRecall.subject(of: fact) {
         case .user: about = "about \(user ?? "the user")"
         case .companion: about = "about you"
         case .shared: about = "shared by you and \(user ?? "the user")"
         case .topic: about = "about a subject"
         }
-        var tags = [about] + f.allTags.prefix(4).map { $0 } + [day]
-        if let e = f.metadata?.evidence, e == .inferred || e == .reflection { tags.append(e.rawValue) }
-        if let s = f.metadata?.state, s != .active { tags.append(s.rawValue) }
-        return "[\(AboutYouStore.shortID(f))] " + String(f.text.prefix(300)) + " (" + tags.joined(separator: ", ") + ")"
+        var tags = [about] + fact.allTags.prefix(4).map { $0 } + [day]
+        if let evidence = fact.metadata?.evidence, evidence == .inferred || evidence == .reflection { tags.append(evidence.rawValue) }
+        if let state = fact.metadata?.state, state != .active { tags.append(state.rawValue) }
+        return "[\(AboutYouStore.shortID(fact))] " + String(fact.text.prefix(300)) + " (" + tags.joined(separator: ", ") + ")"
     }
 }
 
@@ -190,11 +190,11 @@ public enum SummaryLinks {
     /// finds). Only summaries that record their notes are changed; older ones keep the broad rule.
     public static func link(_ summaries: [ConversationSummary], toDeleted facts: [Fact]) -> [ConversationSummary] {
         guard !facts.isEmpty else { return summaries }
-        return summaries.map { s in
-            guard var ids = s.noteIDs else { return s }
-            for f in facts where !ids.contains(f.id) && AboutYouStore.likeness(f.text, s.text) >= 0.6 { ids.append(f.id) }
-            var out = s; out.noteIDs = ids
-            return out
+        return summaries.map { summary in
+            guard var ids = summary.noteIDs else { return summary }
+            for deletedFact in facts where !ids.contains(deletedFact.id) && AboutYouStore.likeness(deletedFact.text, summary.text) >= 0.6 { ids.append(deletedFact.id) }
+            var linkedSummary = summary; linkedSummary.noteIDs = ids
+            return linkedSummary
         }
     }
 }

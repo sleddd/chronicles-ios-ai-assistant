@@ -33,39 +33,39 @@ public struct FindTasksTool: LocalTool {
         ], "additionalProperties": false]
     }
     public func run(_ input: JSONValue) async throws -> String {
-        guard let s = snapshot() else { return "No Chronicles data imported yet." }
-        let q = input["query"]?.string?.lowercased().split(separator: " ").map(String.init) ?? []
-        let from = input["from"]?.string, to = input["to"]?.string
+        guard let chronicles = snapshot() else { return "No Chronicles data imported yet." }
+        let queryWords = input["query"]?.string?.lowercased().split(separator: " ").map(String.init) ?? []
+        let firstDay = input["from"]?.string, lastDay = input["to"]?.string
         let done = input["include_done"]?.bool ?? false
         let blockedOnly = input["blocked_only"]?.bool ?? false
         let byDeadline = input["by"]?.string == "deadline"
-        let hits = s.tasks.filter { t in
-            if !done && !t.isOpen { return false }
-            if blockedOnly && t.openBlockers(in: s.tasks).isEmpty { return false }
-            if !q.isEmpty && !q.allSatisfy({ t.title.lowercased().contains($0) }) { return false }
-            if from != nil || to != nil {
-                guard let d = byDeadline ? t.deadline : t.scheduledDate else { return false }
-                return (from.map { d >= $0 } ?? true) && (to.map { d <= $0 } ?? true)
+        let hits = chronicles.tasks.filter { task in
+            if !done && !task.isOpen { return false }
+            if blockedOnly && task.openBlockers(in: chronicles.tasks).isEmpty { return false }
+            if !queryWords.isEmpty && !queryWords.allSatisfy({ task.title.lowercased().contains($0) }) { return false }
+            if firstDay != nil || lastDay != nil {
+                guard let matchDay = byDeadline ? task.deadline : task.scheduledDate else { return false }
+                return (firstDay.map { matchDay >= $0 } ?? true) && (lastDay.map { matchDay <= $0 } ?? true)
             }
             return true
         }.sorted {
             byDeadline ? ($0.deadline ?? "9999", $0.scheduledTime ?? "99") < ($1.deadline ?? "9999", $1.scheduledTime ?? "99")
                 : ($0.scheduledDate ?? "9999", $0.scheduledTime ?? "99") < ($1.scheduledDate ?? "9999", $1.scheduledTime ?? "99")
         }
-        let types = "Task types: " + s.taskTypes.joined(separator: ", ") + "."
+        let types = "Task types: " + chronicles.taskTypes.joined(separator: ", ") + "."
         guard !hits.isEmpty else { return "No matching tasks.\n\(types)" }
-        let goals = Dictionary(s.goals.map { ($0.id, $0.title) }, uniquingKeysWith: { a, _ in a })
-        return hits.prefix(25).map { t in
-            var bits = [t.status.rawValue]
-            if let d = t.scheduledDate { bits.append("scheduled \(d)\(t.scheduledTime.map { " \($0)" } ?? "")") }
-            if let d = t.deadline { bits.append("deadline \(d)") }
-            if t.priority != "none" { bits.append("\(t.priority) priority") }
-            if let g = t.goalID.flatMap({ goals[$0] }) { bits.append("goal: \(g)") }
-            if let ty = t.taskType { bits.append("type: \(ty)") }
-            let blocked = t.blockerWords(in: s.tasks)
-            if !blocked.isEmpty { bits.append("blocked by: \(blocked.joined(separator: "; "))") }
-            bits.append("id \(t.id)")
-            return "- \(t.title) (\(bits.joined(separator: ", ")))"
+        let goals = Dictionary(chronicles.goals.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
+        return hits.prefix(25).map { task in
+            var taskDetails = [task.status.rawValue]
+            if let scheduledDay = task.scheduledDate { taskDetails.append("scheduled \(scheduledDay)\(task.scheduledTime.map { " \($0)" } ?? "")") }
+            if let deadline = task.deadline { taskDetails.append("deadline \(deadline)") }
+            if task.priority != "none" { taskDetails.append("\(task.priority) priority") }
+            if let goalTitle = task.goalID.flatMap({ goals[$0] }) { taskDetails.append("goal: \(goalTitle)") }
+            if let taskType = task.taskType { taskDetails.append("type: \(taskType)") }
+            let blocked = task.blockerWords(in: chronicles.tasks)
+            if !blocked.isEmpty { taskDetails.append("blocked by: \(blocked.joined(separator: "; "))") }
+            taskDetails.append("id \(task.id)")
+            return "- \(task.title) (\(taskDetails.joined(separator: ", ")))"
         }.joined(separator: "\n") + "\n" + types
     }
 }
@@ -89,29 +89,29 @@ public struct MedicationsTool: LocalTool {
         ], "additionalProperties": false]
     }
     public func run(_ input: JSONValue) async throws -> String {
-        guard let s = snapshot() else { return "No Chronicles data imported yet." }
+        guard let chronicles = snapshot() else { return "No Chronicles data imported yet." }
         let today = today()
-        let from = input["from"]?.string.flatMap { Day.isValid($0) ? $0 : nil } ?? today
-        var to = input["to"]?.string.flatMap { Day.isValid($0) ? $0 : nil } ?? from
-        if to < from { to = from }
-        if to > Day.addDays(from, 30) { to = Day.addDays(from, 30) }
+        let firstDay = input["from"]?.string.flatMap { Day.isValid($0) ? $0 : nil } ?? today
+        var lastDay = input["to"]?.string.flatMap { Day.isValid($0) ? $0 : nil } ?? firstDay
+        if lastDay < firstDay { lastDay = firstDay }
+        if lastDay > Day.addDays(firstDay, 30) { lastDay = Day.addDays(firstDay, 30) }
         let stopped = input["include_stopped"]?.bool ?? false
-        let meds = s.medications.filter { stopped || $0.isActive }
-        guard !meds.isEmpty else { return "No medications in Chronicles." }
-        return meds.map { m in
-            var head = "- \(m.name)"
-            var bits: [String] = []
-            if !m.dosage.isEmpty { bits.append(m.dosage) }
-            bits.append(m.frequency.replacingOccurrences(of: "_", with: " "))
-            if !m.scheduleTimes.isEmpty { bits.append("at " + m.scheduleTimes.map { String($0.prefix(5)) }.joined(separator: ", ")) }
-            if !m.isActive { bits.append("stopped") }
-            head += " (\(bits.joined(separator: ", ")), id \(m.id))"
-            let logs = s.doseLogs.filter { $0.medicationID == m.id && $0.date >= from && $0.date <= to }
+        let medications = chronicles.medications.filter { stopped || $0.isActive }
+        guard !medications.isEmpty else { return "No medications in Chronicles." }
+        return medications.map { medication in
+            var head = "- \(medication.name)"
+            var details: [String] = []
+            if !medication.dosage.isEmpty { details.append(medication.dosage) }
+            details.append(medication.frequency.replacingOccurrences(of: "_", with: " "))
+            if !medication.scheduleTimes.isEmpty { details.append("at " + medication.scheduleTimes.map { String($0.prefix(5)) }.joined(separator: ", ")) }
+            if !medication.isActive { details.append("stopped") }
+            head += " (\(details.joined(separator: ", ")), id \(medication.id))"
+            let logs = chronicles.doseLogs.filter { $0.medicationID == medication.id && $0.date >= firstDay && $0.date <= lastDay }
                 .sorted { ($0.date, $0.scheduledTime) < ($1.date, $1.scheduledTime) }
-            let span = from == to ? from : "\(from) to \(to)"
+            let span = firstDay == lastDay ? firstDay : "\(firstDay) to \(lastDay)"
             if logs.isEmpty { return head + "\n  Doses logged \(span): none." }
-            return head + "\n  Doses logged \(span): " + logs.map { l in
-                "\(l.date) \(l.scheduledTime.isEmpty ? "" : l.scheduledTime + " ")\(l.status)\(l.asNeeded ? " (as needed)" : "")"
+            return head + "\n  Doses logged \(span): " + logs.map { doseLog in
+                "\(doseLog.date) \(doseLog.scheduledTime.isEmpty ? "" : doseLog.scheduledTime + " ")\(doseLog.status)\(doseLog.asNeeded ? " (as needed)" : "")"
             }.joined(separator: "; ")
         }.joined(separator: "\n")
     }
@@ -124,20 +124,20 @@ public struct GoalsProgressTool: LocalTool {
     public var description: String { "Their goals and milestones with status and target dates, task counts per goal, and their vision and areas." }
     public var inputSchema: JSONValue { ["type": "object", "properties": [:], "additionalProperties": false] }
     public func run(_ input: JSONValue) async throws -> String {
-        guard let s = snapshot() else { return "No Chronicles data imported yet." }
+        guard let chronicles = snapshot() else { return "No Chronicles data imported yet." }
         var lines: [String] = []
-        if let v = s.vision.overall { lines.append("Overall vision: \(v)") }
-        let areas = s.vision.areas.compactMap { a in a.vision.map { "\(a.name): \($0)" } }
+        if let overallVision = chronicles.vision.overall { lines.append("Overall vision: \(overallVision)") }
+        let areas = chronicles.vision.areas.compactMap { area in area.vision.map { "\(area.name): \($0)" } }
         if !areas.isEmpty { lines.append("Areas: " + areas.joined(separator: "; ")) }
-        for g in s.goals where g.status != "completed" {
-            let tasks = s.tasks.filter { $0.goalID == g.id }
+        for goal in chronicles.goals where goal.status != "completed" {
+            let tasks = chronicles.tasks.filter { $0.goalID == goal.id }
             let doneCount = tasks.filter { !$0.isOpen }.count
-            lines.append("Goal: \(g.title) — \(g.status.replacingOccurrences(of: "_", with: " "))\(g.targetDate.map { ", target \($0)" } ?? "")\(g.category.map { ", area \($0)" } ?? ""); tasks \(doneCount)/\(tasks.count) done")
-            for m in s.milestones where m.goalID == g.id {
-                lines.append("  Milestone: \(m.title) — \(m.status.replacingOccurrences(of: "_", with: " "))\(m.targetDate.map { ", target \($0)" } ?? "")")
+            lines.append("Goal: \(goal.title) — \(goal.status.replacingOccurrences(of: "_", with: " "))\(goal.targetDate.map { ", target \($0)" } ?? "")\(goal.category.map { ", area \($0)" } ?? ""); tasks \(doneCount)/\(tasks.count) done")
+            for milestone in chronicles.milestones where milestone.goalID == goal.id {
+                lines.append("  Milestone: \(milestone.title) — \(milestone.status.replacingOccurrences(of: "_", with: " "))\(milestone.targetDate.map { ", target \($0)" } ?? "")")
             }
         }
-        let doneGoals = s.goals.filter { $0.status == "completed" }.count
+        let doneGoals = chronicles.goals.filter { $0.status == "completed" }.count
         if doneGoals > 0 { lines.append("Completed goals: \(doneGoals)") }
         return lines.isEmpty ? "No goals yet." : lines.joined(separator: "\n")
     }
@@ -155,11 +155,11 @@ public struct BillsDueTool: LocalTool {
          "additionalProperties": false]
     }
     public func run(_ input: JSONValue) async throws -> String {
-        let c = context()
-        guard let s = c.snapshot else { return "No Chronicles data imported yet." }
+        let smithContext = context()
+        guard let chronicles = smithContext.snapshot else { return "No Chronicles data imported yet." }
         let days = min(max(input["days"]?.int ?? 14, 1), 90)
-        let list = BillsDue.upcoming(s.bills, today: c.today, days: days, privateIDs: c.privateBillIDs)
-        return list.isEmpty ? "No bills due in the next \(days) days." : list.map { "- " + $0.line(today: c.today) }.joined(separator: "\n")
+        let list = BillsDue.upcoming(chronicles.bills, today: smithContext.today, days: days, privateIDs: smithContext.privateBillIDs)
+        return list.isEmpty ? "No bills due in the next \(days) days." : list.map { "- " + $0.line(today: smithContext.today) }.joined(separator: "\n")
     }
 }
 
@@ -180,8 +180,8 @@ public struct CurrentTimeTool: LocalTool {
     public var description: String { "The current local date and time." }
     public var inputSchema: JSONValue { ["type": "object", "properties": [:], "additionalProperties": false] }
     public func run(_ input: JSONValue) async throws -> String {
-        let f = DateFormatter(); f.dateFormat = "EEEE d MMMM yyyy, h:mm a zzz"; f.locale = Locale(identifier: "en_US_POSIX")
-        return f.string(from: Date())
+        let formatter = DateFormatter(); formatter.dateFormat = "EEEE d MMMM yyyy, h:mm a zzz"; formatter.locale = Locale(identifier: "en_US_POSIX")
+        return formatter.string(from: Date())
     }
 }
 
@@ -212,7 +212,7 @@ public struct MemoryTool: LocalTool {
     }
     /// A change to a memory: any of its text, tags, state or evidence.
     public struct Change: Sendable {
-        public var ref: String
+        public var memoryID: String
         public var text: String?
         public var tags: [String]?
         public var metadata: MemoryMetadata
@@ -285,11 +285,11 @@ public struct MemoryTool: LocalTool {
             guard ids.count >= 2 else { return "Give two or more ids to associate." }
             return await handle(.associate(ids))
         case "update":
-            guard let ref = ids.first else { return "No id given." }
+            guard let memoryID = ids.first else { return "No id given." }
             guard !content.isEmpty || tags != nil || metadata.state != nil || metadata.evidence != nil || metadata.occurredAt != nil else {
                 return "Nothing to change given."
             }
-            return await handle(.update(Change(ref: ref, text: content.isEmpty ? nil : content, tags: tags, metadata: metadata)))
+            return await handle(.update(Change(memoryID: memoryID, text: content.isEmpty ? nil : content, tags: tags, metadata: metadata)))
         case "create":
             guard !content.isEmpty else { return "No content given." }
             let explicit = input["explicit"]?.bool ?? false
@@ -320,32 +320,32 @@ public struct FindMediaTool: LocalTool {
         ], "additionalProperties": false]
     }
     public func run(_ input: JSONValue) async throws -> String {
-        guard let s = snapshot() else { return "No Chronicles data imported yet." }
-        let all = s.media ?? []
+        guard let chronicles = snapshot() else { return "No Chronicles data imported yet." }
+        let all = chronicles.media ?? []
         guard !all.isEmpty else { return "Nothing in their Media journal (or it's kept from AI in Chronicles)." }
         let words = input["query"]?.string?.lowercased().split(whereSeparator: \.isWhitespace).map(String.init) ?? []
-        let hits = all.filter { m in
-            if let t = input["type"]?.string, m.type != t { return false }
-            if let sh = input["shelf"]?.string, m.shelf != sh { return false }
-            if let r = input["min_rating"]?.double, m.rating < r { return false }
-            let hay = ([m.title, m.creator, m.album, m.genre, m.notes] + m.tags).joined(separator: " ").lowercased()
-            return words.allSatisfy { hay.contains($0) }
+        let hits = all.filter { mediaItem in
+            if let wantedType = input["type"]?.string, mediaItem.type != wantedType { return false }
+            if let wantedShelf = input["shelf"]?.string, mediaItem.shelf != wantedShelf { return false }
+            if let minRating = input["min_rating"]?.double, mediaItem.rating < minRating { return false }
+            let searchText = ([mediaItem.title, mediaItem.creator, mediaItem.album, mediaItem.genre, mediaItem.notes] + mediaItem.tags).joined(separator: " ").lowercased()
+            return words.allSatisfy { searchText.contains($0) }
         }
         guard !hits.isEmpty else { return "Nothing in their Media journal matches." }
         let label = ["book": "Book", "movie": "Movie", "tv": "TV show", "music": "Music"]
-        return "\(hits.count) found\(hits.count > 30 ? " (first 30)" : ""):\n" + hits.prefix(30).map { m in
-            var bits = [label[m.type] ?? m.type]
-            if !m.creator.isEmpty { bits.append("by \(m.creator)") }
-            if !m.album.isEmpty { bits.append("on \(m.album)") }
-            if !m.season.isEmpty { bits.append(m.season) }
-            if !m.year.isEmpty { bits.append(m.year) }
-            if !m.genre.isEmpty { bits.append(m.genre) }
-            bits.append(m.shelfLabel)
-            if m.shelf == "current", m.progress > 0 { bits.append("\(m.progress)% through") }
-            if m.rating > 0 { bits.append("rated \(m.rating.formatted()) of 5") }
-            if !m.tags.isEmpty { bits.append("tags: \(m.tags.joined(separator: ", "))") }
-            var line = "- \(m.title) (\(bits.joined(separator: ", ")))"
-            if !m.notes.isEmpty { line += "\n  Notes: " + String(m.notes.prefix(1500)) }
+        return "\(hits.count) found\(hits.count > 30 ? " (first 30)" : ""):\n" + hits.prefix(30).map { mediaItem in
+            var details = [label[mediaItem.type] ?? mediaItem.type]
+            if !mediaItem.creator.isEmpty { details.append("by \(mediaItem.creator)") }
+            if !mediaItem.album.isEmpty { details.append("on \(mediaItem.album)") }
+            if !mediaItem.season.isEmpty { details.append(mediaItem.season) }
+            if !mediaItem.year.isEmpty { details.append(mediaItem.year) }
+            if !mediaItem.genre.isEmpty { details.append(mediaItem.genre) }
+            details.append(mediaItem.shelfLabel)
+            if mediaItem.shelf == "current", mediaItem.progress > 0 { details.append("\(mediaItem.progress)% through") }
+            if mediaItem.rating > 0 { details.append("rated \(mediaItem.rating.formatted()) of 5") }
+            if !mediaItem.tags.isEmpty { details.append("tags: \(mediaItem.tags.joined(separator: ", "))") }
+            var line = "- \(mediaItem.title) (\(details.joined(separator: ", ")))"
+            if !mediaItem.notes.isEmpty { line += "\n  Notes: " + String(mediaItem.notes.prefix(1500)) }
             return line
         }.joined(separator: "\n")
     }
@@ -374,11 +374,11 @@ public struct ReactTool: LocalTool {
 
     /// The first character of the text, if it is an emoji.
     public static func emoji(_ text: String) -> String? {
-        guard let c = text.first else { return nil }
-        let isEmoji = c.unicodeScalars.contains { s in
-            s.properties.isEmojiPresentation || (s.properties.isEmoji && c.unicodeScalars.count > 1) || s.value == 0x2764
+        guard let firstCharacter = text.first else { return nil }
+        let isEmoji = firstCharacter.unicodeScalars.contains { scalar in
+            scalar.properties.isEmojiPresentation || (scalar.properties.isEmoji && firstCharacter.unicodeScalars.count > 1) || scalar.value == 0x2764
         }
-        return isEmoji ? String(c) : nil
+        return isEmoji ? String(firstCharacter) : nil
     }
 }
 
@@ -410,8 +410,8 @@ public struct PrioritiesTool: LocalTool {
     }
     public var inputSchema: JSONValue { ["type": "object", "properties": [:], "additionalProperties": false] }
     public func run(_ input: JSONValue) async throws -> String {
-        guard let s = snapshot() else { return "No Chronicles data imported yet." }
-        guard let list = s.priorities else { return "No priorities list in Chronicles (none made yet, or its topic is kept from AI)." }
+        guard let chronicles = snapshot() else { return "No Chronicles data imported yet." }
+        guard let list = chronicles.priorities else { return "No priorities list in Chronicles (none made yet, or its topic is kept from AI)." }
         return PriorityList.text(list.items)
     }
 }
@@ -424,23 +424,23 @@ public enum OrbExpression: String, CaseIterable, Sendable {
 
     /// A cue he wrote in asterisks ("*smiles*", "*winks*"), as a face, if it is one.
     public static func fromCue(_ text: String) -> OrbExpression? {
-        guard let r = text.range(of: #"\*[^*\n]{1,40}\*"#, options: .regularExpression) else { return nil }
-        let cue = text[r].lowercased()
+        guard let cueRange = text.range(of: #"\*[^*\n]{1,40}\*"#, options: .regularExpression) else { return nil }
+        let cue = text[cueRange].lowercased()
         let words: [(OrbExpression, [String])] = [
             (.shake, ["shakes head", "shakes his head", "shakes her head", "shakes their head", "shake of the head", "head shake"]),
             (.nod, ["nod"]),
             (.laugh, ["laugh", "chuckl", "giggl"]), (.wink, ["wink"]), (.smile, ["smil", "grin", "beam", "warmly"]),
             (.frown, ["frown", "sigh", "wince"]), (.surprised, ["gasp", "surprise", "wow"]), (.afraid, ["afraid", "nervous", "gulp", "shiver"]),
         ]
-        return words.first { $0.1.contains { cue.contains($0) } }?.0
+        return words.first { expressionWords in expressionWords.1.contains { cue.contains($0) } }?.0
     }
 
     /// A sentence that opens with a plain yes (a nod) or a plain no (a shake of the head).
     /// "No problem", "no worries" and the like are not a no; "absolutely not" is.
     public static func fromWords(_ sentence: String) -> OrbExpression? {
-        let t = sentence.lowercased().replacingOccurrences(of: "’", with: "'")
+        let normalized = sentence.lowercased().replacingOccurrences(of: "’", with: "'")
             .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"“*")))
-        func starts(_ pattern: String) -> Bool { t.range(of: "^(?:" + pattern + ")", options: .regularExpression) != nil }
+        func starts(_ pattern: String) -> Bool { normalized.range(of: "^(?:" + pattern + ")", options: .regularExpression) != nil }
         if starts(#"(?:absolutely|definitely|certainly|of course) not\b|not really\b|not at all\b|i don't think so\b|nope\b|nah\b|no(?:[,.!—–-]|$)"#) {
             return .shake
         }
@@ -465,8 +465,8 @@ public struct ExpressTool: LocalTool {
         ], "required": ["expression"], "additionalProperties": false]
     }
     public func run(_ input: JSONValue) async throws -> String {
-        guard let e = input["expression"]?.string.flatMap(OrbExpression.init(rawValue:)) else { return "Not an expression." }
-        await show(e)
-        return "Showing: \(e.rawValue)."
+        guard let expression = input["expression"]?.string.flatMap(OrbExpression.init(rawValue:)) else { return "Not an expression." }
+        await show(expression)
+        return "Showing: \(expression.rawValue)."
     }
 }

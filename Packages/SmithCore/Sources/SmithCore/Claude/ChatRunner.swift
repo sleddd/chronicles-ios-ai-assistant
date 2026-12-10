@@ -82,21 +82,21 @@ public struct ReplyTiming: Sendable, Equatable {
     public init() {}
 
     public var summary: String {
-        func ms(_ d: Duration?) -> String {
-            guard let d else { return "–" }
-            let c = d.components
-            return "\(c.seconds * 1000 + c.attoseconds / 1_000_000_000_000_000) ms"
+        func milliseconds(_ duration: Duration?) -> String {
+            guard let duration else { return "–" }
+            let parts = duration.components
+            return "\(parts.seconds * 1000 + parts.attoseconds / 1_000_000_000_000_000) ms"
         }
-        var lines = ["First text from the model: \(ms(firstText))"]
+        var lines = ["First text from the model: \(milliseconds(firstText))"]
         if let assessmentDone {
-            lines.append("Assessment finished: \(ms(assessmentDone)) (\(assessmentCharacters) characters, about \(assessmentCharacters / 4) tokens)")
-            if let firstText { lines.append("Time spent on the assessment: \(ms(assessmentDone - firstText))") }
+            lines.append("Assessment finished: \(milliseconds(assessmentDone)) (\(assessmentCharacters) characters, about \(assessmentCharacters / 4) tokens)")
+            if let firstText { lines.append("Time spent on the assessment: \(milliseconds(assessmentDone - firstText))") }
         } else {
             lines.append("Assessment: none written")
         }
         if toolStepsBeforeText > 0 { lines.append("Tool steps before the first text: \(toolStepsBeforeText)") }
-        lines.append("First sentence ready to show or speak: \(ms(firstSentence))")
-        lines.append("Whole reply: \(ms(total))")
+        lines.append("First sentence ready to show or speak: \(milliseconds(firstSentence))")
+        lines.append("Whole reply: \(milliseconds(total))")
         return lines.joined(separator: "\n")
     }
 }
@@ -201,11 +201,11 @@ public struct ChatRunner: Sendable {
 
         var webOpen: Bool { readTheWebNow || webStillOpen }
         func result() -> ChatTurnResult {
-            var t = timing
-            t.total = clock.now - began
-            t.assessmentCharacters = stateFilter.captured?.count ?? 0
+            var finalTiming = timing
+            finalTiming.total = clock.now - began
+            finalTiming.assessmentCharacters = stateFilter.captured?.count ?? 0
             return ChatTurnResult(text: shown.joined(separator: " "), messages: request.messages, readTheWeb: webOpen, changedData: changedData,
-                                  conversationState: stateFilter.captured, timing: t)
+                                  conversationState: stateFilter.captured, timing: finalTiming)
         }
         /// A failure after tools ran keeps the conversation so far; any other is thrown as it is.
         func failure(_ error: any Error) -> any Error {
@@ -222,14 +222,14 @@ public struct ChatRunner: Sendable {
             defer { round += 1 }
             // A group asked for in the step before is offered from this one on
             if exposure != nil { request.tools = toolDefinitions(webSearch: true) }
-            var acc = StreamAccumulator()
+            var accumulator = StreamAccumulator()
             do {
-                for try await e in transport.stream(request) {
-                    switch try acc.consume(e) {
-                    case .text(let t):
+                for try await streamEvent in transport.stream(request) {
+                    switch try accumulator.consume(streamEvent) {
+                    case .text(let textChunk):
                         if timing.firstText == nil { timing.firstText = clock.now - began; timing.toolStepsBeforeText = round }
-                        if timing.rawStart.count < 400 { timing.rawStart += t.prefix(400 - timing.rawStart.count) }
-                        let passed = stateFilter.feed(t)
+                        if timing.rawStart.count < 400 { timing.rawStart += textChunk.prefix(400 - timing.rawStart.count) }
+                        let passed = stateFilter.feed(textChunk)
                         if timing.assessmentDone == nil, stateFilter.captured != nil { timing.assessmentDone = clock.now - began }
                         splitter.feed(passed).forEach(emit)
                     case .blockStarted(let type, let name) where type == "tool_use" || type == "server_tool_use":
@@ -250,22 +250,22 @@ public struct ChatRunner: Sendable {
             // reading it writes each time (Luna drops it otherwise; the display never shows it)
             let reading = readingEchoed ? nil : stateFilter.captured
             if reading != nil { readingEchoed = true }
-            request.messages.append(["role": "assistant", "content": .array(Self.echo(Self.withStateBlock(acc.contentForEcho, reading: reading)))])
+            request.messages.append(["role": "assistant", "content": .array(Self.echo(Self.withStateBlock(accumulator.contentForEcho, reading: reading)))])
 
             // Web searches: what was searched for (the results go to Claude from the search itself)
-            if acc.content.contains(where: { ($0["type"]?.string ?? "").hasPrefix("server_tool_use") || ($0["type"]?.string ?? "").hasSuffix("_tool_result") }) {
+            if accumulator.content.contains(where: { block in (block["type"]?.string ?? "").hasPrefix("server_tool_use") || (block["type"]?.string ?? "").hasSuffix("_tool_result") }) {
                 readTheWebNow = true
             }
-            for block in acc.content where block["type"]?.string == "server_tool_use" {
-                if let q = block["input"]?["query"]?.string { onEvent(.lookedUp(tool: block["name"]?.string ?? "web_search", result: q)) }
+            for block in accumulator.content where block["type"]?.string == "server_tool_use" {
+                if let query = block["input"]?["query"]?.string { onEvent(.lookedUp(tool: block["name"]?.string ?? "web_search", result: query)) }
             }
-            switch acc.stopReason {
+            switch accumulator.stopReason {
             case "tool_use":
                 var results: [JSONValue] = []
-                for block in acc.contentForEcho where block["type"]?.string == "tool_use" {
+                for block in accumulator.contentForEcho where block["type"]?.string == "tool_use" {
                     let id = block["id"]?.string ?? ""
                     let name = block["name"]?.string ?? ""
-                    guard !acc.invalidToolIDs.contains(id) else {
+                    guard !accumulator.invalidToolIDs.contains(id) else {
                         results.append(toolResult(id, "The tool input was incomplete or not valid JSON. Try again.", error: true))
                         continue
                     }
@@ -286,10 +286,10 @@ public struct ChatRunner: Sendable {
                     // A speculative reply's tools run only once the reply is chosen
                     if let beforeTool { do { try await beforeTool() } catch { throw failure(error) } }
                     do {
-                        let out = try await tool.run(block["input"] ?? [:])
+                        let toolOutput = try await tool.run(block["input"] ?? [:])
                         if tool.readsWeb { readTheWebNow = true }
-                        onEvent(.lookedUp(tool: name, result: out))
-                        results.append(toolResult(id, out, error: false))
+                        onEvent(.lookedUp(tool: name, result: toolOutput))
+                        results.append(toolResult(id, toolOutput, error: false))
                     } catch {
                         // A Chronicles failure is described in Smith's words, never the server's
                         let why = (error as? ChroniclesError)?.forModel ?? error.localizedDescription
@@ -328,7 +328,7 @@ public struct ChatRunner: Sendable {
                 // answered, and the API refuses any later message while it sits in the history
                 if let last = request.messages.indices.last, let content = request.messages[last]["content"]?.array,
                    content.contains(where: { $0["type"]?.string == "tool_use" }) {
-                    let kept = content.filter { $0["type"]?.string == "text" && !($0["text"]?.string ?? "").isEmpty }
+                    let kept = content.filter { block in block["type"]?.string == "text" && !(block["text"]?.string ?? "").isEmpty }
                     request.messages[last] = ["role": "assistant", "content": .array(kept.isEmpty ? [["type": "text", "text": .string(Self.cutShortNote)]] : kept)]
                 }
                 return result()
@@ -348,21 +348,21 @@ public struct ChatRunner: Sendable {
     }
 
     /// The same sentence, give or take spacing, capitals and the punctuation at its end.
-    static func sameSentence(_ a: String, _ b: String) -> Bool {
-        func norm(_ s: String) -> String {
-            s.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    static func sameSentence(_ first: String, _ second: String) -> Bool {
+        func normalized(_ sentence: String) -> String {
+            sentence.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
                 .trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.whitespaces))
         }
-        let x = norm(a)
-        return !x.isEmpty && x == norm(b)
+        let normalizedFirst = normalized(first)
+        return !normalizedFirst.isEmpty && normalizedFirst == normalized(second)
     }
 
     /// The assistant turn as it goes back into the history. The API refuses an assistant
     /// turn with nothing in it (and every later message after it), so an answer that
     /// came back empty is kept as a short note instead.
     static func echo(_ content: [JSONValue]) -> [JSONValue] {
-        let hasSomething = content.contains { b in
-            b["type"]?.string != "text" || !(b["text"]?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasSomething = content.contains { block in
+            block["type"]?.string != "text" || !(block["text"]?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
         return hasSomething ? content : [["type": "text", "text": "(No answer.)"]]
     }
@@ -382,16 +382,16 @@ public struct ChatRunner: Sendable {
         content.compactMap { block in
             guard block["type"]?.string == "text", let text = block["text"]?.string, text.contains(StateBlockFilter.open) || StateBlockFilter.startsWithAssessment(text) else { return block }
             let rest = StateBlockFilter.strip(text)
-            guard !rest.isEmpty, case .object(var o) = block else { return nil }
-            o["text"] = .string(rest)
-            return .object(o)
+            guard !rest.isEmpty, case .object(var fields) = block else { return nil }
+            fields["text"] = .string(rest)
+            return .object(fields)
         }
     }
 
     private func toolResult(_ id: String, _ content: String, error: Bool) -> JSONValue {
-        var o: [String: JSONValue] = ["type": "tool_result", "tool_use_id": .string(id), "content": .string(content)]
-        if error { o["is_error"] = true }
-        return .object(o)
+        var fields: [String: JSONValue] = ["type": "tool_result", "tool_use_id": .string(id), "content": .string(content)]
+        if error { fields["is_error"] = true }
+        return .object(fields)
     }
 
     /// One short request with no tools, e.g. a summary. Returns the text.
@@ -399,43 +399,43 @@ public struct ChatRunner: Sendable {
     ///   handing back the part that arrived (for an answer that is only any use complete:
     ///   a safety verdict, a rule check).
     public func complete(_ request: ClaudeRequest, whole: Bool = false) async throws -> String {
-        var acc = StreamAccumulator()
-        for try await e in transport.stream(request) { _ = try acc.consume(e) }
+        var accumulator = StreamAccumulator()
+        for try await streamEvent in transport.stream(request) { _ = try accumulator.consume(streamEvent) }
         // A stream that was stopped ends quietly: half an answer is not the answer
         try Task.checkCancellation()
-        if acc.stopReason == "refusal" { throw ClaudeError.refused }
-        if whole, acc.stopReason == "max_tokens" { throw ClaudeError.api("The AI's answer was cut short.") }
-        return acc.text
+        if accumulator.stopReason == "refusal" { throw ClaudeError.refused }
+        if whole, accumulator.stopReason == "max_tokens" { throw ClaudeError.api("The AI's answer was cut short.") }
+        return accumulator.text
     }
 }
 
 /// Whether what they just said is a plain go-ahead ("yes", "go ahead", "please do").
 /// Used after Smith has read from the web: nothing is changed until they say so themselves.
 public enum GoAhead {
-    static let yes = try! NSRegularExpression(
+    static let yesPattern = try! NSRegularExpression(
         pattern: #"^\s*(yes|yeah|yep|yup|sure|ok|okay|please do|yes please|go ahead|go for it|do it|do that|do so|confirm|confirmed|that's right|that is right|correct|absolutely|definitely|sounds good|please)\b"#,
         options: [.caseInsensitive])
-    static let no = try! NSRegularExpression(
+    static let takeBackPattern = try! NSRegularExpression(
         pattern: #"\b(no|not|don't|do not|never|wait|stop|cancel|hold on|instead|actually)\b"#, options: [.caseInsensitive])
 
     /// A short message that opens with a yes and takes nothing back.
     public static func isYes(_ message: String) -> Bool {
-        let t = message.replacingOccurrences(of: "’", with: "'")
-        guard t.split(whereSeparator: \.isWhitespace).count <= 12 else { return false }
-        let range = NSRange(t.startIndex..., in: t)
-        return yes.firstMatch(in: t, range: range) != nil && no.firstMatch(in: t, range: range) == nil
+        let plainMessage = message.replacingOccurrences(of: "’", with: "'")
+        guard plainMessage.split(whereSeparator: \.isWhitespace).count <= 12 else { return false }
+        let range = NSRange(plainMessage.startIndex..., in: plainMessage)
+        return yesPattern.firstMatch(in: plainMessage, range: range) != nil && takeBackPattern.firstMatch(in: plainMessage, range: range) == nil
     }
 }
 
 /// A model's own tool-call markup, when it leaks into the words of a reply
 /// ("<｜DSML｜function_calls>", "<｜DSML｜invoke name="…">" and their closing tags).
 public enum ModelMarkup {
-    public static func strip(_ s: String) -> String {
-        guard s.contains("DSML") || s.contains("function_calls") else { return s }
-        var t = s.replacingOccurrences(
+    public static func strip(_ reply: String) -> String {
+        guard reply.contains("DSML") || reply.contains("function_calls") else { return reply }
+        var stripped = reply.replacingOccurrences(
             of: #"<\s*/?\s*[｜|]\s*DSML\s*[｜|]\s*[A-Za-z_]*(?:\s+[A-Za-z_]+\s*=\s*"[^"]*")*\s*>?"#, with: " ", options: .regularExpression)
-        t = t.replacingOccurrences(of: #"</?\s*(?:antml:)?function_calls\s*>"#, with: " ", options: .regularExpression)
-        return t.replacingOccurrences(of: #"[ \t]{2,}"#, with: " ", options: .regularExpression)
+        stripped = stripped.replacingOccurrences(of: #"</?\s*(?:antml:)?function_calls\s*>"#, with: " ", options: .regularExpression)
+        return stripped.replacingOccurrences(of: #"[ \t]{2,}"#, with: " ", options: .regularExpression)
     }
 }
 
@@ -446,13 +446,13 @@ public struct SentenceSplitter: Sendable {
 
     public mutating func feed(_ text: String) -> [String] {
         buffer += text
-        var out: [String] = []
+        var sentences: [String] = []
         while let end = Self.boundary(in: buffer) {
             let sentence = String(buffer[..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
             buffer = String(buffer[end...])
-            if !sentence.isEmpty { out.append(sentence) }
+            if !sentence.isEmpty { sentences.append(sentence) }
         }
-        return out
+        return sentences
     }
 
     public mutating func flush() -> [String] {
@@ -462,34 +462,34 @@ public struct SentenceSplitter: Sendable {
     }
 
     /// End of the first complete sentence: . ! ? (plus closing quotes/brackets) followed by whitespace, or a newline.
-    static func boundary(in s: String) -> String.Index? {
-        var i = s.startIndex
-        while i < s.endIndex {
-            let c = s[i]
-            if c == "\n" { return s.index(after: i) }
-            if ".!?…".contains(c) {
-                var j = s.index(after: i)
-                while j < s.endIndex, "\"'”’)]".contains(s[j]) { j = s.index(after: j) }
-                if j < s.endIndex, s[j].isWhitespace {
+    static func boundary(in text: String) -> String.Index? {
+        var index = text.startIndex
+        while index < text.endIndex {
+            let character = text[index]
+            if character == "\n" { return text.index(after: index) }
+            if ".!?…".contains(character) {
+                var afterStop = text.index(after: index)
+                while afterStop < text.endIndex, "\"'”’)]".contains(text[afterStop]) { afterStop = text.index(after: afterStop) }
+                if afterStop < text.endIndex, text[afterStop].isWhitespace {
                     // Don't split "e.g. " / "Dr. " / "10.30": need a lowercase-free word before or a real stop.
-                    if c == ".", Self.isAbbreviation(before: i, in: s) { i = s.index(after: i); continue }
-                    return j
+                    if character == ".", Self.isAbbreviation(before: index, in: text) { index = text.index(after: index); continue }
+                    return afterStop
                 }
             }
-            i = s.index(after: i)
+            index = text.index(after: index)
         }
         return nil
     }
 
     static let abbreviations: Set<String> = ["e.g", "i.e", "dr", "mr", "mrs", "ms", "st", "vs", "etc", "approx", "no"]
 
-    static func isAbbreviation(before dot: String.Index, in s: String) -> Bool {
+    static func isAbbreviation(before dot: String.Index, in text: String) -> Bool {
         var start = dot
-        while start > s.startIndex {
-            let p = s.index(before: start)
-            if s[p].isWhitespace { break }
-            start = p
+        while start > text.startIndex {
+            let previous = text.index(before: start)
+            if text[previous].isWhitespace { break }
+            start = previous
         }
-        return abbreviations.contains(String(s[start..<dot]).lowercased())
+        return abbreviations.contains(String(text[start..<dot]).lowercased())
     }
 }

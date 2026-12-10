@@ -62,7 +62,7 @@ struct HomeView: View {
                     }
                 }
             }
-            if let msg = app.importMessage { banner(msg) }
+            if let importMessage = app.importMessage { banner(importMessage) }
         }
         .id(typeSize)
         .environment(\.colorScheme, .dark)
@@ -70,11 +70,11 @@ struct HomeView: View {
             if case .success(let url) = result { app.openURL(url) }
         }
         .alert("Older export", isPresented: Binding(get: { app.pendingOlderImport != nil }, set: { if !$0 { app.pendingOlderImport = nil } })) {
-            Button("Import anyway") { if let u = app.pendingOlderImport { app.importFile(u, allowOlder: true) } }
+            Button("Import anyway") { if let olderExport = app.pendingOlderImport { app.importFile(olderExport, allowOlder: true) } }
             Button("Skip", role: .cancel) { app.pendingOlderImport = nil }
         } message: { Text("This export is older than the data Smith already has. Import it anyway?") }
         .alert("Delete the export file?", isPresented: Binding(get: { app.deleteSourceOffer != nil }, set: { if !$0 { app.deleteSourceOffer = nil } })) {
-            Button("Delete", role: .destructive) { if let u = app.deleteSourceOffer { app.deleteSource(u) } }
+            Button("Delete", role: .destructive) { if let exportFile = app.deleteSourceOffer { app.deleteSource(exportFile) } }
             Button("Keep it", role: .cancel) { app.deleteSourceOffer = nil }
         } message: { Text("Smith has what it needs. The export is an unencrypted copy of your Chronicles data.") }
         .onReceive(NotificationCenter.default.publisher(for: .smithImport)) { _ in importing = true }
@@ -90,10 +90,10 @@ struct HomeView: View {
         Group {
             switch app.page {
             case .letters: LettersView(compact: compact)
-            case .today: TodaySheet()
-            case .goals: GoalsSheet()
+            case .today: TodayView()
+            case .goals: GoalsView()
             case .reminders: RemindersView()
-            case .me: AboutYouView()
+            case .aboutMe: AboutYouView()
             case .settings: SettingsView()
             case .home: EmptyView()
             }
@@ -190,7 +190,7 @@ struct HomeView: View {
     private var gearMenu: some View {
         Menu {
             Button { app.page = .goals } label: { Label("Goals", systemImage: "flag") }
-            Button { app.page = .me } label: { Label("Me", systemImage: "person") }
+            Button { app.page = .aboutMe } label: { Label("Me", systemImage: "person") }
             Divider()
             Button { app.page = .settings } label: { Label("Settings", systemImage: "gearshape") }
             Toggle(isOn: Binding(get: { app.store.settings.muted }, set: { app.setMuted($0) })) {
@@ -255,19 +255,14 @@ struct HomeView: View {
         return "Ask \(CompanionName.resolved(name))"
     }
 
-    private func banner(_ msg: String) -> some View {
+    private func banner(_ message: String) -> some View {
         VStack {
             Spacer()
-            Text(msg).font(Theme.rounded(13, .regular)).padding(.horizontal, 16).padding(.vertical, 10)
+            Text(message).font(Theme.rounded(13, .regular)).padding(.horizontal, 16).padding(.vertical, 10)
                 .background(.ultraThinMaterial, in: Capsule()).padding(.bottom, 150)
                 .onTapGesture { app.importMessage = nil }
                 .accessibilityAddTraits(.isButton).accessibilityHint("Dismisses this message")
-                .task(id: msg) { try? await Task.sleep(for: .seconds(6)); if app.importMessage == msg { app.importMessage = nil } }
+                .task(id: message) { try? await Task.sleep(for: .seconds(6)); if app.importMessage == message { app.importMessage = nil } }
         }
     }
-}
-
-extension Notification.Name {
-    static let smithImport = Notification.Name("smith.import")
-    static let smithTalk = Notification.Name("smith.talk")
 }

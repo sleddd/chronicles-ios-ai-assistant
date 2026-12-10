@@ -41,9 +41,9 @@ public enum ToolGroups {
     /// so every tool call in the history has its definition).
     public static func usedTools(in messages: [JSONValue]) -> Set<String> {
         var used = Set<String>()
-        for m in messages {
-            for b in m["content"]?.array ?? [] where b["type"]?.string == "tool_use" || b["type"]?.string == "server_tool_use" {
-                if let n = b["name"]?.string { used.insert(n) }
+        for message in messages {
+            for block in message["content"]?.array ?? [] where block["type"]?.string == "tool_use" || block["type"]?.string == "server_tool_use" {
+                if let toolName = block["name"]?.string { used.insert(toolName) }
             }
         }
         return used
@@ -69,8 +69,8 @@ public final class ToolExposure: @unchecked Sendable {
     public func add(_ tools: [String]) -> [String] {
         lock.withLock {
             var new: [String] = []
-            for t in tools where !names.contains(t) && (t != "web_search" || webSearchPossible) {
-                names.insert(t); new.append(t)
+            for tool in tools where !names.contains(tool) && (tool != "web_search" || webSearchPossible) {
+                names.insert(tool); new.append(tool)
             }
             return new
         }
@@ -95,13 +95,13 @@ public final class ToolExposure: @unchecked Sendable {
     /// which also travel as user messages, don't count as theirs).
     static func recent(_ history: [JSONValue], turns: Int) -> [JSONValue] {
         var seen = 0
-        for i in history.indices.reversed() {
-            let m = history[i]
-            guard m["role"]?.string == "user" else { continue }
-            let isToolResult = m["content"]?.array?.contains { $0["type"]?.string == "tool_result" } ?? false
+        for messageIndex in history.indices.reversed() {
+            let message = history[messageIndex]
+            guard message["role"]?.string == "user" else { continue }
+            let isToolResult = message["content"]?.array?.contains { $0["type"]?.string == "tool_result" } ?? false
             if isToolResult { continue }
             seen += 1
-            if seen == turns { return Array(history[i...]) }
+            if seen == turns { return Array(history[messageIndex...]) }
         }
         return history
     }
@@ -116,9 +116,9 @@ public struct DiscoverToolsTool: LocalTool {
 
     /// The namespaces, holding only tools that exist right now (no Chronicles actions while locked).
     var namespaces: [ToolGroups.Group] {
-        ToolGroups.groups.map { g in
-            ToolGroups.Group(name: g.name, holds: g.holds,
-                             tools: g.tools.filter { catalog[$0] != nil || ($0 == "web_search" && exposure.webSearchPossible) })
+        ToolGroups.groups.map { group in
+            ToolGroups.Group(name: group.name, holds: group.holds,
+                             tools: group.tools.filter { tool in catalog[tool] != nil || (tool == "web_search" && exposure.webSearchPossible) })
         }.filter { !$0.tools.isEmpty }
     }
 
@@ -131,12 +131,12 @@ public struct DiscoverToolsTool: LocalTool {
     }
 
     /// Web search is named only when it can be used.
-    func holds(_ g: ToolGroups.Group) -> String {
-        guard g.tools.contains("web_search") else { return g.holds }
-        switch g.name {
+    func holds(_ group: ToolGroups.Group) -> String {
+        guard group.tools.contains("web_search") else { return group.holds }
+        switch group.name {
         case "information": return "news, weather and web search"
-        case "media": return g.holds + ", and looking them up on the web"
-        default: return g.holds
+        case "media": return group.holds + ", and looking them up on the web"
+        default: return group.holds
         }
     }
 
@@ -149,34 +149,34 @@ public struct DiscoverToolsTool: LocalTool {
         ], "additionalProperties": false]
     }
     public func run(_ input: JSONValue) async throws -> String {
-        if let d = input["directory"]?.string {
-            guard let g = namespaces.first(where: { $0.name == d }) else { return "No namespace called \(d)." }
-            return "\(g.name): " + g.tools.map { t in
-                t == "web_search" ? "web_search (search the web)" : "\(t) (\(Self.gist(catalog[t] ?? "")))"
+        if let directoryName = input["directory"]?.string {
+            guard let group = namespaces.first(where: { $0.name == directoryName }) else { return "No namespace called \(directoryName)." }
+            return "\(group.name): " + group.tools.map { tool in
+                tool == "web_search" ? "web_search (search the web)" : "\(tool) (\(Self.gist(catalog[tool] ?? "")))"
             }.joined(separator: "; ") + "."
         }
         var wanted: [String] = []
-        if let n = input["namespace"]?.string {
-            guard let g = namespaces.first(where: { $0.name == n }) else { return "No namespace called \(n)." }
-            wanted += g.tools
+        if let namespaceName = input["namespace"]?.string {
+            guard let group = namespaces.first(where: { $0.name == namespaceName }) else { return "No namespace called \(namespaceName)." }
+            wanted += group.tools
         }
         let named = (input["tools"]?.array ?? []).compactMap(\.string)
-        let unknown = named.filter { catalog[$0] == nil && !($0 == "web_search" && exposure.webSearchPossible) }
+        let unknown = named.filter { toolName in catalog[toolName] == nil && !(toolName == "web_search" && exposure.webSearchPossible) }
         wanted += named.filter { !unknown.contains($0) }
         guard !wanted.isEmpty else {
             return unknown.isEmpty ? "Name a namespace or tools to load, or a namespace's directory." : "No tools called \(unknown.joined(separator: ", "))."
         }
         exposure.add(wanted)
         // Names only: the definitions come with the tools, and this answer stays in the history
-        var out = "Loaded for this reply: " + Set(wanted).sorted().joined(separator: ", ") + "."
-        if !unknown.isEmpty { out += " Not found: \(unknown.joined(separator: ", "))." }
-        return out
+        var reply = "Loaded for this reply: " + Set(wanted).sorted().joined(separator: ", ") + "."
+        if !unknown.isEmpty { reply += " Not found: \(unknown.joined(separator: ", "))." }
+        return reply
     }
 
     /// A few words on what a tool does: its first sentence, cut short.
     static func gist(_ description: String) -> String {
-        var s = description.range(of: ". ").map { String(description[..<$0.lowerBound]) } ?? description
-        if s.hasSuffix(".") { s.removeLast() }
-        return s.count > 80 ? String(s.prefix(79)) + "…" : s
+        var firstSentence = description.range(of: ". ").map { String(description[..<$0.lowerBound]) } ?? description
+        if firstSentence.hasSuffix(".") { firstSentence.removeLast() }
+        return firstSentence.count > 80 ? String(firstSentence.prefix(79)) + "…" : firstSentence
     }
 }

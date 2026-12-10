@@ -27,13 +27,13 @@ public struct URLSessionChroniclesTransport: ChroniclesTransport {
     /// No cache, no cookies, no saved credentials: the shared session would keep
     /// answers (and the requests' Authorization headers) in a cache file on disk.
     public static let privateSession: URLSession = {
-        let c = URLSessionConfiguration.ephemeral
-        c.urlCache = nil
-        c.requestCachePolicy = .reloadIgnoringLocalCacheData
-        c.httpCookieStorage = nil
-        c.httpShouldSetCookies = false
-        c.urlCredentialStorage = nil
-        return URLSession(configuration: c)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        configuration.urlCredentialStorage = nil
+        return URLSession(configuration: configuration)
     }()
 
     public func send(method: String, path: String, body: JSONValue?, token: String?) async throws -> HTTPResponse {
@@ -42,23 +42,23 @@ public struct URLSessionChroniclesTransport: ChroniclesTransport {
 
     private func send(method: String, path: String, body: JSONValue?, token: String?, retriesLeft: Int) async throws -> HTTPResponse {
         guard let url = URL(string: path, relativeTo: baseURL) else { throw ChroniclesError.badURL }
-        var req = URLRequest(url: url)
-        req.httpMethod = method
-        req.timeoutInterval = 60
-        req.setValue("application/json", forHTTPHeaderField: "content-type")
-        req.setValue("Smith/1.0", forHTTPHeaderField: "user-agent")
-        if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "authorization") }
-        if let body { req.httpBody = try body.encoded(sortedKeys: false) }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.timeoutInterval = 60
+        request.setValue("application/json", forHTTPHeaderField: "content-type")
+        request.setValue("Smith/1.0", forHTTPHeaderField: "user-agent")
+        if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "authorization") }
+        if let body { request.httpBody = try body.encoded(sortedKeys: false) }
         // Never keep or send cookies: an assistant session is a Bearer token only
-        req.httpShouldHandleCookies = false
-        let (data, response) = try await session.data(for: req)
+        request.httpShouldHandleCookies = false
+        let (data, response) = try await session.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         let json = data.isEmpty ? JSONValue.null : ((try? JSONValue.parse(data)) ?? .string(String(data: data, encoding: .utf8) ?? ""))
-        if status == 429, let retry = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "retry-after"),
-           let secs = Double(retry), secs.isFinite, secs <= 5, retriesLeft > 0 {
+        if status == 429, let retryAfter = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "retry-after"),
+           let retrySeconds = Double(retryAfter), retrySeconds.isFinite, retrySeconds <= 5, retriesLeft > 0 {
             // A short wait at least, and only a couple of tries: a server that keeps
             // answering "retry after 0" must not keep this going for ever
-            try await Task.sleep(for: .seconds(max(0.5, secs)))
+            try await Task.sleep(for: .seconds(max(0.5, retrySeconds)))
             return try await send(method: method, path: path, body: body, token: token, retriesLeft: retriesLeft - 1)
         }
         return HTTPResponse(status: status, body: json)
@@ -87,7 +87,7 @@ public enum ChroniclesError: LocalizedError, Equatable {
         case .locked: "Smith is locked; they need to unlock first."
         case .refused: "Chronicles didn't allow that."
         case .notFound: "That wasn't found in Chronicles."
-        case .missingTopic(let t): "There's no \(t) topic in their Chronicles yet."
+        case .missingTopic(let topicName): "There's no \(topicName) topic in their Chronicles yet."
         case .limit: "Chronicles has had as many changes as it takes for now."
         case .rekeying, .keyChanged: "Chronicles is busy changing its key; try again later."
         case .badURL, .signInFailed, .server: "Chronicles couldn't be reached."
@@ -97,14 +97,14 @@ public enum ChroniclesError: LocalizedError, Equatable {
     public var errorDescription: String? {
         switch self {
         case .badURL: "The Chronicles address in Settings isn’t valid."
-        case .signInFailed(let m): m
+        case .signInFailed(let message): message
         case .locked: "Smith is locked. Unlock with your Chronicles password."
-        case .refused(let m): m
-        case .server(let s, let m): "Chronicles answered \(s): \(m)"
-        case .notFound(let m): m
-        case .missingTopic(let t): "Your Chronicles has no \(t) topic yet. Open Chronicles once to create it."
-        case .limit(let m): m
-        case .rekeying(let m): m
+        case .refused(let message): message
+        case .server(let statusCode, let message): "Chronicles answered \(statusCode): \(message)"
+        case .notFound(let message): message
+        case .missingTopic(let topicName): "Your Chronicles has no \(topicName) topic yet. Open Chronicles once to create it."
+        case .limit(let message): message
+        case .rekeying(let message): message
         case .keyChanged: "Chronicles moved your journal to a new key. Unlock with your password to carry on."
         }
     }
@@ -157,58 +157,58 @@ public struct ChroniclesClient: Sendable {
 
     public func signIn(email: String, password: String) async throws -> SignInResult {
         let secret = try ChroniclesCrypto.authSecret(password: password, email: email)
-        var r = try await transport.send(method: "POST", path: "/api/auth/login",
+        var response = try await transport.send(method: "POST", path: "/api/auth/login",
                                          body: ["email": .string(email), "authSecret": .string(secret), "client": "smith"], token: nil)
         // Older accounts: the sign-in secret was made from the password as typed
-        if r.status == 401, let legacy = ChroniclesCrypto.legacyPasswordForm(password) {
-            let old = try ChroniclesCrypto.authSecret(password: legacy, email: email, asTyped: true)
-            r = try await transport.send(method: "POST", path: "/api/auth/login",
-                                         body: ["email": .string(email), "authSecret": .string(old), "client": "smith"], token: nil)
+        if response.status == 401, let legacy = ChroniclesCrypto.legacyPasswordForm(password) {
+            let legacySecret = try ChroniclesCrypto.authSecret(password: legacy, email: email, asTyped: true)
+            response = try await transport.send(method: "POST", path: "/api/auth/login",
+                                         body: ["email": .string(email), "authSecret": .string(legacySecret), "client": "smith"], token: nil)
         }
-        if r.status == 200, r.body["requires2FA"]?.bool == true, let pending = r.body["pendingToken"]?.string {
+        if response.status == 200, response.body["requires2FA"]?.bool == true, let pending = response.body["pendingToken"]?.string {
             return .needsCode(pendingToken: pending)
         }
-        return .unlocked(try session(from: r, email: email, password: password))
+        return .unlocked(try session(from: response, email: email, password: password))
     }
 
     public func finishTwoFactor(pendingToken: String, code: String, email: String, password: String) async throws -> ChroniclesSession {
-        let r = try await transport.send(method: "POST", path: "/api/auth/login/2fa",
+        let response = try await transport.send(method: "POST", path: "/api/auth/login/2fa",
                                          body: ["pendingToken": .string(pendingToken), "code": .string(code), "client": "smith"], token: nil)
-        return try session(from: r, email: email, password: password)
+        return try session(from: response, email: email, password: password)
     }
 
-    func session(from r: HTTPResponse, email: String, password: String) throws -> ChroniclesSession {
-        guard r.status == 200 else {
-            let msg = r.body["error"]?.string ?? "Sign-in failed."
-            throw ChroniclesError.signInFailed(r.status == 401 ? "That email or password didn’t work." : msg)
+    func session(from response: HTTPResponse, email: String, password: String) throws -> ChroniclesSession {
+        guard response.status == 200 else {
+            let serverMessage = response.body["error"]?.string ?? "Sign-in failed."
+            throw ChroniclesError.signInFailed(response.status == 401 ? "That email or password didn’t work." : serverMessage)
         }
-        guard let token = r.body["token"]?.string, let enc = r.body["encryption"],
-              let salt = enc["kekSalt"]?.string, let wrapped = enc["encryptedMasterKey"]?.string,
-              let iv = enc["kekWrapIv"]?.string, let iterations = enc["kekIterations"]?.int else {
+        guard let token = response.body["token"]?.string, let encryption = response.body["encryption"],
+              let salt = encryption["kekSalt"]?.string, let wrapped = encryption["encryptedMasterKey"]?.string,
+              let iv = encryption["kekWrapIv"]?.string, let iterations = encryption["kekIterations"]?.int else {
             throw ChroniclesError.signInFailed("Chronicles didn’t send what Smith needs. Is the Chronicles AI app switched on?")
         }
-        let mk = try ChroniclesCrypto.unwrapMasterKey(password: password, salt: salt, iv: iv, wrapped: wrapped, iterations: iterations)
-        return ChroniclesSession(email: email, token: token, keys: [mk])
+        let masterKey = try ChroniclesCrypto.unwrapMasterKey(password: password, salt: salt, iv: iv, wrapped: wrapped, iterations: iterations)
+        return ChroniclesSession(email: email, token: token, keys: [masterKey])
     }
 
-    public func signOut(_ s: ChroniclesSession) async {
-        _ = try? await transport.send(method: "POST", path: "/api/auth/logout", body: [:], token: s.token)
+    public func signOut(_ session: ChroniclesSession) async {
+        _ = try? await transport.send(method: "POST", path: "/api/auth/logout", body: [:], token: session.token)
     }
 
     // MARK: calls
 
     @discardableResult
-    func call(_ method: String, _ path: String, _ body: JSONValue? = nil, _ s: ChroniclesSession, allow: Set<Int> = [200, 201]) async throws -> HTTPResponse {
-        let r = try await transport.send(method: method, path: path, body: body, token: s.token)
-        if r.status == 401 { throw ChroniclesError.locked }
-        if r.status == 403 { throw ChroniclesError.refused(r.body["error"]?.string ?? "Not allowed.") }
+    func call(_ method: String, _ path: String, _ body: JSONValue? = nil, _ session: ChroniclesSession, allow: Set<Int> = [200, 201]) async throws -> HTTPResponse {
+        let response = try await transport.send(method: method, path: path, body: body, token: session.token)
+        if response.status == 401 { throw ChroniclesError.locked }
+        if response.status == 403 { throw ChroniclesError.refused(response.body["error"]?.string ?? "Not allowed.") }
         // Not worth retrying soon: the day's limit, or the change list needs clearing in Chronicles
-        if r.status == 429 { throw ChroniclesError.limit(r.body["error"]?.string ?? "Chronicles asked the app to slow down.") }
+        if response.status == 429 { throw ChroniclesError.limit(response.body["error"]?.string ?? "Chronicles asked the app to slow down.") }
         // Moving to a new key: everything waits until it's done
-        if r.status == 409, let m = r.body["error"]?.string, m.localizedCaseInsensitiveContains("new key") { throw ChroniclesError.rekeying(m) }
-        if r.status == 404, !allow.contains(404) { throw ChroniclesError.notFound(r.body["error"]?.string ?? "Not found.") }
-        guard allow.contains(r.status) else { throw ChroniclesError.server(r.status, r.body["error"]?.string ?? "") }
-        return r
+        if response.status == 409, let message = response.body["error"]?.string, message.localizedCaseInsensitiveContains("new key") { throw ChroniclesError.rekeying(message) }
+        if response.status == 404, !allow.contains(404) { throw ChroniclesError.notFound(response.body["error"]?.string ?? "Not found.") }
+        guard allow.contains(response.status) else { throw ChroniclesError.server(response.status, response.body["error"]?.string ?? "") }
+        return response
     }
 }
 
@@ -224,11 +224,11 @@ public struct LiveEntry: Sendable, Equatable {
 }
 
 extension ChroniclesClient {
-    func decryptEntry(_ row: JSONValue, _ s: ChroniclesSession) -> LiveEntry? {
-        guard let id = row["id"]?.int, let ce = row["contentEncrypted"]?.string, let ci = row["contentIv"]?.string,
-              let me = row["metadataEncrypted"]?.string, let mi = row["metadataIv"]?.string else { return nil }
-        let post = EncryptedPost(contentEncrypted: ce, contentIv: ci, metadataEncrypted: me, metadataIv: mi)
-        guard let (content, metadata) = try? ChroniclesCrypto.decryptPost(post, id: id, keys: s.keys) else { return nil }
+    func decryptEntry(_ row: JSONValue, _ session: ChroniclesSession) -> LiveEntry? {
+        guard let id = row["id"]?.int, let contentEncrypted = row["contentEncrypted"]?.string, let contentIV = row["contentIv"]?.string,
+              let metadataEncrypted = row["metadataEncrypted"]?.string, let metadataIV = row["metadataIv"]?.string else { return nil }
+        let post = EncryptedPost(contentEncrypted: contentEncrypted, contentIv: contentIV, metadataEncrypted: metadataEncrypted, metadataIv: metadataIV)
+        guard let (content, metadata) = try? ChroniclesCrypto.decryptPost(post, id: id, keys: session.keys) else { return nil }
         return LiveEntry(id: id, content: content, metadata: metadata,
                          createdAt: metadata["_createdAt"]?.string ?? row["createdAt"]?.string ?? "",
                          updatedAt: row["updatedAt"]?.string ?? "")
@@ -236,51 +236,51 @@ extension ChroniclesClient {
 
     /// Rows that should open but don't mean the key changed (a re-key finished):
     /// never let them silently drop out of Smith's picture of the day.
-    func openAll(_ rows: [JSONValue], _ s: ChroniclesSession) throws -> [LiveEntry] {
-        var out: [LiveEntry] = []
+    func openAll(_ rows: [JSONValue], _ session: ChroniclesSession) throws -> [LiveEntry] {
+        var openedEntries: [LiveEntry] = []
         var failed = 0
         for row in rows {
-            if let e = decryptEntry(row, s) { out.append(e) } else if row["contentEncrypted"]?.string != nil { failed += 1 }
+            if let openedEntry = decryptEntry(row, session) { openedEntries.append(openedEntry) } else if row["contentEncrypted"]?.string != nil { failed += 1 }
         }
-        if failed > 0, failed * 4 >= rows.count || out.isEmpty { throw ChroniclesError.keyChanged }
-        return out
+        if failed > 0, failed * 4 >= rows.count || openedEntries.isEmpty { throw ChroniclesError.keyChanged }
+        return openedEntries
     }
 
-    public func allEntries(_ s: ChroniclesSession) async throws -> (entries: [LiveEntry], cursor: String?) {
-        let cursor = try await call("GET", "/api/entries/cursor", nil, s).body["cursor"]?.string
-        var out: [LiveEntry] = []
+    public func allEntries(_ session: ChroniclesSession) async throws -> (entries: [LiveEntry], cursor: String?) {
+        let cursor = try await call("GET", "/api/entries/cursor", nil, session).body["cursor"]?.string
+        var loadedEntries: [LiveEntry] = []
         var offset = 0
         var pages = 0
         while true {
             pages += 1
             guard pages <= Self.maxPages else { throw ChroniclesError.server(0, "Chronicles kept sending more pages than Smith will read.") }
-            let r = try await call("GET", "/api/entries?v=2&limit=2000&offset=\(offset)", nil, s)
-            let rows = r.body["entries"]?.array ?? []
-            out += try openAll(rows, s)
+            let response = try await call("GET", "/api/entries?v=2&limit=2000&offset=\(offset)", nil, session)
+            let rows = response.body["entries"]?.array ?? []
+            loadedEntries += try openAll(rows, session)
             offset += rows.count
-            if r.body["more"]?.bool != true || rows.isEmpty { break }
+            if response.body["more"]?.bool != true || rows.isEmpty { break }
         }
-        return (out, cursor)
+        return (loadedEntries, cursor)
     }
 
     public enum Changes: Sendable { case reset, changed(entries: [LiveEntry], deleted: [Int], cursor: String) }
 
-    public func changes(since cursor: String, _ s: ChroniclesSession) async throws -> Changes {
-        let r = try await call("GET", "/api/entries/changes?since=\(cursor)", nil, s)
-        if r.body["reset"]?.bool == true { return .reset }
-        return .changed(entries: try openAll(r.body["entries"]?.array ?? [], s),
-                        deleted: (r.body["deleted"]?.array ?? []).compactMap(\.int),
-                        cursor: r.body["cursor"]?.string ?? cursor)
+    public func changes(since cursor: String, _ session: ChroniclesSession) async throws -> Changes {
+        let response = try await call("GET", "/api/entries/changes?since=\(cursor)", nil, session)
+        if response.body["reset"]?.bool == true { return .reset }
+        return .changed(entries: try openAll(response.body["entries"]?.array ?? [], session),
+                        deleted: (response.body["deleted"]?.array ?? []).compactMap(\.int),
+                        cursor: response.body["cursor"]?.string ?? cursor)
     }
 
     /// One entry, or nil when it's gone or hidden from AI (the server answers 404 for both).
-    public func entry(id: Int, _ s: ChroniclesSession) async throws -> LiveEntry? {
-        let r = try await call("GET", "/api/entries/\(id)", nil, s, allow: [200, 404])
-        return r.status == 200 ? decryptEntry(r.body, s) : nil
+    public func entry(id: Int, _ session: ChroniclesSession) async throws -> LiveEntry? {
+        let response = try await call("GET", "/api/entries/\(id)", nil, session, allow: [200, 404])
+        return response.status == 200 ? decryptEntry(response.body, session) : nil
     }
 
-    public func visibleIDs(_ s: ChroniclesSession) async throws -> Set<Int> {
-        Set((try await call("GET", "/api/entries/visible-ids", nil, s).body["ids"]?.array ?? []).compactMap(\.int))
+    public func visibleIDs(_ session: ChroniclesSession) async throws -> Set<Int> {
+        Set((try await call("GET", "/api/entries/visible-ids", nil, session).body["ids"]?.array ?? []).compactMap(\.int))
     }
 
     /// `sealed`: the name was opened with the account's key, which binds it to this id.
@@ -288,43 +288,43 @@ extension ChroniclesClient {
     /// topic, readable ones are left out: otherwise the server could call the Journal
     /// topic "Smith memories" (or "Task") and have its entries read as something
     /// that is sent to the model.
-    public func topics(_ s: ChroniclesSession) async throws -> [(id: Int, name: String, sealed: Bool)] {
-        let rows = try await call("GET", "/api/topics", nil, s).body.array ?? []
+    public func topics(_ session: ChroniclesSession) async throws -> [(id: Int, name: String, sealed: Bool)] {
+        let rows = try await call("GET", "/api/topics", nil, session).body.array ?? []
         let anySealed = rows.contains { $0["payload"]?.string != nil }
         // Each sealed name is opened once
-        var out: [(id: Int, name: String, sealed: Bool)] = []
+        var topicList: [(id: Int, name: String, sealed: Bool)] = []
         for row in rows {
             guard let id = row["id"]?.int else { continue }
-            if let p = row["payload"]?.string, let iv = row["iv"]?.string,
-               let rec = try? ChroniclesCrypto.openRecord(kind: ChroniclesCrypto.RecordKind.topic, id: ChroniclesCrypto.topicRecordID(id), payload: p, iv: iv, keys: s.keys) {
-                out.append((id, rec["name"]?.string ?? "", true))
+            if let payload = row["payload"]?.string, let iv = row["iv"]?.string,
+               let record = try? ChroniclesCrypto.openRecord(kind: ChroniclesCrypto.RecordKind.topic, id: ChroniclesCrypto.topicRecordID(id), payload: payload, iv: iv, keys: session.keys) {
+                topicList.append((id, record["name"]?.string ?? "", true))
             } else if !anySealed, let name = row["name"]?.string {
-                out.append((id, name, false))
+                topicList.append((id, name, false))
             }
         }
         // Sealed topics, and none of them opens: the key changed
-        if anySealed, !out.contains(where: \.sealed) { throw ChroniclesError.keyChanged }
-        return out
+        if anySealed, !topicList.contains(where: \.sealed) { throw ChroniclesError.keyChanged }
+        return topicList
     }
 
     /// The settings an assistant session can read, opened. Sealed ones are decrypted; plain ones passed through.
-    public func settings(_ s: ChroniclesSession) async throws -> [String: JSONValue] {
-        let rows = try await call("GET", "/api/settings", nil, s).body.array ?? []
-        var out: [String: JSONValue] = [:]
+    public func settings(_ session: ChroniclesSession) async throws -> [String: JSONValue] {
+        let rows = try await call("GET", "/api/settings", nil, session).body.array ?? []
+        var openedSettings: [String: JSONValue] = [:]
         for row in rows {
             guard let key = row["key"]?.string, let value = row["value"] else { continue }
             if value["ciphertext"] != nil, value["iv"] != nil {
-                if let opened = try? ChroniclesCrypto.openSetting(key: key, sealed: value, keys: s.keys) { out[key] = opened }
+                if let opened = try? ChroniclesCrypto.openSetting(key: key, sealed: value, keys: session.keys) { openedSettings[key] = opened }
             } else if key == Self.readablePrivacyKey {
                 // The one setting meant to be readable: the server's own copy of the
                 // "Don't share with AI" choices, which can only add to what is hidden.
                 // Everything else Smith reads (the name, habits, goal categories, the home
                 // city, the AI key) Chronicles stores sealed only, so a readable value
                 // for any of them is the server's own words and is not believed.
-                out[key] = value
+                openedSettings[key] = value
             }
         }
-        return out
+        return openedSettings
     }
 
     /// A list that is still "not finished" after this many pages isn't a real list.
@@ -337,40 +337,40 @@ extension ChroniclesClient {
 
 
     /// Dose records (last ~60 days are kept later), or [] when doses are kept from AI.
-    public func doses(_ s: ChroniclesSession) async throws -> [JSONValue] {
-        let r: HTTPResponse
-        do { r = try await call("GET", "/api/doses/all", nil, s) } catch ChroniclesError.refused { return [] }
-        return (r.body["records"]?.array ?? []).compactMap { row in
-            guard let id = row["id"]?.string, let date = row["date"]?.string, let p = row["payload"]?.string, let iv = row["iv"]?.string,
-                  let rid = try? ChroniclesCrypto.doseRecordID(uuid: id, date: date),
-                  var rec = try? ChroniclesCrypto.openRecord(kind: ChroniclesCrypto.RecordKind.dose, id: rid, payload: p, iv: iv, keys: s.keys).object
+    public func doses(_ session: ChroniclesSession) async throws -> [JSONValue] {
+        let response: HTTPResponse
+        do { response = try await call("GET", "/api/doses/all", nil, session) } catch ChroniclesError.refused { return [] }
+        return (response.body["records"]?.array ?? []).compactMap { row in
+            guard let id = row["id"]?.string, let date = row["date"]?.string, let payload = row["payload"]?.string, let iv = row["iv"]?.string,
+                  let recordID = try? ChroniclesCrypto.doseRecordID(uuid: id, date: date),
+                  var doseRecord = try? ChroniclesCrypto.openRecord(kind: ChroniclesCrypto.RecordKind.dose, id: recordID, payload: payload, iv: iv, keys: session.keys).object
             else { return nil }
-            rec["id"] = .string(id); rec["date"] = .string(date)
-            return .object(rec)
+            doseRecord["id"] = .string(id); doseRecord["date"] = .string(date)
+            return .object(doseRecord)
         }
     }
 
     /// Bills (decrypted, with their ids), or [] when bills are kept from AI.
-    public func bills(_ s: ChroniclesSession) async throws -> [JSONValue] {
-        var out: [JSONValue] = []
+    public func bills(_ session: ChroniclesSession) async throws -> [JSONValue] {
+        var billRecords: [JSONValue] = []
         var offset = 0
         var pages = 0
         while true {
             pages += 1
             guard pages <= Self.maxPages else { throw ChroniclesError.server(0, "Chronicles kept sending more pages than Smith will read.") }
-            let r: HTTPResponse
-            do { r = try await call("GET", "/api/finance/bills?v=2&offset=\(offset)", nil, s) } catch ChroniclesError.refused { return [] }
-            let rows = r.body["records"]?.array ?? []
+            let response: HTTPResponse
+            do { response = try await call("GET", "/api/finance/bills?v=2&offset=\(offset)", nil, session) } catch ChroniclesError.refused { return [] }
+            let rows = response.body["records"]?.array ?? []
             for row in rows {
-                guard let id = row["id"]?.string, let p = row["payload"]?.string, let iv = row["iv"]?.string,
-                      var rec = try? ChroniclesCrypto.openRecord(kind: "bills", id: id, payload: p, iv: iv, keys: s.keys).object else { continue }
-                rec["id"] = .string(id)
-                out.append(.object(rec))
+                guard let id = row["id"]?.string, let payload = row["payload"]?.string, let iv = row["iv"]?.string,
+                      var billRecord = try? ChroniclesCrypto.openRecord(kind: "bills", id: id, payload: payload, iv: iv, keys: session.keys).object else { continue }
+                billRecord["id"] = .string(id)
+                billRecords.append(.object(billRecord))
             }
             offset += rows.count
-            if r.body["more"]?.bool != true || rows.isEmpty { break }
+            if response.body["more"]?.bool != true || rows.isEmpty { break }
         }
-        return out
+        return billRecords
     }
 }
 
@@ -383,10 +383,10 @@ public struct HomePlace: Codable, Equatable, Sendable {
     public init(name: String, latitude: Double, longitude: Double, timezone: String?) {
         self.name = name; self.latitude = latitude; self.longitude = longitude; self.timezone = timezone
     }
-    init?(_ v: JSONValue?) {
-        guard let v, let name = v["name"]?.string, let lat = v["latitude"]?.double, let lon = v["longitude"]?.double,
-              (-90...90).contains(lat), (-180...180).contains(lon) else { return nil }
-        self.init(name: name, latitude: lat, longitude: lon, timezone: v["timezone"]?.string)
+    init?(_ place: JSONValue?) {
+        guard let place, let name = place["name"]?.string, let latitude = place["latitude"]?.double, let longitude = place["longitude"]?.double,
+              (-90...90).contains(latitude), (-180...180).contains(longitude) else { return nil }
+        self.init(name: name, latitude: latitude, longitude: longitude, timezone: place["timezone"]?.string)
     }
 }
 
@@ -416,13 +416,13 @@ public actor ChroniclesLiveSync {
     var rememberedPrivacy: JSONValue?
     /// The highest revision seen of the AI key setting. Chronicles numbers each save
     /// of it (`_rev`, inside the sealed value), so an older number is an old copy replayed.
-    var aiConfigRev: Double
+    var aiConfigRevision: Double
 
-    public init(client: ChroniclesClient, session: ChroniclesSession, rememberedPrivacy: JSONValue? = nil, aiConfigRev: Double = 0) {
-        self.client = client; self.session = session; self.rememberedPrivacy = rememberedPrivacy; self.aiConfigRev = aiConfigRev
+    public init(client: ChroniclesClient, session: ChroniclesSession, rememberedPrivacy: JSONValue? = nil, aiConfigRevision: Double = 0) {
+        self.client = client; self.session = session; self.rememberedPrivacy = rememberedPrivacy; self.aiConfigRevision = aiConfigRevision
     }
 
-    static func rev(_ v: JSONValue?) -> Double { v?["_rev"]?.double ?? 0 }
+    static func revision(_ setting: JSONValue?) -> Double { setting?["_rev"]?.double ?? 0 }
 
     /// Topic ids already in use, as far as this device has seen.
     public func knownTopicIDs() -> Set<Int> { seenTopicIDs.union(topicNames.keys) }
@@ -458,7 +458,7 @@ public actor ChroniclesLiveSync {
         public var legacyLeft: [String: Int] = [:]
         /// The sealed "Don't share with AI" choices now believed, for the app to keep.
         public var sealedPrivacy: JSONValue?
-        public var aiConfigRev: Double = 0
+        public var aiConfigRevision: Double = 0
     }
 
     var journalIDs: Set<Int> = []
@@ -475,9 +475,9 @@ public actor ChroniclesLiveSync {
     /// list. The server already leaves these out; this is Smith's own check, so
     /// an entry the server sent by mistake still never reaches the snapshot,
     /// the summaries or the model.
-    static func keptFromAI(_ e: LiveEntry, hiddenTopics: Set<Int>) -> Bool {
-        if e.metadata["_aiHidden"]?.bool == true { return true }
-        guard let topic = ExportParser.topicNumber(e.metadata) else { return false }
+    static func keptFromAI(_ entry: LiveEntry, hiddenTopics: Set<Int>) -> Bool {
+        if entry.metadata["_aiHidden"]?.bool == true { return true }
+        guard let topic = ExportParser.topicNumber(entry.metadata) else { return false }
         return hiddenTopics.contains(topic)
     }
 
@@ -506,7 +506,7 @@ public actor ChroniclesLiveSync {
         var journalEntries = self.journalEntries
         let journalBefore = self.journalIDs
         let topics = try await client.topics(session)
-        topicNames = Dictionary(topics.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+        topicNames = Dictionary(topics.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
         sealedTopicIDs = Set(topics.filter(\.sealed).map(\.id))
         seenTopicIDs.formUnion(topicNames.keys)
         // First, so every entry taken below is checked against the account's choices
@@ -517,11 +517,11 @@ public actor ChroniclesLiveSync {
         let sealedNow = settings[ChroniclesClient.sealedPrivacyKey]
         if let before = rememberedPrivacy {
             // (A copy with no revision at all is from before they were numbered: older than any numbered one)
-            let older = Self.rev(sealedNow) < Self.rev(before)
+            let older = Self.revision(sealedNow) < Self.revision(before)
             if sealedNow == nil || older {
                 var joined = before.object ?? [:]
-                for k in ["hiddenTopicIds", "hiddenFeatures"] {
-                    joined[k] = .array((before[k]?.array ?? []) + (sealedNow?[k]?.array ?? []))
+                for listKey in ["hiddenTopicIds", "hiddenFeatures"] {
+                    joined[listKey] = .array((before[listKey]?.array ?? []) + (sealedNow?[listKey]?.array ?? []))
                 }
                 settings[ChroniclesClient.sealedPrivacyKey] = .object(joined)
             } else {
@@ -532,52 +532,52 @@ public actor ChroniclesLiveSync {
         }
         // The AI key setting the same way: an older copy (a key since replaced, or AI
         // since switched off) is not used
-        if let cfg = settings["aiConfig"] {
-            if Self.rev(cfg) < aiConfigRev { settings["aiConfig"] = nil } else { aiConfigRev = Self.rev(cfg) }
+        if let aiConfig = settings["aiConfig"] {
+            if Self.revision(aiConfig) < aiConfigRevision { settings["aiConfig"] = nil } else { aiConfigRevision = Self.revision(aiConfig) }
         }
-        let kept = Self.keptFromAI(settings)
-        let hiddenTopics = kept.topics
+        let privacyChoices = Self.keptFromAI(settings)
+        let hiddenTopics = privacyChoices.topics
         // A feature kept from AI: its records are never asked for or held, whatever the server would send
-        if kept.features.contains("habits") { settings["habitLog"] = nil }
-        if kept.features.contains("vision") { settings["goalCategories"] = nil }
+        if privacyChoices.features.contains("habits") { settings["habitLog"] = nil }
+        if privacyChoices.features.contains("vision") { settings["goalCategories"] = nil }
         var changedJournal: [LiveEntry] = []
         var removed = Set<Int>()
 
-        func isJournal(_ e: LiveEntry) -> Bool {
-            let w = e.metadata["_widgetType"]?.string
-            if w == "saved-chat" || w == "wellness-checkin" { return false }
-            let t = ExportParser.topicNumber(e.metadata)
-            return ExportParser.kind(of: t.flatMap { topicNames[$0] }) == nil
+        func isJournal(_ entry: LiveEntry) -> Bool {
+            let widget = entry.metadata["_widgetType"]?.string
+            if widget == "saved-chat" || widget == "wellness-checkin" { return false }
+            let topicID = ExportParser.topicNumber(entry.metadata)
+            return ExportParser.kind(of: topicID.flatMap { topicNames[$0] }) == nil
         }
-        func take(_ e: LiveEntry) {
-            if let t = ExportParser.topicNumber(e.metadata) { seenTopicIDs.insert(t) }
+        func take(_ entry: LiveEntry) {
+            if let topicID = ExportParser.topicNumber(entry.metadata) { seenTopicIDs.insert(topicID) }
             // Kept from AI: never held, whatever the server sent
-            if Self.keptFromAI(e, hiddenTopics: hiddenTopics) {
-                entries[e.id] = nil; journalEntries[e.id] = nil
-                if journalIDs.remove(e.id) != nil { removed.insert(e.id) }
+            if Self.keptFromAI(entry, hiddenTopics: hiddenTopics) {
+                entries[entry.id] = nil; journalEntries[entry.id] = nil
+                if journalIDs.remove(entry.id) != nil { removed.insert(entry.id) }
                 return
             }
-            if isJournal(e) {
-                journalIDs.insert(e.id)
-                entries[e.id] = nil
-                journalEntries[e.id] = e
-                changedJournal.append(e)
+            if isJournal(entry) {
+                journalIDs.insert(entry.id)
+                entries[entry.id] = nil
+                journalEntries[entry.id] = entry
+                changedJournal.append(entry)
             } else {
-                journalIDs.remove(e.id)
-                journalEntries[e.id] = nil
-                entries[e.id] = e
+                journalIDs.remove(entry.id)
+                journalEntries[entry.id] = nil
+                entries[entry.id] = entry
             }
         }
 
-        var full = cursor == nil
+        var needsFullLoad = cursor == nil
         var visibleNow: Set<Int>?
-        if let c = cursor {
-            switch try await client.changes(since: c, session) {
-            case .reset: full = true
-            case .changed(let changed, let deleted, let next):
+        if let lastCursor = cursor {
+            switch try await client.changes(since: lastCursor, session) {
+            case .reset: needsFullLoad = true
+            case .changed(let changed, let deleted, let nextCursor):
                 changed.forEach(take)
                 for id in deleted { entries[id] = nil; journalEntries[id] = nil; if journalIDs.remove(id) != nil { removed.insert(id) } }
-                cursor = next
+                cursor = nextCursor
                 // Hidden from AI since: drop it (the change feed doesn't say so)
                 let visible = try await client.visibleIDs(session)
                 visibleNow = visible
@@ -587,30 +587,30 @@ public actor ChroniclesLiveSync {
                 // change feed never sends it. Whatever is visible and not held is fetched
                 let missing = visible.subtracting(entries.keys).subtracting(journalIDs)
                 if missing.count > Self.refetchLimit {
-                    full = true
+                    needsFullLoad = true
                 } else {
                     for id in missing.sorted() {
-                        if let e = try await client.entry(id: id, session) { take(e) }
+                        if let refetched = try await client.entry(id: id, session) { take(refetched) }
                     }
                 }
             }
         }
         // A topic put on the list since: what is held from it goes (the server's
         // list says so too; this doesn't wait for it)
-        for (id, e) in entries where Self.keptFromAI(e, hiddenTopics: hiddenTopics) { entries[id] = nil }
-        for (id, e) in journalEntries where Self.keptFromAI(e, hiddenTopics: hiddenTopics) { journalEntries[id] = nil; journalIDs.remove(id); removed.insert(id) }
-        if full {
-            let (all, c) = try await client.allEntries(session)
+        for (id, heldEntry) in entries where Self.keptFromAI(heldEntry, hiddenTopics: hiddenTopics) { entries[id] = nil }
+        for (id, heldEntry) in journalEntries where Self.keptFromAI(heldEntry, hiddenTopics: hiddenTopics) { journalEntries[id] = nil; journalIDs.remove(id); removed.insert(id) }
+        if needsFullLoad {
+            let (allLoaded, freshCursor) = try await client.allEntries(session)
             // Everything is read again: what the change feed gave above is in it too
             entries = [:]; journalIDs = []; journalEntries = [:]; changedJournal = []
-            all.forEach(take)
+            allLoaded.forEach(take)
             removed = journalBefore.subtracting(journalIDs)
-            cursor = c
-            visibleNow = Set(all.map(\.id))
+            cursor = freshCursor
+            visibleNow = Set(allLoaded.map(\.id))
         }
 
-        let doses = kept.features.contains("doses") ? [] : try await client.doses(session)
-        let bills = kept.features.contains("bills") ? [] : try await client.bills(session)
+        let doses = privacyChoices.features.contains("doses") ? [] : try await client.doses(session)
+        let bills = privacyChoices.features.contains("bills") ? [] : try await client.bills(session)
 
         // Everything arrived: now it is kept
         self.entries = entries; self.journalIDs = journalIDs; self.journalEntries = journalEntries; self.cursor = cursor
@@ -618,51 +618,51 @@ public actor ChroniclesLiveSync {
         self.lastVisibleIDs = visibleNow
 
         // The same document shape as Export All, so the same privacy filters apply
-        let entryJSON: [JSONValue] = (Array(entries.values) + changedJournal).map { e in
-            ["id": .number(Double(e.id)), "content": .string(e.content), "metadata": e.metadata,
-             "createdAt": .string(e.createdAt), "updatedAt": .string(e.updatedAt)]
+        let entryJSON: [JSONValue] = (Array(entries.values) + changedJournal).map { entry in
+            ["id": .number(Double(entry.id)), "content": .string(entry.content), "metadata": entry.metadata,
+             "createdAt": .string(entry.createdAt), "updatedAt": .string(entry.updatedAt)]
         }
-        let doc: JSONValue = [
+        let exportDocument: JSONValue = [
             "app": "chronicles", "kind": "full-export", "version": 1,
             "exportedAt": .string(SmithRecord.iso.string(from: now)),
             "entries": .array(entryJSON),
             "topics": .array(topics.map { ["id": .number(Double($0.id)), "name": .string($0.name)] }),
-            "medicationDoseLogs": .array(doses.map { d in
-                ["id": d["id"] ?? .null, "date": d["date"] ?? .null, "medicationPostId": d["medicationPostId"] ?? .null,
-                 "scheduledTime": d["scheduledTime"] ?? .null, "status": d["status"] ?? .null, "asNeeded": d["asNeeded"] ?? false]
+            "medicationDoseLogs": .array(doses.map { dose in
+                ["id": dose["id"] ?? .null, "date": dose["date"] ?? .null, "medicationPostId": dose["medicationPostId"] ?? .null,
+                 "scheduledTime": dose["scheduledTime"] ?? .null, "status": dose["status"] ?? .null, "asNeeded": dose["asNeeded"] ?? false]
             }),
             "settings": .object(settings),
             "finance": ["bills": .array(bills)],
         ]
-        let parsed = try ExportParser.parse(doc, now: now)
+        let parsed = try ExportParser.parse(exportDocument, now: now)
         var result = Result(snapshot: parsed.snapshot, journal: parsed.journal, removedJournalIDs: Set(removed.map(String.init)),
-                            isFullLoad: full, hiddenTopicIDs: hiddenTopics, hiddenFeatures: kept.features, ai: ChroniclesAI.from(settings["aiConfig"]),
+                            isFullLoad: needsFullLoad, hiddenTopicIDs: hiddenTopics, hiddenFeatures: privacyChoices.features, ai: ChroniclesAI.from(settings["aiConfig"]),
                             homePlace: HomePlace(settings["dashboardConfig"]?["places"]?.array?.first))
         // Smith's own topics and what's in them (newest first)
         // Only a sealed name makes a topic one of Smith's
-        for (id, name) in topicNames where sealedTopicIDs.contains(id) { if let t = SmithTopics.which(name) { result.smithTopicIDs[t] = id } }
+        for (id, name) in topicNames where sealedTopicIDs.contains(id) { if let smithTopicName = SmithTopics.which(name) { result.smithTopicIDs[smithTopicName] = id } }
         result.sealedPrivacy = rememberedPrivacy
-        result.aiConfigRev = aiConfigRev
-        let smithTopic = Dictionary(result.smithTopicIDs.map { ($0.value, $0.key) }, uniquingKeysWith: { a, _ in a })
+        result.aiConfigRevision = aiConfigRevision
+        let smithTopic = Dictionary(result.smithTopicIDs.map { ($0.value, $0.key) }, uniquingKeysWith: { first, _ in first })
         let legacyLetters = Set(topicNames.filter { sealedTopicIDs.contains($0.key) && SmithTopics.isLegacyLetters($0.value) }.keys)
         for (name, _) in result.smithTopicIDs where SmithTopics.isLegacy(name) { result.legacyLeft[name] = 0 }
-        for e in entries.values {
-            guard let t = ExportParser.topicNumber(e.metadata), let name = smithTopic[t], SmithTopics.isLegacy(name) else { continue }
+        for entry in entries.values {
+            guard let topicID = ExportParser.topicNumber(entry.metadata), let name = smithTopic[topicID], SmithTopics.isLegacy(name) else { continue }
             result.legacyLeft[name, default: 0] += 1
-            if name == SmithTopics.changes { result.legacyChanges.append(e.id) }
+            if name == SmithTopics.changes { result.legacyChanges.append(entry.id) }
         }
-        result.smithRecords = entries.values.compactMap { e -> (Date, RemoteSmithRecord)? in
-            guard let t = ExportParser.topicNumber(e.metadata) else { return nil }
+        result.smithRecords = entries.values.compactMap { entry -> (Date, RemoteSmithRecord)? in
+            guard let topicID = ExportParser.topicNumber(entry.metadata) else { return nil }
             // In the old "Letters" topic only what Smith itself made is Smith's; the rest is the person's own
-            let inLetters = smithTopic[t] == nil && legacyLetters.contains(t)
-                && e.metadata["_customFields"]?["smithKind"]?.string == "letter"
-            guard let topic = smithTopic[t] ?? (inLetters ? SmithTopics.letters : nil) else { return nil }
+            let inLetters = smithTopic[topicID] == nil && legacyLetters.contains(topicID)
+                && entry.metadata["_customFields"]?["smithKind"]?.string == "letter"
+            guard let topic = smithTopic[topicID] ?? (inLetters ? SmithTopics.letters : nil) else { return nil }
             // Anything still in one of Smith's old topics moves to AI Memory
             let misplaced = inLetters || SmithTopics.isLegacy(topic)
-            let updated = SmithRecord.date(.string(e.updatedAt)) ?? SmithRecord.date(.string(e.createdAt)) ?? .distantPast
-            guard let rec = SmithRecord.from(content: e.content, metadata: e.metadata, topic: topic, entryID: e.id, updatedAt: updated) else { return nil }
-            let owned = e.metadata["_customFields"]?["smithKind"]?.string != nil
-            return (updated, RemoteSmithRecord(entryID: e.id, record: rec, owned: owned, misplaced: misplaced,
+            let updated = SmithRecord.date(.string(entry.updatedAt)) ?? SmithRecord.date(.string(entry.createdAt)) ?? .distantPast
+            guard let record = SmithRecord.from(content: entry.content, metadata: entry.metadata, topic: topic, entryID: entry.id, updatedAt: updated) else { return nil }
+            let owned = entry.metadata["_customFields"]?["smithKind"]?.string != nil
+            return (updated, RemoteSmithRecord(entryID: entry.id, record: record, owned: owned, misplaced: misplaced,
                                                 oldTopic: misplaced ? (inLetters ? SmithTopics.legacyLetters : topic) : nil))
         }.sorted { $0.0 > $1.0 }.map(\.1)
         return result
@@ -675,10 +675,10 @@ public actor ChroniclesLiveSync {
     /// was hidden from AI or shared again (the entry itself didn't change), so the list
     /// of ids the AI app may see is compared with the one seen last time.
     public func hasChanges() async -> Bool {
-        guard let c = cursor else { return true }
-        guard let r = try? await client.call("GET", "/api/entries/changes?since=\(c)", nil, session) else { return false }
-        if r.body["reset"]?.bool == true { return true }
-        if !(r.body["entries"]?.array ?? []).isEmpty || !(r.body["deleted"]?.array ?? []).isEmpty { return true }
+        guard let lastCursor = cursor else { return true }
+        guard let response = try? await client.call("GET", "/api/entries/changes?since=\(lastCursor)", nil, session) else { return false }
+        if response.body["reset"]?.bool == true { return true }
+        if !(response.body["entries"]?.array ?? []).isEmpty || !(response.body["deleted"]?.array ?? []).isEmpty { return true }
         guard let visible = try? await client.visibleIDs(session) else { return false }
         defer { lastVisibleIDs = visible }
         if let last = lastVisibleIDs { return last != visible }
@@ -689,21 +689,21 @@ public actor ChroniclesLiveSync {
     /// laid over them (read, not kept: the next refresh takes the changes properly).
     /// For "is there one already?" checks made just before creating something.
     private func heldAndChangedSince() async -> [LiveEntry] {
-        guard let c = cursor, case .changed(let changed, let deleted, _)? = try? await client.changes(since: c, session) else {
+        guard let lastCursor = cursor, case .changed(let changed, let deleted, _)? = try? await client.changes(since: lastCursor, session) else {
             return Array(entries.values)
         }
-        var all = entries
-        for id in deleted { all[id] = nil }
-        for e in changed { all[e.id] = Self.keptFromAI(e, hiddenTopics: hiddenTopics) ? nil : e }
-        return Array(all.values)
+        var held = entries
+        for id in deleted { held[id] = nil }
+        for changedEntry in changed { held[changedEntry.id] = Self.keptFromAI(changedEntry, hiddenTopics: hiddenTopics) ? nil : changedEntry }
+        return Array(held.values)
     }
 
     /// The entry id of the wellness check-in for a day, if there is one: among the
     /// entries held, or made in Chronicles since the last refresh.
     public func wellnessEntryID(day: String) async -> Int? {
         func find(_ list: some Sequence<LiveEntry>) -> Int? {
-            list.first { e in
-                e.metadata["_widgetType"]?.string == "wellness-checkin" && e.metadata["_customFields"]?["date"]?.string == day
+            list.first { entry in
+                entry.metadata["_widgetType"]?.string == "wellness-checkin" && entry.metadata["_customFields"]?["date"]?.string == day
             }?.id
         }
         if let id = find(entries.values) { return id }
@@ -721,21 +721,21 @@ public actor ChroniclesLiveSync {
     /// Their journal, searched here on the device: the entries held (everything Chronicles
     /// lets the AI app see), newest first, less any in a "never mention" topic. Returns
     /// the hits within the query's limit, and how many matched in all.
-    public func searchJournal(_ q: JournalQuery, neverMention: Set<String> = []) -> (hits: [JournalHit], total: Int) {
-        var all: [(created: String, hit: JournalHit)] = []
-        for e in journalEntries.values {
-            let topicID = ExportParser.topicNumber(e.metadata)
-            if let t = topicID, neverMention.contains(String(t)) { continue }
+    public func searchJournal(_ query: JournalQuery, neverMention: Set<String> = []) -> (hits: [JournalHit], total: Int) {
+        var matched: [(created: String, hit: JournalHit)] = []
+        for entry in journalEntries.values {
+            let topicID = ExportParser.topicNumber(entry.metadata)
+            if let entryTopicID = topicID, neverMention.contains(String(entryTopicID)) { continue }
             let topic = topicID.flatMap { topicNames[$0] } ?? "Journal"
-            let tags = EntryTags.of(e.metadata["_customFields"])
-            let text = ExportParser.plainText(fromHTML: e.content)
+            let tags = EntryTags.of(entry.metadata["_customFields"])
+            let text = ExportParser.plainText(fromHTML: entry.content)
             if text == "[Decryption failed]" { continue }
-            let day = e.createdAt.count >= 10 ? String(e.createdAt.prefix(10)) : ""
-            guard JournalSearch.matches(q, day: day, topic: topic, tags: tags, text: text) else { continue }
-            all.append((e.createdAt, JournalHit(id: e.id, day: day, topic: topic, tags: tags, text: text)))
+            let day = entry.createdAt.count >= 10 ? String(entry.createdAt.prefix(10)) : ""
+            guard JournalSearch.matches(query, day: day, topic: topic, tags: tags, text: text) else { continue }
+            matched.append((entry.createdAt, JournalHit(id: entry.id, day: day, topic: topic, tags: tags, text: text)))
         }
-        all.sort { $0.created != $1.created ? $0.created > $1.created : $0.hit.id > $1.hit.id }
-        return (Array(all.prefix(q.limit).map(\.hit)), all.count)
+        matched.sort { $0.created != $1.created ? $0.created > $1.created : $0.hit.id > $1.hit.id }
+        return (Array(matched.prefix(query.limit).map(\.hit)), matched.count)
     }
     public func topicID(named names: [String]) -> Int? {
         let wanted = Set(names.map { $0.lowercased() })
@@ -745,10 +745,10 @@ public actor ChroniclesLiveSync {
 
     /// A medication's name and fields, for its per-dose nutrients.
     public func medication(_ id: Int) -> (name: String, fields: JSONValue)? {
-        guard let e = entries[id] else { return nil }
-        let cf = e.metadata["_customFields"] ?? [:]
-        let name = cf["medicationName"]?.string ?? ExportParser.plainText(fromHTML: e.content).split(separator: "\n").first.map(String.init) ?? "Medication"
-        return (name.isEmpty ? "Medication" : name, cf)
+        guard let medicationEntry = entries[id] else { return nil }
+        let customFields = medicationEntry.metadata["_customFields"] ?? [:]
+        let name = customFields["medicationName"]?.string ?? ExportParser.plainText(fromHTML: medicationEntry.content).split(separator: "\n").first.map(String.init) ?? "Medication"
+        return (name.isEmpty ? "Medication" : name, customFields)
     }
 
     /// Whether a Meals row is already linked to this taken dose (held, or added since the last refresh).

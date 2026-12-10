@@ -28,12 +28,12 @@ public enum MemoryRecall {
 
     public static func select(_ store: AboutYouStore, _ query: Query, limit: Int = 24) -> [Fact] {
         let words = AboutYouStore.words(query.text)
-        let available = MemoryDigest.available(store).filter { f in
-            (query.subject == nil || subject(of: f) == query.subject)
-                && (query.state == nil || (f.metadata?.state ?? .active) == query.state)
-                && query.tags.allSatisfy { f.tagged($0) }
+        let available = MemoryDigest.available(store).filter { memory in
+            (query.subject == nil || subject(of: memory) == query.subject)
+                && (query.state == nil || (memory.metadata?.state ?? .active) == query.state)
+                && query.tags.allSatisfy { memory.tagged($0) }
         }
-        func haystack(_ f: Fact) -> Set<String> { AboutYouStore.words(f.text + " " + f.allTags.joined(separator: " ")) }
+        func haystack(_ memory: Fact) -> Set<String> { AboutYouStore.words(memory.text + " " + memory.allTags.joined(separator: " ")) }
         let byMeaning = words.isEmpty ? [] : MemorySemantics.close(to: query.text, among: available.map { ($0.id, $0.text) })
         let close = Set(byMeaning)
         func score(_ fact: Fact) -> Int {
@@ -50,11 +50,11 @@ public enum MemoryRecall {
             directIDs.contains($0.id) || related.contains($0.id)
                 || !Set($0.metadata?.relatedIDs ?? []).isDisjoint(with: directIDs)
         }
-        let sorted = candidates.sorted { a, b in
-            let aScore = score(a), bScore = score(b)
-            if aScore != bScore { return aScore > bScore }
-            if a.updatedAt != b.updatedAt { return a.updatedAt > b.updatedAt }
-            return a.id.uuidString < b.id.uuidString
+        let sorted = candidates.sorted { firstFact, secondFact in
+            let firstScore = score(firstFact), secondScore = score(secondFact)
+            if firstScore != secondScore { return firstScore > secondScore }
+            if firstFact.updatedAt != secondFact.updatedAt { return firstFact.updatedAt > secondFact.updatedAt }
+            return firstFact.id.uuidString < secondFact.id.uuidString
         }
         var seen = Set<String>()
         return Array(sorted.filter { fact in
@@ -65,8 +65,8 @@ public enum MemoryRecall {
     }
 
     /// Whom a note is about: as recorded, or (for older notes) from its kind.
-    static func subject(of f: Fact) -> MemoryMetadata.Subject {
-        f.metadata?.subject ?? (f.category == .smith ? .companion : .user)
+    static func subject(of note: Fact) -> MemoryMetadata.Subject {
+        note.metadata?.subject ?? (note.category == .smith ? .companion : .user)
     }
 
     public static func text(store: AboutYouStore, conversations: [ConversationSummary], query: String) -> String {
@@ -111,43 +111,43 @@ public enum MemoryRecall {
     }
 
     /// Whole records by id (or words): full text, every field, earlier versions, and what each is linked to.
-    public static func read(store: AboutYouStore, conversations: [ConversationSummary], refs: [String]) -> String {
-        var out: [JSONValue] = []
+    public static func read(store: AboutYouStore, conversations: [ConversationSummary], references: [String]) -> String {
+        var records: [JSONValue] = []
         var missing: [String] = []
-        let available = Dictionary(MemoryDigest.available(store).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        for ref in refs.prefix(10) {
-            if let f = store.find(ref), available[f.id] != nil {
-                var object = summary(of: f)
-                object["text"] = .string(String(f.text.prefix(6000)))
-                if let revisions = f.revisions, !revisions.isEmpty {
+        let available = Dictionary(MemoryDigest.available(store).map { ($0.id, $0) }, uniquingKeysWith: { firstNote, _ in firstNote })
+        for reference in references.prefix(10) {
+            if let note = store.find(reference), available[note.id] != nil {
+                var object = summary(of: note)
+                object["text"] = .string(String(note.text.prefix(6000)))
+                if let revisions = note.revisions, !revisions.isEmpty {
                     object["prior_versions"] = .array(revisions.suffix(5).map {
                         ["text": .string(String($0.text.prefix(1500))), "revised_at": .string(iso($0.revisedAt))]
                     })
                 }
-                let links = (f.metadata?.relatedIDs ?? []).compactMap { available[$0] }
-                    + available.values.filter { $0.metadata?.relatedIDs?.contains(f.id) == true }
+                let links = (note.metadata?.relatedIDs ?? []).compactMap { available[$0] }
+                    + available.values.filter { $0.metadata?.relatedIDs?.contains(note.id) == true }
                 if !links.isEmpty {
                     object["linked"] = .array(links.prefix(10).map {
                         ["id": .string(AboutYouStore.shortID($0)), "text": .string(String($0.text.prefix(300)))]
                     })
                 }
-                out.append(.object(object))
-            } else if let s = conversation(ref, in: MemoryDigest.visibleSummaries(conversations, store: store)) {
-                out.append(["id": .string(String(s.id.uuidString.lowercased().prefix(8))), "day": .string(s.day),
-                            "tags": [.string(MemoryTags.conversation), .string(MemoryTags.summary)], "text": .string(s.text)])
+                records.append(.object(object))
+            } else if let conversationSummary = conversation(reference, in: MemoryDigest.visibleSummaries(conversations, store: store)) {
+                records.append(["id": .string(String(conversationSummary.id.uuidString.lowercased().prefix(8))), "day": .string(conversationSummary.day),
+                            "tags": [.string(MemoryTags.conversation), .string(MemoryTags.summary)], "text": .string(conversationSummary.text)])
             } else {
-                missing.append(ref)
+                missing.append(reference)
             }
         }
-        var result: [String: JSONValue] = ["context_boundary": .string(boundary), "records": .array(out)]
+        var result: [String: JSONValue] = ["context_boundary": .string(boundary), "records": .array(records)]
         if !missing.isEmpty { result["not_found"] = .array(missing.map { .string($0) }) }
         return JSONValue.object(result).jsonText
     }
 
-    static func conversation(_ ref: String, in summaries: [ConversationSummary]) -> ConversationSummary? {
-        let r = ref.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]#"))
-        guard r.count >= 6 else { return nil }
-        return summaries.first { $0.id.uuidString.lowercased().hasPrefix(r) }
+    static func conversation(_ reference: String, in summaries: [ConversationSummary]) -> ConversationSummary? {
+        let idPrefix = reference.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]#"))
+        guard idPrefix.count >= 6 else { return nil }
+        return summaries.first { $0.id.uuidString.lowercased().hasPrefix(idPrefix) }
     }
 
     /// A note's fields, without its text.
@@ -156,15 +156,15 @@ public enum MemoryRecall {
                                            "tags": .array(note.allTags.map { .string($0) }),
                                            "subject": .string(subject(of: note).rawValue), "source": .string(note.source.rawValue),
                                            "created_at": .string(iso(note.createdAt)), "updated_at": .string(iso(note.updatedAt))]
-        if let m = note.metadata {
-            if let e = m.evidence { object["evidence"] = .string(e.rawValue) }
-            if let s = m.state { object["state"] = .string(s.rawValue) }
-            if let d = m.occurredAt { object["occurred_at"] = .string(iso(d)) }
-            if let r = m.relatedIDs, !r.isEmpty { object["related"] = .array(r.map { .string(String($0.uuidString.lowercased().prefix(8))) }) }
-            if let s = m.supersedesID { object["supersedes"] = .string(String(s.uuidString.lowercased().prefix(8))) }
+        if let metadata = note.metadata {
+            if let evidence = metadata.evidence { object["evidence"] = .string(evidence.rawValue) }
+            if let state = metadata.state { object["state"] = .string(state.rawValue) }
+            if let occurredAt = metadata.occurredAt { object["occurred_at"] = .string(iso(occurredAt)) }
+            if let relatedIDs = metadata.relatedIDs, !relatedIDs.isEmpty { object["related"] = .array(relatedIDs.map { .string(String($0.uuidString.lowercased().prefix(8))) }) }
+            if let supersededID = metadata.supersedesID { object["supersedes"] = .string(String(supersededID.uuidString.lowercased().prefix(8))) }
         }
         return object
     }
 
-    static func iso(_ d: Date) -> String { ISO8601DateFormatter().string(from: d) }
+    static func iso(_ date: Date) -> String { ISO8601DateFormatter().string(from: date) }
 }

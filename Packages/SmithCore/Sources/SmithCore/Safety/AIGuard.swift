@@ -41,17 +41,17 @@ public final class AIGuard: Sendable {
     }
 
     public func unavailable(now: Date) -> String? {
-        state.withLock { s in
-            if let until = s.unavailableUntil, until <= now { s.unavailable = nil; s.unavailableUntil = nil }
-            return s.unavailable
+        state.withLock { lockedState in
+            if let until = lockedState.unavailableUntil, until <= now { lockedState.unavailable = nil; lockedState.unavailableUntil = nil }
+            return lockedState.unavailable
         }
     }
 
-    public func setOnRefusal(_ f: (@Sendable () -> Void)?) { state.withLock { $0.onRefusal = f } }
+    public func setOnRefusal(_ handler: (@Sendable () -> Void)?) { state.withLock { $0.onRefusal = handler } }
 
     func reportRefusal() {
-        let f = state.withLock { $0.onRefusal }
-        f?()
+        let handler = state.withLock { $0.onRefusal }
+        handler?()
     }
 }
 
@@ -101,18 +101,18 @@ public struct LocalRefusalLog: Codable, Equatable, Sendable {
     public mutating func record(at now: Date = Date()) -> AIEnforcement {
         times.append(now)
         times.removeAll { now.timeIntervalSince($0) > 30 * 86_400 }
-        let day = times.filter { now.timeIntervalSince($0) <= 86_400 }.count
+        let refusalsInDay = times.filter { now.timeIntervalSince($0) <= 86_400 }.count
         if times.count >= AIEnforcement.blockAt { blocked = true }
-        else if day >= AIEnforcement.pauseAt { pausedUntil = now.addingTimeInterval(86_400) }
+        else if refusalsInDay >= AIEnforcement.pauseAt { pausedUntil = now.addingTimeInterval(86_400) }
         return status(now: now)
     }
 
     public func status(now: Date = Date()) -> AIEnforcement {
-        let day = times.filter { now.timeIntervalSince($0) <= 86_400 }.count
-        let month = times.filter { now.timeIntervalSince($0) <= 30 * 86_400 }.count
-        if blocked { return AIEnforcement(level: .blocked, refusals24h: day, refusals30d: month) }
-        if let p = pausedUntil, p > now { return AIEnforcement(level: .paused, pausedUntil: p, refusals24h: day, refusals30d: month) }
-        if day >= AIEnforcement.warnAt { return AIEnforcement(level: .warned, refusals24h: day, refusals30d: month) }
-        return AIEnforcement(refusals24h: day, refusals30d: month)
+        let refusalsInDay = times.filter { now.timeIntervalSince($0) <= 86_400 }.count
+        let refusalsInMonth = times.filter { now.timeIntervalSince($0) <= 30 * 86_400 }.count
+        if blocked { return AIEnforcement(level: .blocked, refusals24h: refusalsInDay, refusals30d: refusalsInMonth) }
+        if let pauseEnd = pausedUntil, pauseEnd > now { return AIEnforcement(level: .paused, pausedUntil: pauseEnd, refusals24h: refusalsInDay, refusals30d: refusalsInMonth) }
+        if refusalsInDay >= AIEnforcement.warnAt { return AIEnforcement(level: .warned, refusals24h: refusalsInDay, refusals30d: refusalsInMonth) }
+        return AIEnforcement(refusals24h: refusalsInDay, refusals30d: refusalsInMonth)
     }
 }

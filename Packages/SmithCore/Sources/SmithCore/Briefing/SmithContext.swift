@@ -88,8 +88,8 @@ public struct SmithContext: Sendable {
 
     /// The name they gave Chronicles, if any.
     public static func userName(_ snapshot: ChroniclesSnapshot?) -> String? {
-        let n = snapshot?.displayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return n.isEmpty ? nil : n
+        let displayName = snapshot?.displayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return displayName.isEmpty ? nil : displayName
     }
 
     /// Whether the persona and its guidance go into the system prompt. Off while the prompt is rebuilt.
@@ -158,25 +158,25 @@ public struct SmithContext: Sendable {
     /// and their allergies: their tasks, bills and plans are not in front of Smith at all,
     /// so they cannot become the subject unless the person asks (the tools have them then).
     public func dayText(full: Bool = true) -> String {
-        let f = DateFormatter()
-        f.timeZone = timeZone
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "EEEE d MMMM yyyy, h:mm a"
-        var parts = ["Now: \(f.string(from: now)) (\(timeZone.identifier))."]
+        let clockFormatter = DateFormatter()
+        clockFormatter.timeZone = timeZone
+        clockFormatter.locale = Locale(identifier: "en_US_POSIX")
+        clockFormatter.dateFormat = "EEEE d MMMM yyyy, h:mm a"
+        var parts = ["Now: \(clockFormatter.string(from: now)) (\(timeZone.identifier))."]
         // Ordinary talk: the clock and nothing else about them. Everything they keep in
         // Chronicles, and everything remembered, is reached through the tools when they ask.
         guard full else { return parts.joined(separator: "\n\n") }
-        if let n = snapshot?.displayName { parts.append("Their name: \(n).") }
-        if let a = snapshot?.allergies, !a.isEmpty {
-            parts.append("Allergies: \(a.joined(separator: ", ")). Never suggest, offer or plan food or drink with these in it.")
+        if let displayName = snapshot?.displayName { parts.append("Their name: \(displayName).") }
+        if let allergies = snapshot?.allergies, !allergies.isEmpty {
+            parts.append("Allergies: \(allergies.joined(separator: ", ")). Never suggest, offer or plan food or drink with these in it.")
         }
         if let weatherLine { parts.append("Weather (bring it up only if they ask, or in the morning briefing): \(weatherLine)") }
-        if let snapshot, let o = overview {
-            let ef = DateFormatter(); ef.timeZone = timeZone; ef.dateFormat = "EEEE d MMMM 'at' HH:mm"; ef.locale = Locale(identifier: "en_GB")
-            parts.append("Chronicles data as of \(ef.string(from: snapshot.exportedAt)).")
+        if let snapshot, let overview {
+            let exportFormatter = DateFormatter(); exportFormatter.timeZone = timeZone; exportFormatter.dateFormat = "EEEE d MMMM 'at' HH:mm"; exportFormatter.locale = Locale(identifier: "en_GB")
+            parts.append("Chronicles data as of \(exportFormatter.string(from: snapshot.exportedAt)).")
             // Background, not an agenda: what they said decides whether any of it comes up
             parts.append("Their day, as background: for when it bears on what they say or they ask. Not a list to report, "
-                         + "raise or act on unasked (the morning briefing is the exception).\n" + o.contextText(includeGoal: includeGoalMention))
+                         + "raise or act on unasked (the morning briefing is the exception).\n" + overview.contextText(includeGoal: includeGoalMention))
         } else {
             parts.append("No Chronicles data has been imported yet.")
         }

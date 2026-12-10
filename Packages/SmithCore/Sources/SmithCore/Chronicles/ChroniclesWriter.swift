@@ -70,15 +70,15 @@ public struct ChroniclesWriter: Sendable {
     public func createEntry(content: String, metadata: JSONValue, owned: Bool = false, now: Date = Date()) async throws -> Int {
         let ids = try await client.call("POST", "/api/entries/ids", ["count": 1], session).body["ids"]?.array ?? []
         guard let id = ids.first?.int else { throw ChroniclesError.server(500, "No entry id") }
-        var meta = metadata.object ?? [:]
-        if meta["_createdAt"] == nil {
-            meta["_createdAt"] = .string(SmithRecord.iso.string(from: now))
+        var metadataFields = metadata.object ?? [:]
+        if metadataFields["_createdAt"] == nil {
+            metadataFields["_createdAt"] = .string(SmithRecord.iso.string(from: now))
         }
-        let enc = try ChroniclesCrypto.encryptPost(content: content, metadata: .object(meta), id: id, key: session.key)
+        let sealedPost = try ChroniclesCrypto.encryptPost(content: content, metadata: .object(metadataFields), id: id, key: session.key)
         var body: [String: JSONValue] = [
             "id": .number(Double(id)), "format": 3, "isEncrypted": true,
-            "contentEncrypted": .string(enc.contentEncrypted), "contentIv": .string(enc.contentIv),
-            "metadataEncrypted": .string(enc.metadataEncrypted), "metadataIv": .string(enc.metadataIv),
+            "contentEncrypted": .string(sealedPost.contentEncrypted), "contentIv": .string(sealedPost.contentIv),
+            "metadataEncrypted": .string(sealedPost.metadataEncrypted), "metadataIv": .string(sealedPost.metadataIv),
         ]
         if owned { body["assistantOwned"] = true }
         try await client.call("POST", "/api/entries", .object(body), session)
@@ -96,13 +96,13 @@ public struct ChroniclesWriter: Sendable {
     public func updateEntry(id: Int, change: (inout String, inout [String: JSONValue]) throws -> Void) async throws -> (content: String, metadata: JSONValue) {
         let current = try await readEntry(id: id)
         var content = current.content
-        var meta = current.metadata.object ?? [:]
-        try change(&content, &meta)
-        let enc = try ChroniclesCrypto.encryptPost(content: content, metadata: .object(meta), id: id, key: session.key)
+        var metadataFields = current.metadata.object ?? [:]
+        try change(&content, &metadataFields)
+        let sealedPost = try ChroniclesCrypto.encryptPost(content: content, metadata: .object(metadataFields), id: id, key: session.key)
         try await client.call("PUT", "/api/entries/\(id)", [
             "format": 3,
-            "contentEncrypted": .string(enc.contentEncrypted), "contentIv": .string(enc.contentIv),
-            "metadataEncrypted": .string(enc.metadataEncrypted), "metadataIv": .string(enc.metadataIv),
+            "contentEncrypted": .string(sealedPost.contentEncrypted), "contentIv": .string(sealedPost.contentIv),
+            "metadataEncrypted": .string(sealedPost.metadataEncrypted), "metadataIv": .string(sealedPost.metadataIv),
         ], session)
         return (current.content, current.metadata)
     }
@@ -133,81 +133,81 @@ public struct ChroniclesWriter: Sendable {
     public func saveWellness(entryID: Int?, day: String, set: [String: JSONValue], addWater: Int, topicID: Int?) async throws -> UndoAction {
         func water(_ current: Int) -> JSONValue { .number(Double(max(0, min(20, current + addWater)))) }
         if let id = entryID {
-            let old = try await updateEntry(id: id) { _, meta in
-                var cf = meta["_customFields"]?.object ?? [:]
-                for (k, v) in set { cf[k] = v }
-                if addWater != 0 { cf["waterGlasses"] = water(cf["waterGlasses"]?.int ?? 0) }
-                meta["_customFields"] = .object(cf)
+            let previousEntry = try await updateEntry(id: id) { _, metadataFields in
+                var customFields = metadataFields["_customFields"]?.object ?? [:]
+                for (fieldKey, fieldValue) in set { customFields[fieldKey] = fieldValue }
+                if addWater != 0 { customFields["waterGlasses"] = water(customFields["waterGlasses"]?.int ?? 0) }
+                metadataFields["_customFields"] = .object(customFields)
             }
-            let before = old.metadata["_customFields"]?.object ?? [:]
+            let before = previousEntry.metadata["_customFields"]?.object ?? [:]
             var touched = Set(set.keys)
             if addWater != 0 { touched.insert("waterGlasses") }
             return .restoreFields(id: id, fields: Dictionary(uniqueKeysWithValues: touched.map { ($0, before[$0]) }))
         }
-        var cf: [String: JSONValue] = ["date": .string(day), "waterGlasses": 0, "waterGoal": 8, "moodScore": 0,
+        var customFields: [String: JSONValue] = ["date": .string(day), "waterGlasses": 0, "waterGoal": 8, "moodScore": 0,
                                        "sleepHours": 0, "sleepQuality": 0, "periodToday": false, "flowIntensity": ""]
-        for (k, v) in set { cf[k] = v }
-        if addWater != 0 { cf["waterGlasses"] = water(0) }
-        var meta: [String: JSONValue] = ["_widgetType": "wellness-checkin", "_customFields": .object(cf)]
-        if let topicID { meta["_taxonomyId"] = .number(Double(topicID)) }
-        let id = try await createEntry(content: "", metadata: .object(meta))
+        for (fieldKey, fieldValue) in set { customFields[fieldKey] = fieldValue }
+        if addWater != 0 { customFields["waterGlasses"] = water(0) }
+        var metadataFields: [String: JSONValue] = ["_widgetType": "wellness-checkin", "_customFields": .object(customFields)]
+        if let topicID { metadataFields["_taxonomyId"] = .number(Double(topicID)) }
+        let id = try await createEntry(content: "", metadata: .object(metadataFields))
         return .deleteEntry(id: id)
     }
 
     // MARK: Smith's records
 
     public func createSmithRecord(_ record: SmithRecord, topicID: Int) async throws -> Int {
-        let e = record.entry(topicID: topicID)
-        return try await createEntry(content: e.content, metadata: e.metadata, owned: true)
+        let newEntry = record.entry(topicID: topicID)
+        return try await createEntry(content: newEntry.content, metadata: newEntry.metadata, owned: true)
     }
 
     /// `theirs`: an entry the person wrote in Chronicles. Its text and Smith's fields are
     /// updated; everything else on it (its own fields) stays, and it stays theirs. Its topic
     /// stays too, unless `move`: then it goes to `topicID` (from one of Smith's old topics).
     public func updateSmithRecord(entryID: Int, _ record: SmithRecord, topicID: Int, theirs: Bool = false, move: Bool = false) async throws {
-        let e = record.entry(topicID: topicID)
-        _ = try await updateEntry(id: entryID) { content, meta in
-            let before = EntryTags.of(meta["_customFields"])
+        let newEntry = record.entry(topicID: topicID)
+        _ = try await updateEntry(id: entryID) { content, metadataFields in
+            let before = EntryTags.of(metadataFields["_customFields"])
             // A memory with tags of its own: those are its tags (read from here, changed by Smith or
             // by them). Anything else (an older untagged note, a letter, summary or reminder) only
             // adds what it needs alongside the tags already on the entry
             let tags = { () -> [String] in
-                if case .fact(let f) = record, f.tags != nil { return record.tags }
-                return record.tags.reduce(before) { EntryTags.adding($1, to: $0) }
+                if case .fact(let fact) = record, fact.tags != nil { return record.tags }
+                return record.tags.reduce(before) { mergedTags, tag in EntryTags.adding(tag, to: mergedTags) }
             }()
             if theirs {
-                if SmithRecord.text(fromHTML: content) != record.text { content = e.content }
-                var cf = meta["_customFields"]?.object ?? [:]
-                for (k, v) in e.metadata["_customFields"]?.object ?? [:] where k != "smithKind" && k != "smithId" { cf[k] = v }
-                cf["tags"] = tags.isEmpty ? nil : .array(tags.map { .string($0) })
-                meta["_customFields"] = .object(cf)
-                if move { meta["_taxonomyId"] = .number(Double(topicID)) }
+                if SmithRecord.text(fromHTML: content) != record.text { content = newEntry.content }
+                var customFields = metadataFields["_customFields"]?.object ?? [:]
+                for (fieldKey, fieldValue) in newEntry.metadata["_customFields"]?.object ?? [:] where fieldKey != "smithKind" && fieldKey != "smithId" { customFields[fieldKey] = fieldValue }
+                customFields["tags"] = tags.isEmpty ? nil : .array(tags.map { .string($0) })
+                metadataFields["_customFields"] = .object(customFields)
+                if move { metadataFields["_taxonomyId"] = .number(Double(topicID)) }
                 return
             }
-            content = e.content
+            content = newEntry.content
             // Keep whatever else Chronicles stored on the entry; replace Smith's fields
-            meta["_taxonomyId"] = .number(Double(topicID))
-            var cf = (meta["_customFields"]?.object ?? [:]).filter { !SmithRecord.fieldKeys.contains($0.key) }
-            for (k, v) in e.metadata["_customFields"]?.object ?? [:] { cf[k] = v }
-            cf["tags"] = tags.isEmpty ? nil : .array(tags.map { .string($0) })
-            meta["_customFields"] = .object(cf)
+            metadataFields["_taxonomyId"] = .number(Double(topicID))
+            var customFields = (metadataFields["_customFields"]?.object ?? [:]).filter { !SmithRecord.fieldKeys.contains($0.key) }
+            for (fieldKey, fieldValue) in newEntry.metadata["_customFields"]?.object ?? [:] { customFields[fieldKey] = fieldValue }
+            customFields["tags"] = tags.isEmpty ? nil : .array(tags.map { .string($0) })
+            metadataFields["_customFields"] = .object(customFields)
         }
     }
 
     /// A record of a plan change, from the old "Smith changes" topic to AI Memory, tagged as one.
     public func moveChangeRecord(entryID: Int, topicID: Int) async throws {
-        _ = try await updateEntry(id: entryID) { _, meta in
-            meta["_taxonomyId"] = .number(Double(topicID))
-            var cf = meta["_customFields"]?.object ?? [:]
-            if cf["smithKind"] == nil { cf["smithKind"] = "planChange" }
-            cf["tags"] = .array(EntryTags.adding(MemoryTags.change, to: EntryTags.of(meta["_customFields"])).map { .string($0) })
-            meta["_customFields"] = .object(cf)
+        _ = try await updateEntry(id: entryID) { _, metadataFields in
+            metadataFields["_taxonomyId"] = .number(Double(topicID))
+            var customFields = metadataFields["_customFields"]?.object ?? [:]
+            if customFields["smithKind"] == nil { customFields["smithKind"] = "planChange" }
+            customFields["tags"] = .array(EntryTags.adding(MemoryTags.change, to: EntryTags.of(metadataFields["_customFields"])).map { .string($0) })
+            metadataFields["_customFields"] = .object(customFields)
         }
     }
 
     /// A task ticked done, in progress or back to to-do (Chronicles' taskFieldsForStatus).
     public func setTaskStatus(id: Int, status: String) async throws {
-        _ = try await updateEntry(id: id) { _, meta in ChroniclesShapes.setTaskStatus(&meta, to: status) }
+        _ = try await updateEntry(id: id) { _, metadataFields in ChroniclesShapes.setTaskStatus(&metadataFields, to: status) }
     }
 
     /// The priorities list read fresh, changed, saved. `change` returns nil to leave it as it is
@@ -215,11 +215,11 @@ public struct ChroniclesWriter: Sendable {
     @discardableResult
     public func updatePriorities(entryID: Int, _ change: @Sendable ([PriorityList.Item]) -> [PriorityList.Item]?) async throws -> Bool {
         var changed = false
-        _ = try await updateEntry(id: entryID) { _, meta in
-            var cf = meta["_customFields"]?.object ?? [:]
-            guard let list = change(PriorityList.items(from: cf["priorities"])) else { return }
-            cf["priorities"] = ChroniclesShapes.priorities(list)
-            meta["_customFields"] = .object(cf)
+        _ = try await updateEntry(id: entryID) { _, metadataFields in
+            var customFields = metadataFields["_customFields"]?.object ?? [:]
+            guard let list = change(PriorityList.items(from: customFields["priorities"])) else { return }
+            customFields["priorities"] = ChroniclesShapes.priorities(list)
+            metadataFields["_customFields"] = .object(customFields)
             changed = true
         }
         return changed
@@ -230,15 +230,15 @@ public struct ChroniclesWriter: Sendable {
     @discardableResult
     public func updateWins(entryID: Int, _ change: @Sendable ([WinsList.Item]) -> [WinsList.Item]?) async throws -> Bool {
         var changed = false
-        _ = try await updateEntry(id: entryID) { content, meta in
-            var cf = meta["_customFields"]?.object ?? [:]
-            let items = (cf["wins"]?.array ?? []).compactMap { i -> WinsList.Item? in
-                guard let id = i["id"]?.string, let t = i["text"]?.string else { return nil }
-                return .init(id: id, text: t)
+        _ = try await updateEntry(id: entryID) { content, metadataFields in
+            var customFields = metadataFields["_customFields"]?.object ?? [:]
+            let items = (customFields["wins"]?.array ?? []).compactMap { win -> WinsList.Item? in
+                guard let id = win["id"]?.string, let winText = win["text"]?.string else { return nil }
+                return .init(id: id, text: winText)
             }
             guard let list = change(items) else { return }
-            cf["wins"] = ChroniclesShapes.wins(list)
-            meta["_customFields"] = .object(cf)
+            customFields["wins"] = ChroniclesShapes.wins(list)
+            metadataFields["_customFields"] = .object(customFields)
             let title = content.range(of: #"Wins: \d{2}/\d{2}/\d{4}"#, options: .regularExpression).map { String(content[$0]) } ?? "Wins"
             content = ChroniclesShapes.winsContent(title: title, list)
             changed = true
@@ -250,16 +250,16 @@ public struct ChroniclesWriter: Sendable {
     @discardableResult
     public func updateShopping(entryID: Int, _ change: @Sendable ([ShoppingList.Item]) -> [ShoppingList.Item]?) async throws -> Bool {
         var changed = false
-        _ = try await updateEntry(id: entryID) { _, meta in
-            var cf = meta["_customFields"]?.object ?? [:]
-            let raw = cf["items"]?.array ?? []
-            let items = raw.compactMap { i -> ShoppingList.Item? in
-                guard let id = i["id"]?.string, let n = i["name"]?.string else { return nil }
-                return .init(id: id, name: n, category: i["category"]?.string ?? "other", checked: i["checked"]?.bool ?? false)
+        _ = try await updateEntry(id: entryID) { _, metadataFields in
+            var customFields = metadataFields["_customFields"]?.object ?? [:]
+            let rawItems = customFields["items"]?.array ?? []
+            let items = rawItems.compactMap { shoppingItem -> ShoppingList.Item? in
+                guard let id = shoppingItem["id"]?.string, let itemName = shoppingItem["name"]?.string else { return nil }
+                return .init(id: id, name: itemName, category: shoppingItem["category"]?.string ?? "other", checked: shoppingItem["checked"]?.bool ?? false)
             }
             guard let list = change(items) else { return }
-            cf["items"] = .array(list.map { ["id": .string($0.id), "name": .string($0.name), "category": .string($0.category), "checked": .bool($0.checked)] })
-            meta["_customFields"] = .object(cf)
+            customFields["items"] = .array(list.map { ["id": .string($0.id), "name": .string($0.name), "category": .string($0.category), "checked": .bool($0.checked)] })
+            metadataFields["_customFields"] = .object(customFields)
             changed = true
         }
         return changed
@@ -267,11 +267,11 @@ public struct ChroniclesWriter: Sendable {
 
     /// A routine session ticked done: an Exercise entry for that slot, as Chronicles
     /// logs it (linked by `_routineLink`). Returns the new entry's id.
-    public func logRoutineSession(_ r: Routine, day: String, time: String, exerciseTopicID: Int, now: Date = Date()) async throws -> Int {
-        let key = r.linkKey(day: day, time: time)
-        let meta: JSONValue = ["_taxonomyId": .number(Double(exerciseTopicID)), "_routineLink": .string(key),
-                               "_customFields": .object(r.sessionFields(day: day, time: time))]
-        return try await createEntry(content: ChroniclesShapes.html(r.sessionTitle), metadata: meta, now: now)
+    public func logRoutineSession(_ routine: Routine, day: String, time: String, exerciseTopicID: Int, now: Date = Date()) async throws -> Int {
+        let key = routine.linkKey(day: day, time: time)
+        let metadataFields: JSONValue = ["_taxonomyId": .number(Double(exerciseTopicID)), "_routineLink": .string(key),
+                               "_customFields": .object(routine.sessionFields(day: day, time: time))]
+        return try await createEntry(content: ChroniclesShapes.html(routine.sessionTitle), metadata: metadataFields, now: now)
     }
 
     /// Deletes one of their entries. Chronicles keeps a copy they can put back for two
@@ -289,20 +289,20 @@ public struct ChroniclesWriter: Sendable {
 
     /// A day's dose records, read afresh and opened.
     func doseRecords(date: String) async throws -> [(uuid: String, record: JSONValue)] {
-        let r = try await client.call("GET", "/api/doses?date=\(date)", nil, session)
-        return (r.body["records"]?.array ?? []).compactMap { row in
-            guard let id = row["id"]?.string, let p = row["payload"]?.string, let iv = row["iv"]?.string,
-                  let rid = try? ChroniclesCrypto.doseRecordID(uuid: id, date: date),
-                  let rec = try? ChroniclesCrypto.openRecord(kind: ChroniclesCrypto.RecordKind.dose, id: rid, payload: p, iv: iv, keys: session.keys)
+        let response = try await client.call("GET", "/api/doses?date=\(date)", nil, session)
+        return (response.body["records"]?.array ?? []).compactMap { row in
+            guard let id = row["id"]?.string, let payload = row["payload"]?.string, let iv = row["iv"]?.string,
+                  let recordID = try? ChroniclesCrypto.doseRecordID(uuid: id, date: date),
+                  let record = try? ChroniclesCrypto.openRecord(kind: ChroniclesCrypto.RecordKind.dose, id: recordID, payload: payload, iv: iv, keys: session.keys)
             else { return nil }
-            return (id, rec)
+            return (id, record)
         }
     }
 
     /// The dose record for this medication, time and day, if there is one.
     func existingDose(medicationID: Int, scheduledTime: String, date: String) async throws -> (uuid: String, record: JSONValue)? {
-        try await doseRecords(date: date).first { _, rec in
-            rec["medicationPostId"]?.int == medicationID && rec["scheduledTime"]?.string == scheduledTime && rec["asNeeded"]?.bool != true
+        try await doseRecords(date: date).first { _, record in
+            record["medicationPostId"]?.int == medicationID && record["scheduledTime"]?.string == scheduledTime && record["asNeeded"]?.bool != true
         }
     }
 
@@ -310,16 +310,16 @@ public struct ChroniclesWriter: Sendable {
     /// Chronicles has them now. Read afresh so two doses logged one after the other
     /// tick two different times.
     public func tickedDoseTimes(medicationID: Int, date: String) async throws -> Set<String> {
-        Set(try await doseRecords(date: date).compactMap { _, rec in
-            guard rec["medicationPostId"]?.int == medicationID, rec["asNeeded"]?.bool != true,
-                  (rec["status"]?.string ?? "pending") != "pending" else { return nil }
-            return (rec["scheduledTime"]?.string).map { String($0.prefix(5)) }
+        Set(try await doseRecords(date: date).compactMap { _, record in
+            guard record["medicationPostId"]?.int == medicationID, record["asNeeded"]?.bool != true,
+                  (record["status"]?.string ?? "pending") != "pending" else { return nil }
+            return (record["scheduledTime"]?.string).map { String($0.prefix(5)) }
         })
     }
 
     func putDose(uuid: String, date: String, record: JSONValue) async throws {
-        let rid = try ChroniclesCrypto.doseRecordID(uuid: uuid, date: date)
-        let sealed = try ChroniclesCrypto.sealRecord(kind: ChroniclesCrypto.RecordKind.dose, id: rid, record: record, key: session.key)
+        let recordID = try ChroniclesCrypto.doseRecordID(uuid: uuid, date: date)
+        let sealed = try ChroniclesCrypto.sealRecord(kind: ChroniclesCrypto.RecordKind.dose, id: recordID, record: record, key: session.key)
         try await client.call("PUT", "/api/doses/\(uuid)", ["format": 2, "date": .string(date), "payload": .string(sealed.payload), "iv": .string(sealed.iv)], session)
     }
 
@@ -338,9 +338,9 @@ public struct ChroniclesWriter: Sendable {
     /// An as-needed dose: its own record every time, timed to the second.
     public func logAsNeededDose(medicationID: Int, date: String, now: Date = Date()) async throws -> UndoAction {
         let uuid = UUID().uuidString.lowercased()
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "HH:mm:ss"
+        let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX"); formatter.dateFormat = "HH:mm:ss"
         let record: JSONValue = [
-            "medicationPostId": .number(Double(medicationID)), "scheduledTime": .string(f.string(from: now)),
+            "medicationPostId": .number(Double(medicationID)), "scheduledTime": .string(formatter.string(from: now)),
             "status": "taken", "takenAt": .string(Self.takenAtText(now)), "asNeeded": true,
         ]
         try await putDose(uuid: uuid, date: date, record: record)
@@ -349,9 +349,9 @@ public struct ChroniclesWriter: Sendable {
     }
 
     /// "1:35 PM", the way Chronicles shows a taken time.
-    static func takenAtText(_ d: Date) -> String {
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "h:mm a"
-        return f.string(from: d)
+    static func takenAtText(_ date: Date) -> String {
+        let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX"); formatter.dateFormat = "h:mm a"
+        return formatter.string(from: date)
     }
 
     // MARK: habits
@@ -391,25 +391,25 @@ public struct ChroniclesWriter: Sendable {
     }
 
     func putHabitLog(_ value: JSONValue) async throws {
-        let sealed = try ChroniclesCrypto.sealSetting(key: "habitLog", value: value, mk: session.key)
+        let sealed = try ChroniclesCrypto.sealSetting(key: "habitLog", value: value, masterKey: session.key)
         try await client.call("PUT", "/api/settings", ["key": "habitLog", "value": sealed], session)
     }
 
     static func incrementHabit(_ log: JSONValue, habitID: Int, day: String, by delta: Int) -> JSONValue {
-        guard Day.isReal(day), let (_, _, d) = Day.parse(day) else { return log }
-        var all = log.object ?? [:]
-        var months = all[String(habitID)]?.object ?? [:]
+        guard Day.isReal(day), let (_, _, dayOfMonth) = Day.parse(day) else { return log }
+        var allHabits = log.object ?? [:]
+        var months = allHabits[String(habitID)]?.object ?? [:]
         let month = String(day.prefix(7))
         var digits = Array(months[month]?.string ?? "")
-        while digits.count < d { digits.append("0") }
-        let now = Int(String(digits[d - 1]), radix: 36) ?? 0
-        let next = max(0, min(35, now + delta))
-        digits[d - 1] = Character(String(next, radix: 36))
+        while digits.count < dayOfMonth { digits.append("0") }
+        let currentCount = Int(String(digits[dayOfMonth - 1]), radix: 36) ?? 0
+        let newCount = max(0, min(35, currentCount + delta))
+        digits[dayOfMonth - 1] = Character(String(newCount, radix: 36))
         var text = String(digits)
         while text.hasSuffix("0") { text.removeLast() }
         months[month] = .string(text)
-        all[String(habitID)] = .object(months)
-        return .object(all)
+        allHabits[String(habitID)] = .object(months)
+        return .object(allHabits)
     }
 
     // MARK: bills
@@ -419,21 +419,21 @@ public struct ChroniclesWriter: Sendable {
     /// `named: false` for a bill marked private: the summary (which the model reads) says "A bill".
     public func markBillPaid(billID: String, today: String, named: Bool = true) async throws -> (summary: String, undo: UndoAction) {
         guard var bill = try await billRecord(billID) else { throw ChroniclesError.notFound("That bill wasn’t found.") }
-        let schedule = ExportParser.bills(from: ["bills": [.object(bill.merging(["id": .string(billID)]) { a, _ in a })]]).first
-        guard let schedule, let due = schedule.nextUnpaidDue(today: today) else {
+        let schedule = ExportParser.bills(from: ["bills": [.object(bill.merging(["id": .string(billID)]) { existing, _ in existing })]]).first
+        guard let schedule, let dueDate = schedule.nextUnpaidDue(today: today) else {
             throw ChroniclesError.refused("That bill is already marked paid.")
         }
-        let amount = bill["amountCents"]?.double ?? 0
-        let paidSoFar = (bill["payments"]?.array ?? []).filter { $0["forDue"]?.string == due }.compactMap { $0["amountCents"]?.double }.reduce(0, +)
+        let amountCents = bill["amountCents"]?.double ?? 0
+        let paidSoFar = (bill["payments"]?.array ?? []).filter { $0["forDue"]?.string == dueDate }.compactMap { $0["amountCents"]?.double }.reduce(0, +)
         let paymentID = UUID().uuidString.lowercased()
         let payment: JSONValue = [
-            "id": .string(paymentID), "forDue": .string(due), "paidOn": .string(today), "paidAt": .string(ISO8601DateFormatter().string(from: Date())),
-            "amountCents": .number(max(0, amount - paidSoFar)),
+            "id": .string(paymentID), "forDue": .string(dueDate), "paidOn": .string(today), "paidAt": .string(ISO8601DateFormatter().string(from: Date())),
+            "amountCents": .number(max(0, amountCents - paidSoFar)),
         ]
         bill["payments"] = .array((bill["payments"]?.array ?? []) + [payment])
         try await putBill(billID, .object(bill))
         let name = named ? (bill["name"]?.string ?? "The bill") : "A bill"
-        return ("\(name) marked paid for \(Day.short(due)).", .removeBillPayment(billID: billID, paymentID: paymentID))
+        return ("\(name) marked paid for \(Day.short(dueDate)).", .removeBillPayment(billID: billID, paymentID: paymentID))
     }
 
     /// One bill, read afresh and opened; the list comes in pages, so every page is looked through.
@@ -443,13 +443,13 @@ public struct ChroniclesWriter: Sendable {
         while true {
             pages += 1
             guard pages <= ChroniclesClient.maxPages else { return nil }
-            let r = try await client.call("GET", "/api/finance/bills?v=2&offset=\(offset)", nil, session)
-            let rows = r.body["records"]?.array ?? []
-            if let row = rows.first(where: { $0["id"]?.string == billID }), let p = row["payload"]?.string, let iv = row["iv"]?.string {
-                return try ChroniclesCrypto.openRecord(kind: "bills", id: billID, payload: p, iv: iv, keys: session.keys).object
+            let response = try await client.call("GET", "/api/finance/bills?v=2&offset=\(offset)", nil, session)
+            let rows = response.body["records"]?.array ?? []
+            if let row = rows.first(where: { $0["id"]?.string == billID }), let payload = row["payload"]?.string, let iv = row["iv"]?.string {
+                return try ChroniclesCrypto.openRecord(kind: "bills", id: billID, payload: payload, iv: iv, keys: session.keys).object
             }
             offset += rows.count
-            if r.body["more"]?.bool != true || rows.isEmpty { return nil }
+            if response.body["more"]?.bool != true || rows.isEmpty { return nil }
         }
     }
 
@@ -469,27 +469,27 @@ public struct ChroniclesWriter: Sendable {
         case .all(let actions):
             var failed: [UndoAction] = []
             var undone = 0
-            for a in actions.reversed() {
-                do { try await undo(a); undone += 1 }
+            for part in actions.reversed() {
+                do { try await undo(part); undone += 1 }
                 catch ChroniclesError.locked { throw ChroniclesError.locked }
                 catch ChroniclesError.keyChanged { throw ChroniclesError.keyChanged }
-                catch let e as ChroniclesError { if case .rekeying = e { throw e }; failed.append(a) }
-                catch let e as UndoIncomplete { failed += e.failed; undone += e.undone }
-                catch { failed.append(a) }
+                catch let error as ChroniclesError { if case .rekeying = error { throw error }; failed.append(part) }
+                catch let incomplete as UndoIncomplete { failed += incomplete.failed; undone += incomplete.undone }
+                catch { failed.append(part) }
             }
             if !failed.isEmpty { throw UndoIncomplete(failed: failed, undone: undone) }
         case .deleteEntry(let id):
             try await client.call("DELETE", "/api/entries/\(id)", nil, session)
         case .restoreEntry(let id, let content, let metadata):
-            _ = try await updateEntry(id: id) { c, m in c = content; m = metadata.object ?? [:] }
+            _ = try await updateEntry(id: id) { entryContent, entryFields in entryContent = content; entryFields = metadata.object ?? [:] }
         case .restoreDose(let uuid, let date, let previous):
             // Back to what it was, or to "not taken" (the AI app never deletes a dose)
-            var rec = previous?.object ?? [:]
+            var doseRecord = previous?.object ?? [:]
             if previous == nil {
-                rec = try await doseRecords(date: date).first { $0.uuid == uuid }?.record.object ?? [:]
-                rec["status"] = "pending"; rec["takenAt"] = .null
+                doseRecord = try await doseRecords(date: date).first { $0.uuid == uuid }?.record.object ?? [:]
+                doseRecord["status"] = "pending"; doseRecord["takenAt"] = .null
             }
-            try await putDose(uuid: uuid, date: date, record: .object(rec))
+            try await putDose(uuid: uuid, date: date, record: .object(doseRecord))
         case .uncheckHabit(let habitID, let day):
             // Read afresh and take one off: putting the whole log back as it was would
             // also wipe every check-in made since (here or in Chronicles)
@@ -497,10 +497,10 @@ public struct ChroniclesWriter: Sendable {
             guard let log = try await habitLog() else { throw ChroniclesError.notFound("The habit log wasn’t found.") }
             try await putHabitLog(Self.incrementHabit(log, habitID: habitID, day: day, by: -1))
         case .restoreFields(let id, let fields):
-            _ = try await updateEntry(id: id) { _, meta in
-                var cf = meta["_customFields"]?.object ?? [:]
-                for (k, v) in fields { cf[k] = v }
-                meta["_customFields"] = .object(cf)
+            _ = try await updateEntry(id: id) { _, metadataFields in
+                var customFields = metadataFields["_customFields"]?.object ?? [:]
+                for (fieldKey, fieldValue) in fields { customFields[fieldKey] = fieldValue }
+                metadataFields["_customFields"] = .object(customFields)
             }
         case .removeBillPayment(let billID, let paymentID):
             guard var bill = try await billRecord(billID) else { return }
@@ -515,8 +515,8 @@ public struct ChroniclesWriter: Sendable {
 // MARK: - Shapes (as Chronicles saves them)
 
 public enum ChroniclesShapes {
-    static func escape(_ s: String) -> String {
-        s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
+    static func escape(_ text: String) -> String {
+        text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
     }
 
     /// Plain text → Chronicles' entry HTML: one <p> per line.
@@ -526,52 +526,52 @@ public enum ChroniclesShapes {
 
     /// Chronicles' mealForNow.
     public static func mealForNow(_ now: Date = Date(), calendar: Calendar = .current) -> String {
-        let h = calendar.component(.hour, from: now)
-        if h < 11 { return "breakfast" }
-        if h < 15 { return "lunch" }
-        if h >= 17 && h < 21 { return "dinner" }
+        let hour = calendar.component(.hour, from: now)
+        if hour < 11 { return "breakfast" }
+        if hour < 15 { return "lunch" }
+        if hour >= 17 && hour < 21 { return "dinner" }
         return "snack"
     }
 
-    public static func hhmm(_ d: Date, calendar: Calendar = .current) -> String {
-        let c = calendar.dateComponents([.hour, .minute], from: d)
-        return String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
+    public static func clockTime(_ date: Date, calendar: Calendar = .current) -> String {
+        let components = calendar.dateComponents([.hour, .minute], from: date)
+        return String(format: "%02d:%02d", components.hour ?? 0, components.minute ?? 0)
     }
 
     /// A Meals entry (chatSaveFields' meals shape), names capped at 200 characters.
     public static func meal(name: String, mealType: String?, date: String, time: String, ingredients: String?, topicID: Int,
                             nutrients: [String: Double]? = nil) -> (content: String, metadata: JSONValue) {
-        let n = String(name.prefix(200))
-        var cf: [String: JSONValue] = [
-            "mealDescription": .string(n), "mealType": .string(mealType ?? "snack"), "consumedDate": .string(date),
+        let mealName = String(name.prefix(200))
+        var customFields: [String: JSONValue] = [
+            "mealDescription": .string(mealName), "mealType": .string(mealType ?? "snack"), "consumedDate": .string(date),
             "consumedTime": .string(time), "ingredients": .string(ingredients ?? ""), "notes": "",
         ]
         if let nutrients, !nutrients.isEmpty {
             var sources: [String: JSONValue] = [:]
-            for (k, v) in nutrients {
-                cf[k] = .string(k == "calories" ? String(Int(v.rounded())) : String(v))
-                sources[k] = "ai"
+            for (nutrient, amount) in nutrients {
+                customFields[nutrient] = .string(nutrient == "calories" ? String(Int(amount.rounded())) : String(amount))
+                sources[nutrient] = "ai"
             }
-            cf["nutrientSource"] = .object(sources)
-            let basis = JSONValue.array([.string(n), .string(n), .string(mealType ?? "snack"), .string(ingredients ?? "")])
+            customFields["nutrientSource"] = .object(sources)
+            let basis = JSONValue.array([.string(mealName), .string(mealName), .string(mealType ?? "snack"), .string(ingredients ?? "")])
             let basisText = String(data: (try? basis.encoded(sortedKeys: false)) ?? Data(), encoding: .utf8) ?? ""
-            cf["nutritionBasis"] = .string(basisText)
-            if nutrients["calories"] != nil { cf["caloriesSource"] = "ai"; cf["calorieBasis"] = .string(basisText) }
+            customFields["nutritionBasis"] = .string(basisText)
+            if nutrients["calories"] != nil { customFields["caloriesSource"] = "ai"; customFields["calorieBasis"] = .string(basisText) }
         }
-        return (html(n), ["_taxonomyId": .number(Double(topicID)), "_customFields": .object(cf)])
+        return (html(mealName), ["_taxonomyId": .number(Double(topicID)), "_customFields": .object(customFields)])
     }
 
     /// A task (chatSaveFields' task shape).
     public static func task(title: String, date: String?, time: String?, deadline: String?, priority: String?, goalID: Int?, topicID: Int) -> (content: String, metadata: JSONValue) {
-        let t = String(title.prefix(200))
-        var cf: [String: JSONValue] = [
-            "taskDescription": .string(t), "isCompleted": false, "isInProgress": false, "priority": .string(priority ?? "none"),
+        let taskTitle = String(title.prefix(200))
+        var customFields: [String: JSONValue] = [
+            "taskDescription": .string(taskTitle), "isCompleted": false, "isInProgress": false, "priority": .string(priority ?? "none"),
             "deadline": .string(deadline ?? ""), "parentGoalId": goalID.map { .number(Double($0)) } ?? .null, "parentMilestoneId": .null,
             "notes": "",
         ]
-        if let date { cf["scheduledDate"] = .string(date) }
-        if let time { cf["scheduledTime"] = .string(time) }
-        return (html(t), ["_taxonomyId": .number(Double(topicID)), "_customFields": .object(cf)])
+        if let date { customFields["scheduledDate"] = .string(date) }
+        if let time { customFields["scheduledTime"] = .string(time) }
+        return (html(taskTitle), ["_taxonomyId": .number(Double(topicID)), "_customFields": .object(customFields)])
     }
 
     /// A Media journal entry as Chronicles' own form saves it (utils/media.ts): the title as
@@ -579,15 +579,15 @@ public enum ChroniclesShapes {
     public static func media(title: String, type: String, creator: String, album: String, season: String, year: String,
                              genre: String, rating: Double, shelf: String, progress: Int, notes: String,
                              topicID: Int) -> (content: String, metadata: JSONValue) {
-        let t = String(title.prefix(200))
-        let cf: [String: JSONValue] = [
-            "mediaTitle": .string(t), "mediaType": .string(type), "creator": .string(String(creator.prefix(200))),
+        let mediaTitle = String(title.prefix(200))
+        let customFields: [String: JSONValue] = [
+            "mediaTitle": .string(mediaTitle), "mediaType": .string(type), "creator": .string(String(creator.prefix(200))),
             "album": .string(String(album.prefix(200))), "season": .string(String(season.prefix(60))),
             "year": .string(String(year.prefix(10))), "genre": .string(String(genre.prefix(100))),
             "rating": .number(rating), "shelf": .string(shelf), "progress": .number(Double(progress)),
             "notes": .string(String(notes.prefix(2000))), "link": "", "cover": .null,
         ]
-        return (html(t), ["_taxonomyId": .number(Double(topicID)), "_customFields": .object(cf)])
+        return (html(mediaTitle), ["_taxonomyId": .number(Double(topicID)), "_customFields": .object(customFields)])
     }
 
     /// A task moved to another day takes its deadline along: moved by the same number of days, so
@@ -597,8 +597,8 @@ public enum ChroniclesShapes {
     public static func movedDeadline(from oldDate: String?, to newDate: String, deadline: String?) -> String? {
         guard let deadline, deadline.count >= 10, Day.isReal(String(deadline.prefix(10))), Day.isReal(newDate) else { return nil }
         let day = String(deadline.prefix(10)), rest = String(deadline.dropFirst(10))
-        if let old = oldDate.map({ String($0.prefix(10)) }), Day.isReal(old) {
-            let shift = Day.daysBetween(old, newDate)
+        if let oldDay = oldDate.map({ String($0.prefix(10)) }), Day.isReal(oldDay) {
+            let shift = Day.daysBetween(oldDay, newDate)
             return shift == 0 ? nil : Day.addDays(day, shift) + rest
         }
         return day < newDate ? newDate + rest : nil
@@ -609,63 +609,63 @@ public enum ChroniclesShapes {
     /// Returns the custom-field keys it changed, for undo.
     /// `today`: when given, a new time on a task with no day gives it one (see below).
     @discardableResult
-    public static func editTask(_ content: inout String, _ meta: inout [String: JSONValue], _ set: [String: JSONValue],
+    public static func editTask(_ content: inout String, _ metadataFields: inout [String: JSONValue], _ set: [String: JSONValue],
                                 today: String? = nil) -> Set<String> {
-        var cf = meta["_customFields"]?.object ?? [:]
+        var customFields = metadataFields["_customFields"]?.object ?? [:]
         var touched = Set<String>()
-        func put(_ k: String, _ v: JSONValue) { cf[k] = v; touched.insert(k) }
-        let dayBefore = cf["scheduledDate"]?.string.flatMap { $0.isEmpty ? nil : $0 }
-        for (k, v) in set { put(k, v) }
+        func put(_ key: String, _ value: JSONValue) { customFields[key] = value; touched.insert(key) }
+        let dayBefore = customFields["scheduledDate"]?.string.flatMap { $0.isEmpty ? nil : $0 }
+        for (fieldKey, fieldValue) in set { put(fieldKey, fieldValue) }
         // Moved to another day: its deadline moves with it (unless this change sets the deadline)
         if set["deadline"] == nil, let newDay = set["scheduledDate"]?.string, !newDay.isEmpty,
-           let moved = movedDeadline(from: dayBefore, to: newDay, deadline: cf["deadline"]?.string.flatMap { $0.isEmpty ? nil : $0 }) {
+           let moved = movedDeadline(from: dayBefore, to: newDay, deadline: customFields["deadline"]?.string.flatMap { $0.isEmpty ? nil : $0 }) {
             put("deadline", .string(moved))
         }
         // A time with no day: the deadline's day, or today (Chronicles' editor does the same).
         // Decided here, from the task as it is in Chronicles now with this change applied,
         // so a deadline cleared in the same change is not used, and a day it already has is kept.
-        if let today, let t = set["scheduledTime"]?.string, !t.isEmpty, set["scheduledDate"] == nil,
-           (cf["scheduledDate"]?.string ?? "").isEmpty {
-            let deadline = cf["deadline"]?.string.map { String($0.prefix(10)) }
+        if let today, let newTime = set["scheduledTime"]?.string, !newTime.isEmpty, set["scheduledDate"] == nil,
+           (customFields["scheduledDate"]?.string ?? "").isEmpty {
+            let deadline = customFields["deadline"]?.string.map { String($0.prefix(10)) }
             put("scheduledDate", .string(deadline.flatMap { Day.isReal($0) ? $0 : nil } ?? today))
         }
         // A new title: the task's name, and its text too when the text was only the old name
         if let title = set["taskDescription"]?.string {
-            let old = ExportParser.plainText(fromHTML: content)
-            let was = meta["_customFields"]?["taskDescription"]?.string ?? ""
-            if old.isEmpty || old == was { content = html(title) }
+            let oldText = ExportParser.plainText(fromHTML: content)
+            let oldTitle = metadataFields["_customFields"]?["taskDescription"]?.string ?? ""
+            if oldText.isEmpty || oldText == oldTitle { content = html(title) }
         }
         // Chronicles' editor rules: no date, no time; neither date nor deadline, no part of the day
-        let date = cf["scheduledDate"]?.string ?? "", deadline = cf["deadline"]?.string ?? ""
-        if set["scheduledDate"] != nil, date.isEmpty, !(cf["scheduledTime"]?.string ?? "").isEmpty { put("scheduledTime", "") }
+        let date = customFields["scheduledDate"]?.string ?? "", deadline = customFields["deadline"]?.string ?? ""
+        if set["scheduledDate"] != nil, date.isEmpty, !(customFields["scheduledTime"]?.string ?? "").isEmpty { put("scheduledTime", "") }
         if date.isEmpty, deadline.isEmpty, (set["scheduledDate"] != nil || set["deadline"] != nil),
-           !(cf["scheduledPart"]?.string ?? "").isEmpty || !(cf["scheduledPartEnd"]?.string ?? "").isEmpty {
+           !(customFields["scheduledPart"]?.string ?? "").isEmpty || !(customFields["scheduledPartEnd"]?.string ?? "").isEmpty {
             put("scheduledPart", ""); put("scheduledPartEnd", "")
         }
-        meta["_customFields"] = .object(cf)
+        metadataFields["_customFields"] = .object(customFields)
         return touched
     }
 
     /// An event or meeting changed: only the keys given. Returns the keys changed.
     @discardableResult
-    public static func editEvent(_ content: inout String, _ meta: inout [String: JSONValue], isMeeting: Bool, _ set: [String: JSONValue]) -> Set<String> {
-        var cf = meta["_customFields"]?.object ?? [:]
-        let nameKey = isMeeting ? "meetingName" : (cf["eventName"] != nil || cf["calendarTitle"] == nil ? "eventName" : "calendarTitle")
+    public static func editEvent(_ content: inout String, _ metadataFields: inout [String: JSONValue], isMeeting: Bool, _ set: [String: JSONValue]) -> Set<String> {
+        var customFields = metadataFields["_customFields"]?.object ?? [:]
+        let nameKey = isMeeting ? "meetingName" : (customFields["eventName"] != nil || customFields["calendarTitle"] == nil ? "eventName" : "calendarTitle")
         var touched = Set<String>()
-        for (k, v) in set {
-            let key = k == "title" ? nameKey : k
-            cf[key] = v; touched.insert(key)
+        for (fieldKey, fieldValue) in set {
+            let key = fieldKey == "title" ? nameKey : fieldKey
+            customFields[key] = fieldValue; touched.insert(key)
         }
         if let title = set["title"]?.string {
-            let old = ExportParser.plainText(fromHTML: content)
-            let was = meta["_customFields"]?[nameKey]?.string ?? ""
-            if old.isEmpty || old == was { content = html(title) }
+            let oldText = ExportParser.plainText(fromHTML: content)
+            let oldName = metadataFields["_customFields"]?[nameKey]?.string ?? ""
+            if oldText.isEmpty || oldText == oldName { content = html(title) }
         }
         // An end before a new start would make an event that ends before it begins: it ends that day
-        if let start = cf["startDate"]?.string, let end = cf["endDate"]?.string, !end.isEmpty, end < start, set["startDate"] != nil {
-            cf["endDate"] = .string(start); touched.insert("endDate")
+        if let start = customFields["startDate"]?.string, let end = customFields["endDate"]?.string, !end.isEmpty, end < start, set["startDate"] != nil {
+            customFields["endDate"] = .string(start); touched.insert("endDate")
         }
-        meta["_customFields"] = .object(cf)
+        metadataFields["_customFields"] = .object(customFields)
         return touched
     }
 
@@ -687,25 +687,25 @@ public enum ChroniclesShapes {
 
     /// A new Wins entry for today ("Wins: 11/25/2026").
     public static func newWins(_ items: [WinsList.Item], day: String, topicID: Int) -> (content: String, metadata: JSONValue) {
-        let title = Day.parse(day).map { String(format: "Wins: %02d/%02d/%04d", $0.1, $0.2, $0.0) } ?? "Wins"
+        let title = Day.parse(day).map { year, month, dayOfMonth in String(format: "Wins: %02d/%02d/%04d", month, dayOfMonth, year) } ?? "Wins"
         return (winsContent(title: title, items), ["_taxonomyId": .number(Double(topicID)), "_customFields": ["wins": wins(items)]])
     }
 
     /// A new Priorities entry, titled with today's date the way Chronicles titles it ("Priorities: 11/25/2026").
     public static func newPriorities(_ items: [PriorityList.Item], day: String, topicID: Int) -> (content: String, metadata: JSONValue) {
-        let p = Day.parse(day)
-        let title = p.map { String(format: "Priorities: %02d/%02d/%04d", $0.1, $0.2, $0.0) } ?? "Priorities"
+        let parsedDay = Day.parse(day)
+        let title = parsedDay.map { year, month, dayOfMonth in String(format: "Priorities: %02d/%02d/%04d", month, dayOfMonth, year) } ?? "Priorities"
         return (html(title), ["_taxonomyId": .number(Double(topicID)), "_customFields": ["priorities": priorities(items)]])
     }
 
     /// Chronicles' taskFieldsForStatus: done / in progress / to do.
-    public static func setTaskStatus(_ meta: inout [String: JSONValue], to status: String) {
-        var cf = meta["_customFields"]?.object ?? [:]
-        cf["isCompleted"] = .bool(status == "done")
-        cf["isInProgress"] = .bool(status == "in_progress")
-        cf["isInReview"] = false
-        if status != "backlog" { cf["isBacklog"] = false }
-        meta["_customFields"] = .object(cf)
+    public static func setTaskStatus(_ metadataFields: inout [String: JSONValue], to status: String) {
+        var customFields = metadataFields["_customFields"]?.object ?? [:]
+        customFields["isCompleted"] = .bool(status == "done")
+        customFields["isInProgress"] = .bool(status == "in_progress")
+        customFields["isInReview"] = false
+        if status != "backlog" { customFields["isBacklog"] = false }
+        metadataFields["_customFields"] = .object(customFields)
     }
 
     /// The nutrition prompt Chronicles' own estimator uses (services/aiAssistant.ts).
@@ -733,12 +733,12 @@ public enum ChroniclesShapes {
     /// Chronicles' parseNutrients: every key present, finite and within its limit.
     public static func parseNutrients(_ text: String) -> [String: Double]? {
         guard let start = text.firstIndex(of: "{"), let end = text.lastIndex(of: "}"),
-              let v = try? JSONValue.parse(Data(text[start...end].utf8)) else { return nil }
-        var out: [String: Double] = [:]
+              let reply = try? JSONValue.parse(Data(text[start...end].utf8)) else { return nil }
+        var nutrients: [String: Double] = [:]
         for (key, _, max) in nutrientLimits {
-            guard let n = v[key]?.double ?? v[key]?.string.flatMap(Double.init), n.isFinite, n >= 0, n <= max else { return nil }
-            out[key] = key == "calories" ? n.rounded() : (abs(n) < 1 ? (n * 100).rounded() / 100 : (n * 10).rounded() / 10)
+            guard let amount = reply[key]?.double ?? reply[key]?.string.flatMap(Double.init), amount.isFinite, amount >= 0, amount <= max else { return nil }
+            nutrients[key] = key == "calories" ? amount.rounded() : (abs(amount) < 1 ? (amount * 100).rounded() / 100 : (amount * 10).rounded() / 10)
         }
-        return out
+        return nutrients
     }
 }

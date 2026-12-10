@@ -5,37 +5,37 @@ import Testing
 /// Editing the plan: tasks, blockers, deleting, priorities, events and tags.
 @Suite struct PlanToolsTests {
     let now = ISO8601DateFormatter().date(from: "2026-11-25T14:00:00Z")!
-    let tz = TimeZone(identifier: "UTC")!
+    let timeZone = TimeZone(identifier: "UTC")!
 
     /// The seeded account, plus two more tasks, a priorities list, two events and two tagged journal entries.
     func planServer() throws -> FakeChronicles {
-        let s = try seededServer()
-        try s.put(entry: 11, content: "<p>Get passport</p>", metadata: ["_taxonomyId": 1, "_customFields": [
+        let server = try seededServer()
+        try server.put(entry: 11, content: "<p>Get passport</p>", metadata: ["_taxonomyId": 1, "_customFields": [
             "taskDescription": "Get passport", "isCompleted": false, "scheduledDate": "2026-11-25", "scheduledTime": "09:00", "priority": "none"]])
-        try s.put(entry: 12, content: "<p>Book flights</p>", metadata: ["_taxonomyId": 1, "_customFields": [
+        try server.put(entry: 12, content: "<p>Book flights</p>", metadata: ["_taxonomyId": 1, "_customFields": [
             "taskDescription": "Book flights", "isCompleted": false, "scheduledDate": "2026-11-25", "priority": "medium",
             "blockers": [["id": "b1", "taskId": 11], ["id": "b2", "note": "  waiting on\nDana's reply  "], ["id": "b3", "taskId": 999], ["note": ""]]]])
-        try s.put(entry: 13, content: "<p>Some notes of their own</p>", metadata: ["_taxonomyId": 1, "_customFields": [
+        try server.put(entry: 13, content: "<p>Some notes of their own</p>", metadata: ["_taxonomyId": 1, "_customFields": [
             "taskDescription": "Call the bank", "isCompleted": false, "deadline": "2026-11-27", "priority": "low"]])
-        try s.put(entry: 60, content: "<p>Dentist</p>", metadata: ["_taxonomyId": 8, "_customFields": [
+        try server.put(entry: 60, content: "<p>Dentist</p>", metadata: ["_taxonomyId": 8, "_customFields": [
             "eventName": "Dentist", "startDate": "2026-11-26", "startTime": "10:00", "endTime": "11:00", "endDate": "", "allDay": false]])
-        try s.put(entry: 61, content: "<p>Conference</p>", metadata: ["_taxonomyId": 8, "_customFields": [
+        try server.put(entry: 61, content: "<p>Conference</p>", metadata: ["_taxonomyId": 8, "_customFields": [
             "eventName": "Conference", "startDate": "2026-12-01", "endDate": "2026-12-03", "allDay": true]])
-        try s.put(entry: 62, content: "<p>Team sync</p>", metadata: ["_taxonomyId": 8, "_customFields": [
+        try server.put(entry: 62, content: "<p>Team sync</p>", metadata: ["_taxonomyId": 8, "_customFields": [
             "eventName": "Team sync", "startDate": "2026-11-02", "startTime": "09:30", "allDay": false, "repeat": "weekly", "repeatInterval": 1]])
-        try s.put(entry: 70, content: "<p>Priorities: 11/25/2026</p>", metadata: ["_taxonomyId": 9, "_customFields": [
+        try server.put(entry: 70, content: "<p>Priorities: 11/25/2026</p>", metadata: ["_taxonomyId": 9, "_customFields": [
             "priorities": [["id": "p1", "text": "Ship the deck", "done": false], ["id": "p2", "text": "Call Mum", "done": false]]]])
-        try s.put(entry: 21, content: "<p>CANARY-TAGGED-JOURNAL-4Z private words</p>", metadata: ["_taxonomyId": 2, "_customFields": ["tags": ["Travel", "travel", " work  trip ", 5]]])
-        try s.put(entry: 22, content: "<p>CANARY-IDEA-8Q</p>", metadata: ["_taxonomyId": 7, "_customFields": ["tags": ["ideas"]]])
-        return s
+        try server.put(entry: 21, content: "<p>CANARY-TAGGED-JOURNAL-4Z private words</p>", metadata: ["_taxonomyId": 2, "_customFields": ["tags": ["Travel", "travel", " work  trip ", 5]]])
+        try server.put(entry: 22, content: "<p>CANARY-IDEA-8Q</p>", metadata: ["_taxonomyId": 7, "_customFields": ["tags": ["ideas"]]])
+        return server
     }
 
     func unlocked(_ server: FakeChronicles) async throws -> (ChroniclesClient, ChroniclesSession) {
         let client = ChroniclesClient(transport: server)
-        guard case .unlocked(let s) = try await client.signIn(email: FakeChronicles.email, password: FakeChronicles.password) else {
+        guard case .unlocked(let session) = try await client.signIn(email: FakeChronicles.email, password: FakeChronicles.password) else {
             Issue.record("expected unlock"); throw ChroniclesError.locked
         }
-        return (client, s)
+        return (client, session)
     }
 
     struct Setup {
@@ -49,16 +49,16 @@ import Testing
     func setup(_ server: FakeChronicles, writes: Collector = Collector(), tagged: [TaggedEntry]? = nil) async throws -> Setup {
         let (client, session) = try await unlocked(server)
         let sync = ChroniclesLiveSync(client: client, session: session)
-        let r = try await sync.refresh(now: now)
-        let snap = r.snapshot
+        let refreshed = try await sync.refresh(now: now)
+        let snapshot = refreshed.snapshot
         let writer = ChroniclesWriter(client: client, session: session)
-        let records = r.journal.map { JournalRecord(id: $0.id, day: $0.day, topicIDs: $0.topicIDs, fingerprint: "x", tags: $0.tags.isEmpty ? nil : $0.tags) }
-        let visible = tagged ?? TaggedEntry.visible(records, mode: .general, neverMention: [], topics: snap.topics)
-        var ctx = ChroniclesActionContext(
-            writer: { writer }, snapshot: { snap }, topicID: { await sync.topicID(named: $0) }, hiddenTopicIDs: { [6] },
-            estimateNutrients: { _, _, _ in nil }, didWrite: { writes.add($0.summary) }, now: { self.now }, timeZone: tz)
-        ctx.taggedEntries = { visible }
-        return Setup(tools: ChroniclesActionTools.all(ctx, userMessage: ""), writer: writer, snapshot: snap, journal: r.journal)
+        let records = refreshed.journal.map { entry in JournalRecord(id: entry.id, day: entry.day, topicIDs: entry.topicIDs, fingerprint: "x", tags: entry.tags.isEmpty ? nil : entry.tags) }
+        let visible = tagged ?? TaggedEntry.visible(records, mode: .general, neverMention: [], topics: snapshot.topics)
+        var actionContext = ChroniclesActionContext(
+            writer: { writer }, snapshot: { snapshot }, topicID: { await sync.topicID(named: $0) }, hiddenTopicIDs: { [6] },
+            estimateNutrients: { _, _, _ in nil }, didWrite: { writes.add($0.summary) }, now: { self.now }, timeZone: timeZone)
+        actionContext.taggedEntries = { visible }
+        return Setup(tools: ChroniclesActionTools.all(actionContext, userMessage: ""), writer: writer, snapshot: snapshot, journal: refreshed.journal)
     }
 
     func fields(_ server: FakeChronicles, _ id: Int) -> JSONValue { server.decrypt(id)?.1["_customFields"] ?? [:] }
@@ -66,100 +66,100 @@ import Testing
     // MARK: reading
 
     @Test func blockersTypesAndTagsAreRead() async throws {
-        let s = try await setup(try planServer())
-        let flights = try #require(s.snapshot.tasks.first { $0.id == "12" })
+        let fixture = try await setup(try planServer())
+        let flights = try #require(fixture.snapshot.tasks.first { $0.id == "12" })
         // Tidied: one line, the empty note dropped, the missing task kept (it just doesn't block)
         #expect(flights.blockers.map(\.note) == [nil, "waiting on Dana's reply", nil])
-        #expect(flights.blockerWords(in: s.snapshot.tasks) == ["Get passport", "waiting on Dana's reply"])
-        #expect(s.snapshot.priorities?.entryID == "70")
-        #expect(s.snapshot.priorities?.items.map(\.id) == ["p1", "p2"])
-        let travel = try #require(s.journal.first { $0.id == "21" })
+        #expect(flights.blockerWords(in: fixture.snapshot.tasks) == ["Get passport", "waiting on Dana's reply"])
+        #expect(fixture.snapshot.priorities?.entryID == "70")
+        #expect(fixture.snapshot.priorities?.items.map(\.id) == ["p1", "p2"])
+        let travel = try #require(fixture.journal.first { $0.id == "21" })
         #expect(travel.tags == ["Travel", "work trip"])
-        #expect(s.snapshot.taskTypes == ["Regular task", "Small victory"])
+        #expect(fixture.snapshot.taskTypes == ["Regular task", "Small victory"])
     }
 
     @Test func aDoneTaskNoLongerBlocks() async throws {
-        var snap = try await setup(try planServer()).snapshot
-        let i = try #require(snap.tasks.firstIndex { $0.id == "11" })
-        snap.tasks[i].status = .done
-        let flights = try #require(snap.tasks.first { $0.id == "12" })
-        #expect(flights.blockerWords(in: snap.tasks) == ["waiting on Dana's reply"])
+        var snapshot = try await setup(try planServer()).snapshot
+        let passportIndex = try #require(snapshot.tasks.firstIndex { $0.id == "11" })
+        snapshot.tasks[passportIndex].status = .done
+        let flights = try #require(snapshot.tasks.first { $0.id == "12" })
+        #expect(flights.blockerWords(in: snapshot.tasks) == ["waiting on Dana's reply"])
     }
 
     @Test func todayShowsWhatIsBlocked() async throws {
-        let snap = try await setup(try planServer()).snapshot
-        let o = DayOverview.make(snap, today: "2026-11-25")
-        #expect(o.blockedBy["12"] == ["Get passport", "waiting on Dana's reply"])
-        #expect(o.blockedTasks.map(\.title) == ["Book flights"])
-        #expect(o.nextTask?.title == "Get passport")
-        #expect(o.priorityItems.map(\.text) == ["Ship the deck", "Call Mum"])
-        #expect(o.contextText().contains("Book flights (medium priority, blocked by: Get passport; waiting on Dana's reply)"))
+        let snapshot = try await setup(try planServer()).snapshot
+        let overview = DayOverview.make(snapshot, today: "2026-11-25")
+        #expect(overview.blockedBy["12"] == ["Get passport", "waiting on Dana's reply"])
+        #expect(overview.blockedTasks.map(\.title) == ["Book flights"])
+        #expect(overview.nextTask?.title == "Get passport")
+        #expect(overview.priorityItems.map(\.text) == ["Ship the deck", "Call Mum"])
+        #expect(overview.contextText().contains("Book flights (medium priority, blocked by: Get passport; waiting on Dana's reply)"))
     }
 
     @Test func findTasksShowsIdsTypesAndBlockers() async throws {
-        let snap = try await setup(try planServer()).snapshot
-        let out = try await FindTasksTool { snap }.run(["blocked_only": true])
-        #expect(out.contains("- Book flights (todo, scheduled 2026-11-25, medium priority, blocked by: Get passport; waiting on Dana's reply, id 12)"))
-        #expect(!out.contains("Finish launch deck"))
-        #expect(out.contains("Task types: Regular task, Small victory."))
+        let snapshot = try await setup(try planServer()).snapshot
+        let reply = try await FindTasksTool { snapshot }.run(["blocked_only": true])
+        #expect(reply.contains("- Book flights (todo, scheduled 2026-11-25, medium priority, blocked by: Get passport; waiting on Dana's reply, id 12)"))
+        #expect(!reply.contains("Finish launch deck"))
+        #expect(reply.contains("Task types: Regular task, Small victory."))
     }
 
     @Test func olderSavedSnapshotsStillOpen() throws {
         // Saved before blockers, task types and priority ids were read
         let json = #"{"exportedAt":0,"tasks":[{"id":"1","title":"T","status":"todo","priority":"none","openChecklistItems":0}],"goals":[],"milestones":[],"calendar":[],"habits":[],"medications":[],"doseLogs":[],"priorities":{"day":"2026-11-25","items":[{"text":"A","done":false}]},"vision":{"areas":[]},"bills":[],"topics":{},"wellness":[]}"#
-        let snap = try JSONDecoder().decode(ChroniclesSnapshot.self, from: Data(json.utf8))
-        #expect(snap.tasks[0].blockers.isEmpty && snap.tasks[0].taskType == nil)
-        #expect(snap.priorities?.entryID == nil)
-        let rec = try JSONDecoder().decode(JournalRecord.self, from: Data(#"{"id":"1","day":"2026-11-25","topicIDs":[],"fingerprint":"f","themes":[]}"#.utf8))
-        #expect(rec.tags == nil)
+        let snapshot = try JSONDecoder().decode(ChroniclesSnapshot.self, from: Data(json.utf8))
+        #expect(snapshot.tasks[0].blockers.isEmpty && snapshot.tasks[0].taskType == nil)
+        #expect(snapshot.priorities?.entryID == nil)
+        let journalRecord = try JSONDecoder().decode(JournalRecord.self, from: Data(#"{"id":"1","day":"2026-11-25","topicIDs":[],"fingerprint":"f","themes":[]}"#.utf8))
+        #expect(journalRecord.tags == nil)
     }
 
     // MARK: tasks
 
     @Test func editTaskAsksFirstThenMovesItAndUndoes() async throws {
         let server = try planServer()
-        let s = try await setup(server)
-        let ask = try await s.tool("edit_task").run(["task": "launch deck", "date": "2026-11-28", "explicit": false])
+        let fixture = try await setup(server)
+        let ask = try await fixture.tool("edit_task").run(["task": "launch deck", "date": "2026-11-28", "explicit": false])
         #expect(ask.hasPrefix("Not done.") && ask.contains("planned for Sat 28 Nov"))
         #expect(fields(server, 10)["scheduledDate"]?.string == "2026-11-25")
 
-        let out = try await s.tool("edit_task").run(["task": "launch deck", "date": "2026-11-28", "time": "15:30", "priority": "urgent",
+        let reply = try await fixture.tool("edit_task").run(["task": "launch deck", "date": "2026-11-28", "time": "15:30", "priority": "urgent",
                                                     "type": "small victory", "explicit": true])
-        #expect(out == "Changed \"Finish launch deck\": planned for Sat 28 Nov, at 15:30, urgent priority, type Small victory.")
-        let cf = fields(server, 10)
-        #expect(cf["scheduledDate"]?.string == "2026-11-28" && cf["scheduledTime"]?.string == "15:30")
-        #expect(cf["priority"]?.string == "urgent" && cf["taskType"]?.string == "Small victory")
-        #expect(cf["isCompleted"]?.bool == false)   // untouched
+        #expect(reply == "Changed \"Finish launch deck\": planned for Sat 28 Nov, at 15:30, urgent priority, type Small victory.")
+        let taskFields = fields(server, 10)
+        #expect(taskFields["scheduledDate"]?.string == "2026-11-28" && taskFields["scheduledTime"]?.string == "15:30")
+        #expect(taskFields["priority"]?.string == "urgent" && taskFields["taskType"]?.string == "Small victory")
+        #expect(taskFields["isCompleted"]?.bool == false)   // untouched
 
-        try await s.writer.undo(.restoreFields(id: 10, fields: ["scheduledDate": "2026-11-25", "scheduledTime": nil, "priority": "high", "taskType": nil]))
+        try await fixture.writer.undo(.restoreFields(id: 10, fields: ["scheduledDate": "2026-11-25", "scheduledTime": nil, "priority": "high", "taskType": nil]))
         #expect(fields(server, 10)["scheduledDate"]?.string == "2026-11-25" && fields(server, 10)["scheduledTime"] == nil)
     }
 
     @Test func clearingTheDateClearsTheTimeAndUnknownTypesAreRefused() async throws {
         let server = try planServer()
-        let s = try await setup(server)
-        _ = try await s.tool("edit_task").run(["task": "passport", "date": "none", "explicit": true])
+        let fixture = try await setup(server)
+        _ = try await fixture.tool("edit_task").run(["task": "passport", "date": "none", "explicit": true])
         #expect(fields(server, 11)["scheduledDate"]?.string == "" && fields(server, 11)["scheduledTime"]?.string == "")
-        let bad = try await s.tool("edit_task").run(["task": "passport", "type": "Errand", "explicit": true])
+        let bad = try await fixture.tool("edit_task").run(["task": "passport", "type": "Errand", "explicit": true])
         #expect(bad.contains("no task type called \"Errand\""))
-        let badDate = try await s.tool("edit_task").run(["task": "passport", "date": "Friday", "explicit": true])
+        let badDate = try await fixture.tool("edit_task").run(["task": "passport", "date": "Friday", "explicit": true])
         #expect(badDate == "date must be YYYY-MM-DD.")
     }
 
     @Test func renamingKeepsTextOfTheirOwn() async throws {
         let server = try planServer()
-        let s = try await setup(server)
-        _ = try await s.tool("edit_task").run(["task": "launch deck", "title": "Finish the launch deck", "explicit": true])
+        let fixture = try await setup(server)
+        _ = try await fixture.tool("edit_task").run(["task": "launch deck", "title": "Finish the launch deck", "explicit": true])
         #expect(server.decrypt(10)?.0 == "<p>Finish the launch deck</p>")
-        _ = try await s.tool("edit_task").run(["task": "bank", "title": "Ring the bank", "explicit": true])
+        _ = try await fixture.tool("edit_task").run(["task": "bank", "title": "Ring the bank", "explicit": true])
         #expect(server.decrypt(13)?.0 == "<p>Some notes of their own</p>")
         #expect(fields(server, 13)["taskDescription"]?.string == "Ring the bank")
     }
 
     @Test func blockersAddRemoveAndClear() async throws {
         let server = try planServer()
-        let s = try await setup(server)
-        let tool = s.tool("task_blockers")
+        let fixture = try await setup(server)
+        let tool = fixture.tool("task_blockers")
         #expect(try await tool.run(["task": "launch deck", "action": "add", "note": "waiting on the numbers", "explicit": false]).hasPrefix("Not done."))
         #expect(try await tool.run(["task": "launch deck", "action": "add", "blocked_by_task": "launch deck", "explicit": true]) == "A task can't block itself.")
         #expect(try await tool.run(["task": "launch deck", "action": "add", "blocked_by_task": "bank", "explicit": true])
@@ -183,8 +183,8 @@ import Testing
         try server.put(entry: 12, content: "<p>Book flights</p>", metadata: ["_taxonomyId": 1, "_customFields": [
             "taskDescription": "Book flights", "isCompleted": false, "priority": "medium",
             "blockers": [["taskId": 11], ["note": "waiting on Dana"]]]])
-        let s = try await setup(server)
-        let tool = s.tool("task_blockers")
+        let fixture = try await setup(server)
+        let tool = fixture.tool("task_blockers")
         #expect(try await tool.run(["task": "flights", "action": "remove", "which": "Dana", "explicit": true]) == "Took that blocker off \"Book flights\".")
         let left = fields(server, 12)["blockers"]?.array ?? []
         #expect(left.count == 1 && left[0]["taskId"]?.int == 11)
@@ -196,14 +196,14 @@ import Testing
     @Test func deleteKeepsACopyAndUndoPutsItBack() async throws {
         let server = try planServer()
         let writes = Collector()
-        let s = try await setup(server, writes: writes)
-        #expect(try await s.tool("delete_task").run(["task": "bank", "explicit": false]).hasPrefix("Not done."))
+        let fixture = try await setup(server, writes: writes)
+        #expect(try await fixture.tool("delete_task").run(["task": "bank", "explicit": false]).hasPrefix("Not done."))
         #expect(server.entries[13] != nil)
-        let out = try await s.tool("delete_task").run(["task": "bank", "explicit": true])
-        #expect(out == "Deleted the task \"Call the bank\". Chronicles keeps a copy for two weeks.")
+        let reply = try await fixture.tool("delete_task").run(["task": "bank", "explicit": true])
+        #expect(reply == "Deleted the task \"Call the bank\". Chronicles keeps a copy for two weeks.")
         #expect(server.entries[13] == nil)
         let change = try #require(server.keptDeletes.keys.first)
-        try await s.writer.undo(.restoreDeleted(changeID: change))
+        try await fixture.writer.undo(.restoreDeleted(changeID: change))
         #expect(server.entries[13] != nil)
         #expect(fields(server, 13)["taskDescription"]?.string == "Call the bank")
     }
@@ -211,17 +211,17 @@ import Testing
     @Test func deleteOnAnOlderChroniclesSaysSo() async throws {
         let server = try planServer()
         server.mode = "oldDelete"
-        let s = try await setup(server)
-        let out = try await s.tool("delete_task").run(["task": "bank", "explicit": true])
-        #expect(out.contains("didn't let Smith delete it"))
+        let fixture = try await setup(server)
+        let reply = try await fixture.tool("delete_task").run(["task": "bank", "explicit": true])
+        #expect(reply.contains("didn't let Smith delete it"))
         #expect(server.entries[13] != nil)
     }
 
     @Test func ambiguousNamesAskWhichOne() async throws {
-        let s = try await setup(try planServer())
-        let none = try await s.tool("edit_task").run(["task": "groceries", "priority": "low", "explicit": true])
+        let fixture = try await setup(try planServer())
+        let none = try await fixture.tool("edit_task").run(["task": "groceries", "priority": "low", "explicit": true])
         #expect(none == "No task matches \"groceries\".")
-        let two = try await s.tool("edit_task").run(["task": "book bank", "priority": "low", "explicit": true])
+        let two = try await fixture.tool("edit_task").run(["task": "book bank", "priority": "low", "explicit": true])
         #expect(two.hasPrefix("Which one?"))
     }
 
@@ -229,49 +229,49 @@ import Testing
 
     @Test func prioritiesListChanges() {
         let items: [PriorityList.Item] = [.init(text: "Ship the deck", done: false, id: "p1"), .init(text: "Call Mum", done: false, id: "p2")]
-        let (added, s1) = EditPrioritiesTool.apply("add", to: items, item: nil, text: "Pay rent", position: 1)
-        #expect(added?.map(\.text) == ["Pay rent", "Ship the deck", "Call Mum"] && s1 == "added \"Pay rent\" to the priorities")
+        let (added, addMessage) = EditPrioritiesTool.apply("add", to: items, item: nil, text: "Pay rent", position: 1)
+        #expect(added?.map(\.text) == ["Pay rent", "Ship the deck", "Call Mum"] && addMessage == "added \"Pay rent\" to the priorities")
         let (moved, _) = EditPrioritiesTool.apply("move", to: items, item: "mum", text: nil, position: 1)
         #expect(moved?.map(\.id) == ["p2", "p1"])
         let (done, _) = EditPrioritiesTool.apply("done", to: items, item: "2", text: nil, position: nil)
         #expect(done?[1].done == true)
         let (renamed, _) = EditPrioritiesTool.apply("rename", to: items, item: "deck", text: "Ship the launch deck", position: nil)
         #expect(renamed?[0].text == "Ship the launch deck" && renamed?[0].id == "p1")
-        let (gone, s2) = EditPrioritiesTool.apply("remove", to: items, item: "9", text: nil, position: nil)
-        #expect(gone == nil && s2 == "There's no number 9 on the list.")
+        let (gone, removeMessage) = EditPrioritiesTool.apply("remove", to: items, item: "9", text: nil, position: nil)
+        #expect(gone == nil && removeMessage == "There's no number 9 on the list.")
     }
 
     @Test func prioritiesAreSavedToTheNewestList() async throws {
         let server = try planServer()
-        let s = try await setup(server)
-        let out = try await s.tool("edit_priorities").run(["action": "done", "item": "mum", "explicit": true])
-        #expect(out == "Ticked off \"Call Mum\".")
+        let fixture = try await setup(server)
+        let reply = try await fixture.tool("edit_priorities").run(["action": "done", "item": "mum", "explicit": true])
+        #expect(reply == "Ticked off \"Call Mum\".")
         let list = fields(server, 70)["priorities"]?.array ?? []
         #expect(list.map { $0["id"]?.string } == ["p1", "p2"] && list[1]["done"]?.bool == true)
-        #expect(try await s.tool("edit_priorities").run(["action": "add", "text": "Pay rent", "explicit": false]).contains("add \"Pay rent\""))
-        #expect(try await s.tool("edit_priorities").run(["action": "done", "item": "deck", "explicit": false]).contains("The change: tick off \"Ship the deck\""))
+        #expect(try await fixture.tool("edit_priorities").run(["action": "add", "text": "Pay rent", "explicit": false]).contains("add \"Pay rent\""))
+        #expect(try await fixture.tool("edit_priorities").run(["action": "done", "item": "deck", "explicit": false]).contains("The change: tick off \"Ship the deck\""))
     }
 
     @Test func aPriorityIsFoundByIdWhenTheListWasReordered() async throws {
         let server = try planServer()
-        let s = try await setup(server)
+        let fixture = try await setup(server)
         // Reordered in Chronicles after Smith looked: number 2 was "Call Mum" and still means it
         try server.put(entry: 70, content: "<p>Priorities: 11/25/2026</p>", metadata: ["_taxonomyId": 9, "_customFields": [
             "priorities": [["id": "p2", "text": "Call Mum", "done": false], ["id": "p1", "text": "Ship the deck", "done": false]]]])
-        #expect(try await s.tool("edit_priorities").run(["action": "done", "item": "2", "explicit": true]) == "Ticked off \"Call Mum\".")
+        #expect(try await fixture.tool("edit_priorities").run(["action": "done", "item": "2", "explicit": true]) == "Ticked off \"Call Mum\".")
         let list = fields(server, 70)["priorities"]?.array ?? []
         #expect(list[0]["id"]?.string == "p2" && list[0]["done"]?.bool == true && list[1]["done"]?.bool == false)
         // Removed in Chronicles since: nothing changes
         try server.put(entry: 70, content: "<p>Priorities: 11/25/2026</p>", metadata: ["_taxonomyId": 9, "_customFields": [
             "priorities": [["id": "p1", "text": "Ship the deck", "done": false]]]])
-        #expect(try await s.tool("edit_priorities").run(["action": "remove", "item": "mum", "explicit": true])
+        #expect(try await fixture.tool("edit_priorities").run(["action": "remove", "item": "mum", "explicit": true])
                 == "\"Call Mum\" isn't on the priorities list any more; nothing was changed.")
         #expect(fields(server, 70)["priorities"]?.array?.count == 1)
         // The Today page's tick: by id too, and false when the item is gone
         let mum = PriorityList.Item(text: "Call Mum", done: false, id: "p2")
-        #expect(try await s.writer.updatePriorities(entryID: 70) { items in
-            guard let i = items.firstIndex(where: { $0.same(mum) }) else { return nil }
-            var l = items; l[i].done = true; return l
+        #expect(try await fixture.writer.updatePriorities(entryID: 70) { items in
+            guard let mumIndex = items.firstIndex(where: { $0.same(mum) }) else { return nil }
+            var updatedItems = items; updatedItems[mumIndex].done = true; return updatedItems
         } == false)
     }
 
@@ -281,12 +281,12 @@ import Testing
         try server.put(entry: 41, content: "<p>Vitamin D3</p>", metadata: ["_taxonomyId": 4, "_customFields": [
             "medicationName": "Vitamin D3", "dosage": "", "frequency": "once_daily", "scheduleTimes": ["20:00"], "isActive": true]])
         let writes = Collector()
-        let s = try await setup(server, writes: writes)
-        let tool = try #require(s.tool("log_dose") as? LogDoseTool)
+        let fixture = try await setup(server, writes: writes)
+        let tool = try #require(fixture.tool("log_dose") as? LogDoseTool)
         try await tool.markTaken(medicationID: "41", time: "20:00")
         #expect(writes.items == ["Marked Vitamin D3 (20:00) taken."])
-        let rec = try #require(server.doses.values.compactMap { server.openDose($0["id"]!.string!) }.first)
-        #expect(rec["medicationPostId"]?.int == 41 && rec["scheduledTime"]?.string == "20:00" && rec["status"]?.string == "taken")
+        let doseRecord = try #require(server.doses.values.compactMap { sealedDose in server.openDose(sealedDose["id"]!.string!) }.first)
+        #expect(doseRecord["medicationPostId"]?.int == 41 && doseRecord["scheduledTime"]?.string == "20:00" && doseRecord["status"]?.string == "taken")
         // A time that isn't on its schedule, or a medication that isn't there, is an error, not a quiet nothing
         await #expect(throws: ChroniclesError.self) { try await tool.markTaken(medicationID: "41", time: "09:00") }
         await #expect(throws: ChroniclesError.self) { try await tool.markTaken(medicationID: "999", time: "08:00") }
@@ -294,30 +294,30 @@ import Testing
 
     @Test func undoChangeUndoesSmithsRecentChanges() async throws {
         let undone = Collector()
-        var ctx = ChroniclesActionContext(writer: { nil }, snapshot: { nil }, topicID: { _ in nil }, hiddenTopicIDs: { [] },
+        var actionContext = ChroniclesActionContext(writer: { nil }, snapshot: { nil }, topicID: { _ in nil }, hiddenTopicIDs: { [] },
                                           estimateNutrients: { _, _, _ in nil }, didWrite: { _ in })
         let dentist = UUID()
         let flights = UUID()
-        ctx.recentChanges = { [(dentist, "Changed \"Dentist\": moved to Fri 27 Nov."), (flights, "Deleted the task \"Book flights\".")] }
-        ctx.undoChange = { id in undone.add(id.uuidString); return "Undid it." }
-        let tool = UndoChangeTool(ctx)
+        actionContext.recentChanges = { [(dentist, "Changed \"Dentist\": moved to Fri 27 Nov."), (flights, "Deleted the task \"Book flights\".")] }
+        actionContext.undoChange = { id in undone.add(id.uuidString); return "Undid it." }
+        let tool = UndoChangeTool(actionContext)
         #expect(try await tool.run(["explicit": false]).contains("Dentist"))
         #expect(undone.items.isEmpty)
         #expect(try await tool.run(["explicit": true]) == "Undid it.")
         #expect(try await tool.run(["change": "flights", "explicit": true]) == "Undid it.")
         #expect(undone.items == [dentist.uuidString, flights.uuidString])
 
-        ctx.recentChanges = { [] }
-        #expect(try await UndoChangeTool(ctx).run(["explicit": true]).hasPrefix("Nothing you changed"))
+        actionContext.recentChanges = { [] }
+        #expect(try await UndoChangeTool(actionContext).run(["explicit": true]).hasPrefix("Nothing you changed"))
     }
 
     @Test func aFirstPrioritiesListIsCreated() async throws {
         let server = try planServer()
         server.entries[70] = nil
-        let s = try await setup(server)
-        #expect(try await s.tool("edit_priorities").run(["action": "done", "item": "x", "explicit": true]) == "The priorities list is empty.")
-        let out = try await s.tool("edit_priorities").run(["action": "add", "text": "Pay rent", "explicit": true])
-        #expect(out == "Started a priorities list: added \"Pay rent\" to the priorities.")
+        let fixture = try await setup(server)
+        #expect(try await fixture.tool("edit_priorities").run(["action": "done", "item": "x", "explicit": true]) == "The priorities list is empty.")
+        let reply = try await fixture.tool("edit_priorities").run(["action": "add", "text": "Pay rent", "explicit": true])
+        #expect(reply == "Started a priorities list: added \"Pay rent\" to the priorities.")
         let id = try #require(server.created.last)
         #expect(server.decrypt(id)?.0 == "<p>Priorities: 11/25/2026</p>")
         #expect(fields(server, id)["priorities"]?.array?.first?["text"]?.string == "Pay rent")
@@ -325,13 +325,13 @@ import Testing
 
     @Test func todayPageCheckboxesSave() async throws {
         let server = try planServer()
-        let s = try await setup(server)
-        try await s.writer.setTaskStatus(id: 11, status: "done")
+        let fixture = try await setup(server)
+        try await fixture.writer.setTaskStatus(id: 11, status: "done")
         #expect(fields(server, 11)["isCompleted"]?.bool == true)
-        try await s.writer.setTaskStatus(id: 11, status: "todo")
+        try await fixture.writer.setTaskStatus(id: 11, status: "todo")
         #expect(fields(server, 11)["isCompleted"]?.bool == false)
-        try await s.writer.updatePriorities(entryID: 70) { items in
-            var l = items; l[1].done = true; return l + [.init(text: "Pay rent", done: false, id: "p3")]
+        try await fixture.writer.updatePriorities(entryID: 70) { items in
+            var updatedItems = items; updatedItems[1].done = true; return updatedItems + [.init(text: "Pay rent", done: false, id: "p3")]
         }
         let list = fields(server, 70)["priorities"]?.array ?? []
         #expect(list.map { $0["id"]?.string } == ["p1", "p2", "p3"] && list[1]["done"]?.bool == true)
@@ -346,23 +346,23 @@ import Testing
         try server.put(entry: 91, content: "<p>Weekend shop</p>", metadata: ["_taxonomyId": 12, "_customFields": [
             "items": [["id": "s1", "name": "Eggs", "category": "dairy", "checked": false], ["id": "s2", "name": "Bread", "category": "bakery", "checked": true]],
             "notes": "CANARY-SHOPNOTE-3T"]])
-        let s = try await setup(server)
-        #expect(s.snapshot.wins?.items.map(\.text) == ["Ran 5k"])
+        let fixture = try await setup(server)
+        #expect(fixture.snapshot.wins?.items.map(\.text) == ["Ran 5k"])
         // Every active list, newest first; the old one has everything got
         try server.put(entry: 92, content: "<p>Hardware store</p>", metadata: ["_taxonomyId": 12, "_customFields": ["items": []]])
         let all = try await setup(server).snapshot.shoppingLists ?? []
         #expect(all.map(\.title).sorted() == ["Hardware store", "Weekend shop"])
         #expect(!all.contains { $0.entryID == "90" })
-        #expect(s.snapshot.shoppingLists?.map(\.entryID) == ["91"])
-        let o = DayOverview.make(s.snapshot, today: "2026-11-25")
-        #expect(o.contextText().contains("Wins list: Ran 5k"))
-        #expect(o.contextText().contains("Shopping list (Weekend shop): still to get: Eggs"))
-        #expect(!o.contextText().contains("CANARY"))
+        #expect(fixture.snapshot.shoppingLists?.map(\.entryID) == ["91"])
+        let overview = DayOverview.make(fixture.snapshot, today: "2026-11-25")
+        #expect(overview.contextText().contains("Wins list: Ran 5k"))
+        #expect(overview.contextText().contains("Shopping list (Weekend shop): still to get: Eggs"))
+        #expect(!overview.contextText().contains("CANARY"))
 
-        try await s.writer.updateWins(entryID: 80) { $0 + [.init(id: "w2", text: "Fixed the sink")] }
+        try await fixture.writer.updateWins(entryID: 80) { $0 + [.init(id: "w2", text: "Fixed the sink")] }
         #expect(server.decrypt(80)?.0 == "<p>Wins: 11/25/2026</p><ul><li><p>Ran 5k</p></li><li><p>Fixed the sink</p></li></ul>")
-        try await s.writer.updateShopping(entryID: 91) { items in
-            var l = items; l[0].checked = true; return l + [.init(id: "s3", name: "Apples")]
+        try await fixture.writer.updateShopping(entryID: 91) { items in
+            var updatedItems = items; updatedItems[0].checked = true; return updatedItems + [.init(id: "s3", name: "Apples")]
         }
         let items = fields(server, 91)["items"]?.array ?? []
         #expect(items.map { $0["id"]?.string } == ["s1", "s2", "s3"] && items[0]["checked"]?.bool == true)
@@ -382,25 +382,25 @@ import Testing
             "routineName": "Swim", "exerciseType": "swimming", "duration": "45", "days": [0], "scheduleTimes": ["08:00"]]])
         try server.put(entry: 102, content: "<p>Morning yoga · Yoga · 12 min</p>", metadata: ["_taxonomyId": 14, "_routineLink": "100|2026-11-25|07:00",
             "_customFields": ["exerciseType": "yoga", "notes": "CANARY-EXERCISENOTE-6U"]])
-        let s = try await setup(server)
-        let r = try #require(s.snapshot.routines?.first { $0.id == "100" })
-        #expect(r.minutes == 12 && r.itemIDs == ["i1", "i2"])
-        let o = DayOverview.make(s.snapshot, today: "2026-11-25")
-        #expect(o.exercise.map(\.key) == ["100|2026-11-25|07:00", "100|2026-11-25|18:00"])
-        #expect(o.exercise.map(\.done) == [true, false])
-        #expect(o.habits.map(\.name) == ["Exercise"] && o.habits[0].count == 0 && !o.habits[0].done)
-        #expect(o.doses.first?.medicationID == "40")
-        #expect(o.contextText().contains("Exercise today: 07:00 Morning yoga done; 18:00 Morning yoga not yet"))
-        #expect(!o.contextText().contains("CANARY"))
+        let fixture = try await setup(server)
+        let routine = try #require(fixture.snapshot.routines?.first { $0.id == "100" })
+        #expect(routine.minutes == 12 && routine.itemIDs == ["i1", "i2"])
+        let overview = DayOverview.make(fixture.snapshot, today: "2026-11-25")
+        #expect(overview.exercise.map(\.key) == ["100|2026-11-25|07:00", "100|2026-11-25|18:00"])
+        #expect(overview.exercise.map(\.done) == [true, false])
+        #expect(overview.habits.map(\.name) == ["Exercise"] && overview.habits[0].count == 0 && !overview.habits[0].done)
+        #expect(overview.doses.first?.medicationID == "40")
+        #expect(overview.contextText().contains("Exercise today: 07:00 Morning yoga done; 18:00 Morning yoga not yet"))
+        #expect(!overview.contextText().contains("CANARY"))
 
         // Ticking the evening session logs it the way Chronicles does
-        let id = try await s.writer.logRoutineSession(r, day: "2026-11-25", time: "18:00", exerciseTopicID: 14)
-        let (content, meta) = try #require(server.decrypt(id))
+        let id = try await fixture.writer.logRoutineSession(routine, day: "2026-11-25", time: "18:00", exerciseTopicID: 14)
+        let (content, metadata) = try #require(server.decrypt(id))
         #expect(content == "<p>Morning yoga · Yoga · 12 min</p>")
-        #expect(meta["_routineLink"]?.string == "100|2026-11-25|18:00" && meta["_taxonomyId"]?.int == 14)
-        let cf = try #require(meta["_customFields"])
-        #expect(cf["duration"]?.string == "12" && cf["performedDate"]?.string == "2026-11-25" && cf["performedTime"]?.string == "18:00")
-        #expect(cf["routineId"]?.int == 100 && cf["routineItemsDone"]?.array?.compactMap(\.string) == ["i1", "i2"])
+        #expect(metadata["_routineLink"]?.string == "100|2026-11-25|18:00" && metadata["_taxonomyId"]?.int == 14)
+        let sessionFields = try #require(metadata["_customFields"])
+        #expect(sessionFields["duration"]?.string == "12" && sessionFields["performedDate"]?.string == "2026-11-25" && sessionFields["performedTime"]?.string == "18:00")
+        #expect(sessionFields["routineId"]?.int == 100 && sessionFields["routineItemsDone"]?.array?.compactMap(\.string) == ["i1", "i2"])
         #expect(ExportParser.amountMinutes("1 hr") == 60 && ExportParser.amountMinutes("90 sec") == 1.5 && ExportParser.amountMinutes("lots") == 0)
     }
 
@@ -412,37 +412,37 @@ import Testing
             "cover": ["dataUrl": "data:image/jpeg;base64,AAAA", "source": "openlibrary"]]])
         try server.put(entry: 111, content: "<p>Severance</p>", metadata: ["_taxonomyId": 15, "_customFields": [
             "mediaTitle": "Severance", "mediaType": "tv", "season": "Season 2", "shelf": "want", "rating": 0]])
-        let s = try await setup(server)
-        let media = s.snapshot.media ?? []
+        let fixture = try await setup(server)
+        let media = fixture.snapshot.media ?? []
         #expect(media.map(\.title).sorted() == ["Piranesi", "Severance"])
-        let snap = s.snapshot
-        let out = try await FindMediaTool { snap }.run(["shelf": "current"])
-        #expect(out.contains("- Piranesi (Book, by Susanna Clarke, 2020, Fantasy, Reading, 60% through, rated 4.5 of 5, tags: book club)"))
-        #expect(out.contains("Notes: The statues chapter stayed with me."))
-        #expect(!out.contains("base64") && !out.contains("Severance"))
-        #expect(try await FindMediaTool { snap }.run(["query": "statues"]).contains("Piranesi"))
-        #expect(try await FindMediaTool { snap }.run(["type": "tv"]).contains("Severance (TV show, Season 2, Want to watch)"))
+        let snapshot = fixture.snapshot
+        let reply = try await FindMediaTool { snapshot }.run(["shelf": "current"])
+        #expect(reply.contains("- Piranesi (Book, by Susanna Clarke, 2020, Fantasy, Reading, 60% through, rated 4.5 of 5, tags: book club)"))
+        #expect(reply.contains("Notes: The statues chapter stayed with me."))
+        #expect(!reply.contains("base64") && !reply.contains("Severance"))
+        #expect(try await FindMediaTool { snapshot }.run(["query": "statues"]).contains("Piranesi"))
+        #expect(try await FindMediaTool { snapshot }.run(["type": "tv"]).contains("Severance (TV show, Season 2, Want to watch)"))
     }
 
     // MARK: events
 
     @Test func eventsMoveAndKeepTheirLength() async throws {
         let server = try planServer()
-        let s = try await setup(server)
-        let out = try await s.tool("edit_event").run(["event": "dentist", "date": "2026-11-27", "start_time": "14:00", "end_time": "15:00", "explicit": true])
-        #expect(out == "Changed \"Dentist\": moved to Fri 27 Nov, starts 14:00, ends 15:00.")
+        let fixture = try await setup(server)
+        let reply = try await fixture.tool("edit_event").run(["event": "dentist", "date": "2026-11-27", "start_time": "14:00", "end_time": "15:00", "explicit": true])
+        #expect(reply == "Changed \"Dentist\": moved to Fri 27 Nov, starts 14:00, ends 15:00.")
         #expect(fields(server, 60)["startDate"]?.string == "2026-11-27" && fields(server, 60)["startTime"]?.string == "14:00")
-        _ = try await s.tool("edit_event").run(["event": "conference", "date": "2026-12-08", "explicit": true])
+        _ = try await fixture.tool("edit_event").run(["event": "conference", "date": "2026-12-08", "explicit": true])
         #expect(fields(server, 61)["startDate"]?.string == "2026-12-08" && fields(server, 61)["endDate"]?.string == "2026-12-10")
     }
 
     @Test func repeatingEventsAskAboutTheWholeSeries() async throws {
         let server = try planServer()
-        let s = try await setup(server)
-        let out = try await s.tool("edit_event").run(["event": "team sync", "start_time": "10:00", "explicit": true])
-        #expect(out.hasPrefix("Not done.") && out.contains("repeats"))
+        let fixture = try await setup(server)
+        let reply = try await fixture.tool("edit_event").run(["event": "team sync", "start_time": "10:00", "explicit": true])
+        #expect(reply.hasPrefix("Not done.") && reply.contains("repeats"))
         #expect(fields(server, 62)["startTime"]?.string == "09:30")
-        _ = try await s.tool("edit_event").run(["event": "team sync", "start_time": "10:00", "whole_series": true, "explicit": true])
+        _ = try await fixture.tool("edit_event").run(["event": "team sync", "start_time": "10:00", "whole_series": true, "explicit": true])
         #expect(fields(server, 62)["startTime"]?.string == "10:00")
     }
 
@@ -466,24 +466,24 @@ import Testing
     }
 
     @Test func findTagsNeverShowsEntryText() async throws {
-        let s = try await setup(try planServer())
-        let records = s.journal.map { JournalRecord(id: $0.id, day: $0.day, topicIDs: $0.topicIDs, fingerprint: "x", tags: $0.tags) }
-        let visible = TaggedEntry.visible(records, mode: .general, neverMention: [], topics: s.snapshot.topics)
+        let fixture = try await setup(try planServer())
+        let records = fixture.journal.map { entry in JournalRecord(id: entry.id, day: entry.day, topicIDs: entry.topicIDs, fingerprint: "x", tags: entry.tags) }
+        let visible = TaggedEntry.visible(records, mode: .general, neverMention: [], topics: fixture.snapshot.topics)
         let tool = FindTagsTool { visible }
         let all = try await tool.run([:])
         #expect(all.contains("Tags in use: ideas (1), Travel (1), work trip (1)"))
         let travel = try await tool.run(["tag": "travel"])
         #expect(travel.contains("Journal, id 21, tags: Travel, work trip"))
-        for out in [all, travel] {
-            #expect(!out.contains("CANARY") && !out.contains("private words") && !out.contains("landlord"))
+        for toolReply in [all, travel] {
+            #expect(!toolReply.contains("CANARY") && !toolReply.contains("private words") && !toolReply.contains("landlord"))
         }
     }
 
     @Test func tagEntryAddsAndRemovesOnlyOnEntriesSmithMaySee() async throws {
         let server = try planServer()
-        let s = try await setup(server)
-        let out = try await s.tool("tag_entry").run(["entry_id": "21", "add": ["Lisbon"], "remove": ["work trip"], "explicit": true])
-        #expect(out == "The Journal entry from Fri 20 Nov is now tagged: Travel, Lisbon.")
+        let fixture = try await setup(server)
+        let reply = try await fixture.tool("tag_entry").run(["entry_id": "21", "add": ["Lisbon"], "remove": ["work trip"], "explicit": true])
+        #expect(reply == "The Journal entry from Fri 20 Nov is now tagged: Travel, Lisbon.")
         #expect(fields(server, 21)["tags"]?.array?.compactMap(\.string) == ["Travel", "Lisbon"])
         // The journal text is untouched
         #expect(server.decrypt(21)?.0 == "<p>CANARY-TAGGED-JOURNAL-4Z private words</p>")
@@ -491,6 +491,6 @@ import Testing
         let off = try await setup(server, tagged: [])
         #expect(try await off.tool("tag_entry").run(["entry_id": "21", "add": ["x"], "explicit": true]).hasPrefix("No entry with that id"))
         // A task isn't a tagged entry
-        #expect(try await s.tool("tag_entry").run(["entry_id": "10", "add": ["x"], "explicit": true]).hasPrefix("No entry with that id"))
+        #expect(try await fixture.tool("tag_entry").run(["entry_id": "10", "add": ["x"], "explicit": true]).hasPrefix("No entry with that id"))
     }
 }

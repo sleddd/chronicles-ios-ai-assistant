@@ -14,13 +14,13 @@ struct EntryView {
     let text: String
     let fields: [String: JSONValue]
 
-    init(_ e: LiveEntry, topicNames: [Int: String]) {
-        id = e.id
-        topic = ExportParser.topicNumber(e.metadata).flatMap { topicNames[$0] } ?? "Journal"
-        created = e.createdAt
-        updated = e.updatedAt
-        text = ExportParser.plainText(fromHTML: e.content)
-        fields = e.metadata["_customFields"]?.object ?? [:]
+    init(_ entry: LiveEntry, topicNames: [Int: String]) {
+        id = entry.id
+        topic = ExportParser.topicNumber(entry.metadata).flatMap { topicNames[$0] } ?? "Journal"
+        created = entry.createdAt
+        updated = entry.updatedAt
+        text = ExportParser.plainText(fromHTML: entry.content)
+        fields = entry.metadata["_customFields"]?.object ?? [:]
     }
 
     /// One line for a list: id, topic, day, the start of the text, and the fields set.
@@ -28,9 +28,9 @@ struct EntryView {
         let words = text.split(whereSeparator: \.isNewline).joined(separator: " ")
         let start = words.count > 200 ? String(words.prefix(200)) + "…" : words
         let day = created.count >= 10 ? String(created.prefix(10)) : created
-        var s = "#\(id) [\(topic)] \(day): \(start.isEmpty ? "(no text)" : start)"
-        if !fields.isEmpty { s += " | fields: " + EntryView.fieldsText(fields, limit: 300) }
-        return s
+        var entryLine = "#\(id) [\(topic)] \(day): \(start.isEmpty ? "(no text)" : start)"
+        if !fields.isEmpty { entryLine += " | fields: " + EntryView.fieldsText(fields, limit: 300) }
+        return entryLine
     }
 
     static func fieldsText(_ fields: [String: JSONValue], limit: Int) -> String {
@@ -48,14 +48,14 @@ extension JSONValue {
 }
 
 extension JSONEncoder {
-    static var sorted: JSONEncoder { let e = JSONEncoder(); e.outputFormatting = [.sortedKeys]; return e }
+    static var sorted: JSONEncoder { let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]; return encoder }
 }
 
 extension ChroniclesActionContext {
     /// May the AI see and change an entry with this metadata (read fresh)?
     func entryIsShared(_ metadata: JSONValue) async -> Bool {
         if metadata["_aiHidden"]?.bool == true { return false }
-        if let t = ExportParser.topicNumber(metadata), await isKeptFromAI(topic: t) { return false }
+        if let topicNumber = ExportParser.topicNumber(metadata), await isKeptFromAI(topic: topicNumber) { return false }
         return true
     }
 
@@ -63,7 +63,7 @@ extension ChroniclesActionContext {
     func sharedTopic(named name: String) async -> (id: Int?, problem: String?) {
         let wanted = name.trimmingCharacters(in: .whitespaces).lowercased()
         let topics = await sharedTopics()
-        if let t = topics.first(where: { $0.name.trimmingCharacters(in: .whitespaces).lowercased() == wanted }) { return (t.id, nil) }
+        if let matchingTopic = topics.first(where: { $0.name.trimmingCharacters(in: .whitespaces).lowercased() == wanted }) { return (matchingTopic.id, nil) }
         if let id = await topicID([name]), await isKeptFromAI(topic: id) {
             return (nil, "\(name) is kept from AI in Chronicles. Only they can change that, in Chronicles.")
         }
@@ -99,28 +99,28 @@ private let notShared = "That entry is kept from AI in Chronicles (or isn't ther
 
 /// The topics shared with AI, how many entries each holds, and the field names used in each.
 public struct ListTopicsTool: LocalTool {
-    let ctx: ChroniclesActionContext
-    public init(_ ctx: ChroniclesActionContext) { self.ctx = ctx }
+    let context: ChroniclesActionContext
+    public init(_ context: ChroniclesActionContext) { self.context = context }
     public var name: String { "list_topics" }
     public var description: String {
         "Lists the Chronicles topics shared with AI: each one's name, how many entries it holds, and the custom field names its entries use."
     }
     public var inputSchema: JSONValue { ["type": "object", "properties": [:], "additionalProperties": false] }
     public func run(_ input: JSONValue) async throws -> String {
-        guard await ctx.writer() != nil else { return locked }
-        let topics = await ctx.sharedTopics()
+        guard await context.writer() != nil else { return locked }
+        let topics = await context.sharedTopics()
         guard !topics.isEmpty else { return "No topics are shared with AI." }
-        let entries = await ctx.visibleEntries()
+        let entries = await context.visibleEntries()
         var count: [Int: Int] = [:], fieldNames: [Int: Set<String>] = [:]
         var journal = 0
-        for e in entries {
-            guard let t = ExportParser.topicNumber(e.metadata) else { journal += 1; continue }
-            count[t, default: 0] += 1
-            fieldNames[t, default: []].formUnion((e.metadata["_customFields"]?.object ?? [:]).keys)
+        for entry in entries {
+            guard let topicNumber = ExportParser.topicNumber(entry.metadata) else { journal += 1; continue }
+            count[topicNumber, default: 0] += 1
+            fieldNames[topicNumber, default: []].formUnion((entry.metadata["_customFields"]?.object ?? [:]).keys)
         }
-        var lines = topics.map { t -> String in
-            let names = (fieldNames[t.id] ?? []).sorted()
-            return "- \(t.name): \(count[t.id] ?? 0) entries" + (names.isEmpty ? "" : "; fields: " + names.joined(separator: ", "))
+        var lines = topics.map { topic -> String in
+            let names = (fieldNames[topic.id] ?? []).sorted()
+            return "- \(topic.name): \(count[topic.id] ?? 0) entries" + (names.isEmpty ? "" : "; fields: " + names.joined(separator: ", "))
         }
         if journal > 0 { lines.append("- (no topic): \(journal) entries") }
         return lines.joined(separator: "\n")
@@ -129,8 +129,8 @@ public struct ListTopicsTool: LocalTool {
 
 /// Finds entries by topic, words and dates.
 public struct FindEntriesTool: LocalTool {
-    let ctx: ChroniclesActionContext
-    public init(_ ctx: ChroniclesActionContext) { self.ctx = ctx }
+    let context: ChroniclesActionContext
+    public init(_ context: ChroniclesActionContext) { self.context = context }
     public var name: String { "find_entries" }
     public var description: String {
         "Finds Chronicles entries shared with AI, newest first: in a topic, containing words (in the text or fields), created between two dates. "
@@ -146,28 +146,28 @@ public struct FindEntriesTool: LocalTool {
         ], "additionalProperties": false]
     }
     public func run(_ input: JSONValue) async throws -> String {
-        guard await ctx.writer() != nil else { return locked }
+        guard await context.writer() != nil else { return locked }
         var topicID: Int?
         if let name = input["topic"]?.string, !name.trimmingCharacters(in: .whitespaces).isEmpty {
-            let (id, problem) = await ctx.sharedTopic(named: name)
+            let (id, problem) = await context.sharedTopic(named: name)
             guard let id else { return problem ?? "No such topic." }
             topicID = id
         }
         let words = (input["query"]?.string ?? "").lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
-        let from = input["from"]?.string ?? "", to = input["to"]?.string ?? ""
+        let firstDay = input["from"]?.string ?? "", lastDay = input["to"]?.string ?? ""
         let limit = max(1, min(50, input["limit"]?.int ?? 20))
-        let names = await ctx.topicNames()
-        let hidden = await ctx.hiddenTopicIDs()
-        let found = await ctx.visibleEntries().filter { e in
-            let t = ExportParser.topicNumber(e.metadata)
-            if e.metadata["_aiHidden"]?.bool == true || t.map(hidden.contains) == true { return false }
-            if let topicID, t != topicID { return false }
-            let day = String(e.createdAt.prefix(10))
-            if !from.isEmpty, day < from { return false }
-            if !to.isEmpty, day > to { return false }
+        let names = await context.topicNames()
+        let hidden = await context.hiddenTopicIDs()
+        let found = await context.visibleEntries().filter { entry in
+            let entryTopic = ExportParser.topicNumber(entry.metadata)
+            if entry.metadata["_aiHidden"]?.bool == true || entryTopic.map(hidden.contains) == true { return false }
+            if let topicID, entryTopic != topicID { return false }
+            let day = String(entry.createdAt.prefix(10))
+            if !firstDay.isEmpty, day < firstDay { return false }
+            if !lastDay.isEmpty, day > lastDay { return false }
             guard !words.isEmpty else { return true }
-            let hay = (ExportParser.plainText(fromHTML: e.content) + " " + (e.metadata["_customFields"]?.compactJSON ?? "")).lowercased()
-            return words.allSatisfy(hay.contains)
+            let searchText = (ExportParser.plainText(fromHTML: entry.content) + " " + (entry.metadata["_customFields"]?.compactJSON ?? "")).lowercased()
+            return words.allSatisfy(searchText.contains)
         }.sorted { $0.createdAt != $1.createdAt ? $0.createdAt > $1.createdAt : $0.id > $1.id }
         guard !found.isEmpty else { return "No entries match." }
         let shown = found.prefix(limit).map { EntryView($0, topicNames: names).line }
@@ -177,8 +177,8 @@ public struct FindEntriesTool: LocalTool {
 
 /// One entry, whole.
 public struct ReadEntryTool: LocalTool {
-    let ctx: ChroniclesActionContext
-    public init(_ ctx: ChroniclesActionContext) { self.ctx = ctx }
+    let context: ChroniclesActionContext
+    public init(_ context: ChroniclesActionContext) { self.context = context }
     public var name: String { "read_entry" }
     public var description: String { "Reads one Chronicles entry whole, fresh from Chronicles: its topic, dates, full text and every field." }
     public var inputSchema: JSONValue {
@@ -187,14 +187,14 @@ public struct ReadEntryTool: LocalTool {
     static let maxText = 20_000
     public func run(_ input: JSONValue) async throws -> String {
         guard let id = entryID(input) else { return "Give the entry's id." }
-        guard let writer = await ctx.writer() else { return locked }
-        guard let e = try? await writer.readEntry(id: id), await ctx.entryIsShared(e.metadata) else { return notShared }
-        let view = EntryView(LiveEntry(id: id, content: e.content, metadata: e.metadata,
-                                       createdAt: e.metadata["_createdAt"]?.string ?? "", updatedAt: ""), topicNames: await ctx.topicNames())
+        guard let writer = await context.writer() else { return locked }
+        guard let entry = try? await writer.readEntry(id: id), await context.entryIsShared(entry.metadata) else { return notShared }
+        let view = EntryView(LiveEntry(id: id, content: entry.content, metadata: entry.metadata,
+                                       createdAt: entry.metadata["_createdAt"]?.string ?? "", updatedAt: ""), topicNames: await context.topicNames())
         let text = view.text.count > Self.maxText ? String(view.text.prefix(Self.maxText)) + "… (cut short)" : view.text
-        var out = "#\(id) [\(view.topic)] created \(view.created)\n\n\(text.isEmpty ? "(no text)" : text)"
-        if !view.fields.isEmpty { out += "\n\nFields: " + EntryView.fieldsText(view.fields, limit: 8000) }
-        return out
+        var reply = "#\(id) [\(view.topic)] created \(view.created)\n\n\(text.isEmpty ? "(no text)" : text)"
+        if !view.fields.isEmpty { reply += "\n\nFields: " + EntryView.fieldsText(view.fields, limit: 8000) }
+        return reply
     }
 }
 
@@ -202,8 +202,8 @@ public struct ReadEntryTool: LocalTool {
 
 /// A new entry in a shared topic.
 public struct CreateEntryTool: LocalTool {
-    let ctx: ChroniclesActionContext
-    public init(_ ctx: ChroniclesActionContext) { self.ctx = ctx }
+    let context: ChroniclesActionContext
+    public init(_ context: ChroniclesActionContext) { self.context = context }
     public var changesData: Bool { true }
     public var name: String { "create_entry" }
     public var description: String {
@@ -223,23 +223,23 @@ public struct CreateEntryTool: LocalTool {
         let fields = (fieldChanges(input) ?? [:]).filter { $0.value != .null }
         guard !text.isEmpty || !fields.isEmpty else { return "Nothing to save: give text or fields." }
         guard text.count <= ReadEntryTool.maxText else { return "That's too long for one entry." }
-        guard let writer = await ctx.writer() else { return locked }
-        let (topic, problem) = await ctx.sharedTopic(named: topicName)
+        guard let writer = await context.writer() else { return locked }
+        let (topic, problem) = await context.sharedTopic(named: topicName)
         guard let topic else { return problem ?? "No such topic." }
         guard input["explicit"]?.bool == true else { return askFirst("create an entry in \(topicName)") }
-        var meta: [String: JSONValue] = ["_taxonomyId": .number(Double(topic))]
-        if !fields.isEmpty { meta["_customFields"] = .object(fields) }
-        let id = try await writer.createEntry(content: text.isEmpty ? "" : ChroniclesShapes.html(text), metadata: .object(meta), now: ctx.now())
-        let r = WriteResult(summary: "Created entry #\(id) in \(topicName).", undo: .deleteEntry(id: id))
-        await ctx.didWrite(r)
-        return r.summary + " (Undo is available for 2 minutes.)"
+        var metadata: [String: JSONValue] = ["_taxonomyId": .number(Double(topic))]
+        if !fields.isEmpty { metadata["_customFields"] = .object(fields) }
+        let id = try await writer.createEntry(content: text.isEmpty ? "" : ChroniclesShapes.html(text), metadata: .object(metadata), now: context.now())
+        let writeResult = WriteResult(summary: "Created entry #\(id) in \(topicName).", undo: .deleteEntry(id: id))
+        await context.didWrite(writeResult)
+        return writeResult.summary + " (Undo is available for 2 minutes.)"
     }
 }
 
 /// Changes an entry's text, fields or topic.
 public struct UpdateEntryTool: LocalTool {
-    let ctx: ChroniclesActionContext
-    public init(_ ctx: ChroniclesActionContext) { self.ctx = ctx }
+    let context: ChroniclesActionContext
+    public init(_ context: ChroniclesActionContext) { self.context = context }
     public var changesData: Bool { true }
     public var name: String { "update_entry" }
     public var description: String {
@@ -262,36 +262,36 @@ public struct UpdateEntryTool: LocalTool {
         let topicName = input["topic"]?.string.map { String($0.prefix(ExportParser.maxName)) }.flatMap { $0.isEmpty ? nil : $0 }
         guard text != nil || !fields.isEmpty || topicName != nil else { return "Nothing to change: give text, fields or a topic." }
         if let text, text.count > ReadEntryTool.maxText { return "That's too long for one entry." }
-        guard let writer = await ctx.writer() else { return locked }
-        guard let current = try? await writer.readEntry(id: id), await ctx.entryIsShared(current.metadata) else { return notShared }
+        guard let writer = await context.writer() else { return locked }
+        guard let current = try? await writer.readEntry(id: id), await context.entryIsShared(current.metadata) else { return notShared }
         var newTopic: Int?
         if let topicName {
-            let (t, problem) = await ctx.sharedTopic(named: topicName)
-            guard let t else { return problem ?? "No such topic." }
-            newTopic = t
+            let (foundTopic, problem) = await context.sharedTopic(named: topicName)
+            guard let foundTopic else { return problem ?? "No such topic." }
+            newTopic = foundTopic
         }
         guard input["explicit"]?.bool == true else { return askFirst("change entry #\(id)") }
-        let before = try await writer.updateEntry(id: id) { content, meta in
+        let before = try await writer.updateEntry(id: id) { content, metadata in
             // Checked again on the copy being changed: hidden since the read above, it isn't touched
-            guard meta["_aiHidden"]?.bool != true else { throw ChroniclesError.notFound(notShared) }
+            guard metadata["_aiHidden"]?.bool != true else { throw ChroniclesError.notFound(notShared) }
             if let text { content = text.isEmpty ? "" : ChroniclesShapes.html(text) }
             if !fields.isEmpty {
-                var cf = meta["_customFields"]?.object ?? [:]
-                for (k, v) in fields { if v == .null { cf.removeValue(forKey: k) } else { cf[k] = v } }
-                meta["_customFields"] = .object(cf)
+                var customFields = metadata["_customFields"]?.object ?? [:]
+                for (fieldName, value) in fields { if value == .null { customFields.removeValue(forKey: fieldName) } else { customFields[fieldName] = value } }
+                metadata["_customFields"] = .object(customFields)
             }
-            if let newTopic { meta["_taxonomyId"] = .number(Double(newTopic)) }
+            if let newTopic { metadata["_taxonomyId"] = .number(Double(newTopic)) }
         }
-        let r = WriteResult(summary: "Updated entry #\(id).", undo: .restoreEntry(id: id, content: before.content, metadata: before.metadata))
-        await ctx.didWrite(r)
-        return r.summary + " (Undo is available for 2 minutes.)"
+        let writeResult = WriteResult(summary: "Updated entry #\(id).", undo: .restoreEntry(id: id, content: before.content, metadata: before.metadata))
+        await context.didWrite(writeResult)
+        return writeResult.summary + " (Undo is available for 2 minutes.)"
     }
 }
 
 /// Deletes an entry (Chronicles keeps a copy for two weeks).
 public struct DeleteEntryTool: LocalTool {
-    let ctx: ChroniclesActionContext
-    public init(_ ctx: ChroniclesActionContext) { self.ctx = ctx }
+    let context: ChroniclesActionContext
+    public init(_ context: ChroniclesActionContext) { self.context = context }
     public var changesData: Bool { true }
     public var name: String { "delete_entry" }
     public var description: String {
@@ -303,22 +303,22 @@ public struct DeleteEntryTool: LocalTool {
     }
     public func run(_ input: JSONValue) async throws -> String {
         guard let id = entryID(input) else { return "Give the entry's id." }
-        guard let writer = await ctx.writer() else { return locked }
-        guard let current = try? await writer.readEntry(id: id), await ctx.entryIsShared(current.metadata) else { return notShared }
+        guard let writer = await context.writer() else { return locked }
+        guard let current = try? await writer.readEntry(id: id), await context.entryIsShared(current.metadata) else { return notShared }
         guard input["explicit"]?.bool == true else { return askFirst("delete entry #\(id)") }
         let kept: Int?
         do { kept = try await writer.deleteEntry(id: id) } catch ChroniclesError.refused {
             return "Chronicles didn't let Smith delete it. They can delete it in Chronicles."
         }
-        let r = WriteResult(summary: "Deleted entry #\(id). Chronicles keeps a copy for two weeks.", undo: kept.map { .restoreDeleted(changeID: $0) })
-        await ctx.didWrite(r)
-        return r.summary
+        let writeResult = WriteResult(summary: "Deleted entry #\(id). Chronicles keeps a copy for two weeks.", undo: kept.map { .restoreDeleted(changeID: $0) })
+        await context.didWrite(writeResult)
+        return writeResult.summary
     }
 }
 
 public enum EntryTools {
-    public static func all(_ ctx: ChroniclesActionContext) -> [LocalTool] {
-        [ListTopicsTool(ctx), FindEntriesTool(ctx), ReadEntryTool(ctx), CreateEntryTool(ctx), UpdateEntryTool(ctx), DeleteEntryTool(ctx)]
+    public static func all(_ context: ChroniclesActionContext) -> [LocalTool] {
+        [ListTopicsTool(context), FindEntriesTool(context), ReadEntryTool(context), CreateEntryTool(context), UpdateEntryTool(context), DeleteEntryTool(context)]
     }
 }
 
@@ -327,8 +327,8 @@ public enum EntryTools {
 /// Their wellness check-ins (sleep, mood, stress, water, eating) for a span of days: numbers and
 /// choices only, never notes. Read only.
 public struct WellnessHistoryTool: LocalTool {
-    let ctx: ChroniclesActionContext
-    public init(_ ctx: ChroniclesActionContext) { self.ctx = ctx }
+    let context: ChroniclesActionContext
+    public init(_ context: ChroniclesActionContext) { self.context = context }
     public var name: String { "wellness_history" }
     public var description: String {
         "Reads their wellness check-ins in Chronicles for a span of days: sleep hours and how rested, mood, stress, water, eating, "
@@ -341,30 +341,30 @@ public struct WellnessHistoryTool: LocalTool {
         ], "additionalProperties": false]
     }
     public func run(_ input: JSONValue) async throws -> String {
-        guard await ctx.writer() != nil else { return "Smith is locked; unlock first." }
-        let today = ctx.today
-        let to = input["to"]?.string.flatMap { Day.isValid($0) ? $0 : nil } ?? today
-        let from = input["from"]?.string.flatMap { Day.isValid($0) ? $0 : nil } ?? Day.addDays(to, -6)
-        let hidden = await ctx.hiddenTopicIDs()
-        let days = await ctx.visibleEntries().compactMap { e -> WellnessDay? in
-            guard e.metadata["_widgetType"]?.string == "wellness-checkin", e.metadata["_aiHidden"]?.bool != true,
-                  ExportParser.topicNumber(e.metadata).map(hidden.contains) != true,
-                  let d = WellnessDay(entryID: String(e.id), fields: e.metadata["_customFields"] ?? [:]) else { return nil }
-            return d.date >= from && d.date <= to ? d : nil
+        guard await context.writer() != nil else { return "Smith is locked; unlock first." }
+        let today = context.today
+        let lastDay = input["to"]?.string.flatMap { Day.isValid($0) ? $0 : nil } ?? today
+        let firstDay = input["from"]?.string.flatMap { Day.isValid($0) ? $0 : nil } ?? Day.addDays(lastDay, -6)
+        let hidden = await context.hiddenTopicIDs()
+        let days = await context.visibleEntries().compactMap { entry -> WellnessDay? in
+            guard entry.metadata["_widgetType"]?.string == "wellness-checkin", entry.metadata["_aiHidden"]?.bool != true,
+                  ExportParser.topicNumber(entry.metadata).map(hidden.contains) != true,
+                  let wellnessDay = WellnessDay(entryID: String(entry.id), fields: entry.metadata["_customFields"] ?? [:]) else { return nil }
+            return wellnessDay.date >= firstDay && wellnessDay.date <= lastDay ? wellnessDay : nil
         }.sorted { $0.date > $1.date }
-        guard !days.isEmpty else { return "No wellness check-ins from \(from) to \(to)." }
+        guard !days.isEmpty else { return "No wellness check-ins from \(firstDay) to \(lastDay)." }
         return days.map(Self.line).joined(separator: "\n")
     }
 
-    static func line(_ d: WellnessDay) -> String {
+    static func line(_ day: WellnessDay) -> String {
         var parts: [String] = []
-        if d.sleepHours > 0 { parts.append("slept \(d.sleepHours.formatted())h" + (d.sleepQuality > 0 ? " (rested \(d.sleepQuality)/5)" : "")) }
-        else if d.sleepQuality > 0 { parts.append("rested \(d.sleepQuality)/5") }
-        if d.wokeAtNight == true { parts.append("woke in the night") }
-        if d.mood > 0 { parts.append("mood \(d.mood)/5") }
-        if d.stress > 0 { parts.append("stress \(d.stress)/5") }
-        if d.water > 0 { parts.append("water \(d.water)/\(d.waterGoal)") }
-        if let e = d.eating { parts.append("ate " + e.replacingOccurrences(of: "_", with: " ")) }
-        return "\(d.date): " + (parts.isEmpty ? "nothing recorded" : parts.joined(separator: ", "))
+        if day.sleepHours > 0 { parts.append("slept \(day.sleepHours.formatted())h" + (day.sleepQuality > 0 ? " (rested \(day.sleepQuality)/5)" : "")) }
+        else if day.sleepQuality > 0 { parts.append("rested \(day.sleepQuality)/5") }
+        if day.wokeAtNight == true { parts.append("woke in the night") }
+        if day.mood > 0 { parts.append("mood \(day.mood)/5") }
+        if day.stress > 0 { parts.append("stress \(day.stress)/5") }
+        if day.water > 0 { parts.append("water \(day.water)/\(day.waterGoal)") }
+        if let eating = day.eating { parts.append("ate " + eating.replacingOccurrences(of: "_", with: " ")) }
+        return "\(day.date): " + (parts.isEmpty ? "nothing recorded" : parts.joined(separator: ", "))
     }
 }

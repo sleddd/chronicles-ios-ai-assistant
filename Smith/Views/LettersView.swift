@@ -91,10 +91,10 @@ struct LettersView: View {
                                 HearButton(busy: hearing && app.voice.state == .speaking, loading: hearing && app.voice.preparing) {
                                     hear(letter)
                                 } stop: { app.voice.stopSpeaking() }
-                                let fav = savedID.flatMap { id in app.store.letters.first { $0.id == id } }?.isFavorite == true
-                                Button { if let id = savedID { app.store.setFavorite(id, !fav) } } label: {
-                                    Label(fav ? "Favorited" : "Favorite", systemImage: fav ? "heart.fill" : "heart")
-                                        .foregroundStyle(fav ? Theme.magenta : Theme.text)
+                                let isFavorite = savedID.flatMap { letterID in app.store.letters.first { $0.id == letterID } }?.isFavorite == true
+                                Button { if let letterID = savedID { app.store.setFavorite(letterID, !isFavorite) } } label: {
+                                    Label(isFavorite ? "Favorited" : "Favorite", systemImage: isFavorite ? "heart.fill" : "heart")
+                                        .foregroundStyle(isFavorite ? Theme.magenta : Theme.text)
                                 }.disabled(savedID == nil)
                                 CopyButton(text: letter)
                                 Button { reset() } label: { Label("Write again", systemImage: "square.and.pencil") }
@@ -139,8 +139,8 @@ struct LettersView: View {
     private func paper(_ text: String) -> some View {
         let lines = text.components(separatedBy: "\n")
         return VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(lines.prefix(shownLines).enumerated()), id: \.offset) { _, l in
-                Text(l.isEmpty ? " " : l).font(Theme.serif(15).italic()).lineSpacing(8)
+            ForEach(Array(lines.prefix(shownLines).enumerated()), id: \.offset) { _, line in
+                Text(line.isEmpty ? " " : line).font(Theme.serif(15).italic()).lineSpacing(8)
                     .transition(.opacity)
             }
         }

@@ -7,14 +7,14 @@ import Testing
 /// and what is kept from the model.
 @Suite struct ChroniclesFixesTests {
     let now = ISO8601DateFormatter().date(from: "2026-11-25T14:00:00Z")!
-    let tz = TimeZone(identifier: "UTC")!
+    let timeZone = TimeZone(identifier: "UTC")!
 
     func unlocked(_ server: FakeChronicles) async throws -> (ChroniclesClient, ChroniclesSession) {
         let client = ChroniclesClient(transport: server)
-        guard case .unlocked(let s) = try await client.signIn(email: FakeChronicles.email, password: FakeChronicles.password) else {
+        guard case .unlocked(let session) = try await client.signIn(email: FakeChronicles.email, password: FakeChronicles.password) else {
             Issue.record("expected unlock"); throw ChroniclesError.locked
         }
-        return (client, s)
+        return (client, session)
     }
 
     /// The tools over a snapshot read once (as the app holds it between refreshes).
@@ -23,16 +23,16 @@ import Testing
                  change: (inout ChroniclesActionContext) -> Void = { _ in }) async throws -> [LocalTool] {
         let (client, session) = try await unlocked(server)
         let sync = ChroniclesLiveSync(client: client, session: session)
-        let snap = try await sync.refresh(now: now).snapshot
+        let snapshot = try await sync.refresh(now: now).snapshot
         let writer = ChroniclesWriter(client: client, session: session)
-        var ctx = ChroniclesActionContext(
-            writer: { writer }, snapshot: { snap }, topicID: { await sync.topicID(named: $0) }, hiddenTopicIDs: { [6] },
-            estimateNutrients: { _, _, _ in nil }, didWrite: { writes.add($0.summary) }, now: { self.now }, timeZone: tz)
-        ctx.medication = { await sync.medication($0) }
-        ctx.hasDoseLink = { await sync.hasDoseLink($0) }
-        ctx.doseLinkEntryID = { await sync.doseLinkEntryID($0) }
-        change(&ctx)
-        return ChroniclesActionTools.all(ctx, userMessage: userMessage)
+        var actionContext = ChroniclesActionContext(
+            writer: { writer }, snapshot: { snapshot }, topicID: { await sync.topicID(named: $0) }, hiddenTopicIDs: { [6] },
+            estimateNutrients: { _, _, _ in nil }, didWrite: { writes.add($0.summary) }, now: { self.now }, timeZone: timeZone)
+        actionContext.medication = { await sync.medication($0) }
+        actionContext.hasDoseLink = { await sync.hasDoseLink($0) }
+        actionContext.doseLinkEntryID = { await sync.doseLinkEntryID($0) }
+        change(&actionContext)
+        return ChroniclesActionTools.all(actionContext, userMessage: userMessage)
     }
 
     func run(_ tools: [LocalTool], _ name: String, _ input: JSONValue) async throws -> String {
@@ -54,9 +54,9 @@ import Testing
         await #expect(throws: ChroniclesError.self) { try await sync.refresh(now: now) }
         // The next one still reports it gone, so its summary is dropped
         server.lock.withLock { server.mode = nil }
-        let r = try await sync.refresh(now: now)
-        #expect(r.removedJournalIDs == ["20"])
-        #expect(!r.isFullLoad)
+        let refreshResult = try await sync.refresh(now: now)
+        #expect(refreshResult.removedJournalIDs == ["20"])
+        #expect(!refreshResult.isFullLoad)
     }
 
     @Test func aFirstLoadThatFailsIsStillAFirstLoadNextTime() async throws {
@@ -66,10 +66,10 @@ import Testing
         server.lock.withLock { server.mode = "noDoses" }
         await #expect(throws: ChroniclesError.self) { try await sync.refresh(now: now) }
         server.lock.withLock { server.mode = nil }
-        let r = try await sync.refresh(now: now)
-        #expect(r.isFullLoad)
-        #expect(r.journal.map(\.id) == ["20"])
-        #expect(r.snapshot.tasks.map(\.title) == ["Finish launch deck"])
+        let refreshResult = try await sync.refresh(now: now)
+        #expect(refreshResult.isFullLoad)
+        #expect(refreshResult.journal.map(\.id) == ["20"])
+        #expect(refreshResult.snapshot.tasks.map(\.title) == ["Finish launch deck"])
     }
 
     @Test func hidingAnEntryCountsAsAChange() async throws {
@@ -92,9 +92,9 @@ import Testing
         let server = try seededServer()
         try server.put(entry: 11, content: "<p>Water the plants</p>", metadata: ["_taxonomyId": "1", "_customFields": ["taskDescription": "Water the plants"]])
         let (client, session) = try await unlocked(server)
-        let r = try await ChroniclesLiveSync(client: client, session: session).refresh(now: now)
-        #expect(r.snapshot.tasks.map(\.title).sorted() == ["Finish launch deck", "Water the plants"])
-        #expect(r.journal.map(\.id) == ["20"])
+        let refreshResult = try await ChroniclesLiveSync(client: client, session: session).refresh(now: now)
+        #expect(refreshResult.snapshot.tasks.map(\.title).sorted() == ["Finish launch deck", "Water the plants"])
+        #expect(refreshResult.journal.map(\.id) == ["20"])
     }
 
     @Test func aCheckInMadeInChroniclesSinceIsFound() async throws {
@@ -115,16 +115,16 @@ import Testing
         let server = try seededServer()
         let (client, session) = try await unlocked(server)
         let writer = ChroniclesWriter(client: client, session: session)
-        _ = try await writer.updateEntry(id: 10) { _, meta in ChroniclesShapes.setTaskStatus(&meta, to: "done") }
+        _ = try await writer.updateEntry(id: 10) { _, metadata in ChroniclesShapes.setTaskStatus(&metadata, to: "done") }
         // Undone last first: the missing entry fails, and the task is still put back
         let action = UndoAction.all([.restoreFields(id: 10, fields: ["isCompleted": false]), .deleteEntry(id: 987_654)])
         do {
             try await writer.undo(action)
             Issue.record("expected the undo to say what it couldn't do")
-        } catch let e as UndoIncomplete {
-            #expect(e.undone == 1)
-            #expect(e.failed == [.deleteEntry(id: 987_654)])
-            #expect(e.errorDescription?.contains("1 of 2") == true)
+        } catch let incomplete as UndoIncomplete {
+            #expect(incomplete.undone == 1)
+            #expect(incomplete.failed == [.deleteEntry(id: 987_654)])
+            #expect(incomplete.errorDescription?.contains("1 of 2") == true)
         }
         #expect(fields(server, 10)["isCompleted"]?.bool == false)
     }
@@ -185,8 +185,8 @@ import Testing
         #expect(server.created.isEmpty)
         // A time with no day takes today; a priority that isn't one is left out
         _ = try await run(tools, "add_task", ["title": "Order paint", "time": "9:15", "priority": "enormous", "explicit": true])
-        let cf = fields(server, try #require(server.created.last))
-        #expect(cf["scheduledTime"]?.string == "09:15" && cf["scheduledDate"]?.string == "2026-11-25" && cf["priority"]?.string == "none")
+        let customFields = fields(server, try #require(server.created.last))
+        #expect(customFields["scheduledTime"]?.string == "09:15" && customFields["scheduledDate"]?.string == "2026-11-25" && customFields["priority"]?.string == "none")
     }
 
     /// A book, film, show or music goes into the Media journal shaped as Chronicles' own form
@@ -200,9 +200,9 @@ import Testing
                                                       "shelf": "done", "rating": 4.6, "explicit": true])
         #expect(said.contains("Added the book"))
         let id = try #require(server.created.last)
-        let cf = fields(server, id)
-        #expect(cf["mediaTitle"]?.string == "Piranesi" && cf["mediaType"]?.string == "book" && cf["creator"]?.string == "Susanna Clarke")
-        #expect(cf["shelf"]?.string == "done" && cf["rating"]?.double == 4.5 && cf["progress"]?.int == 100 && cf["year"]?.string == "2020")
+        let customFields = fields(server, id)
+        #expect(customFields["mediaTitle"]?.string == "Piranesi" && customFields["mediaType"]?.string == "book" && customFields["creator"]?.string == "Susanna Clarke")
+        #expect(customFields["shelf"]?.string == "done" && customFields["rating"]?.double == 4.5 && customFields["progress"]?.int == 100 && customFields["year"]?.string == "2020")
         #expect(server.decrypt(id)?.1["_taxonomyId"]?.int == 15)
         #expect(server.decrypt(id)?.0 == "<p>Piranesi</p>")
     }
@@ -244,15 +244,15 @@ import Testing
         let writes = Collector()
         let tools = try await actions(server, writes: writes, userMessage: "Mark Piranesi as read in my Media journal.")
         #expect(try await run(tools, "update_media", ["title": "piranesi", "shelf": "done", "rating": 5, "add_notes": "The statues"]).contains("Read"))
-        var cf = fields(server, 60)
-        #expect(cf["shelf"]?.string == "done" && cf["progress"]?.int == 100 && cf["rating"]?.double == 5)
-        #expect(cf["notes"]?.string == "Odd and lovely\nThe statues" && cf["creator"]?.string == "Susanna Clarke")
+        var customFields = fields(server, 60)
+        #expect(customFields["shelf"]?.string == "done" && customFields["progress"]?.int == 100 && customFields["rating"]?.double == 5)
+        #expect(customFields["notes"]?.string == "Odd and lovely\nThe statues" && customFields["creator"]?.string == "Susanna Clarke")
         #expect(try await run(tools, "update_media", ["title": "Dune"]).contains("add_media"))
         let (client, session) = try await unlocked(server)
         try await ChroniclesWriter(client: client, session: session).undo(.restoreFields(id: 60, fields: [
             "shelf": "current", "progress": 40, "rating": 0, "notes": "Odd and lovely"]))
-        cf = fields(server, 60)
-        #expect(cf["shelf"]?.string == "current" && cf["progress"]?.int == 40)
+        customFields = fields(server, 60)
+        #expect(customFields["shelf"]?.string == "current" && customFields["progress"]?.int == 40)
     }
 
     /// A recipe is saved in Chronicles' shape, only when asked, and not twice.
@@ -263,15 +263,15 @@ import Testing
                                 "steps": ["Rinse the lentils.", "Simmer for 30 minutes."], "explicit": false]
         var tools = try await actions(server)
         #expect(try await run(tools, "add_recipe", input).contains("explicit was false"))
-        var yes = input.object!; yes["explicit"] = true
-        #expect(try await run(tools, "add_recipe", .object(yes)).contains("2 ingredients"))
+        var explicitInput = input.object!; explicitInput["explicit"] = true
+        #expect(try await run(tools, "add_recipe", .object(explicitInput)).contains("2 ingredients"))
         let id = try #require(server.created.last)
-        let cf = fields(server, id)
+        let customFields = fields(server, id)
         #expect(server.decrypt(id)?.0 == "<p>Lentil soup</p>" && server.decrypt(id)?.1["_taxonomyId"]?.int == 19)
-        #expect(cf["recipeName"]?.string == "Lentil soup" && cf["servings"]?.string == "4" && cf["cookTime"]?.string == "30")
-        #expect(cf["ingredients"]?.array?.first?["amount"]?.string == "1 cup" && cf["steps"]?.array?.count == 2)
+        #expect(customFields["recipeName"]?.string == "Lentil soup" && customFields["servings"]?.string == "4" && customFields["cookTime"]?.string == "30")
+        #expect(customFields["ingredients"]?.array?.first?["amount"]?.string == "1 cup" && customFields["steps"]?.array?.count == 2)
         tools = try await actions(server)
-        #expect(try await run(tools, "add_recipe", .object(yes)).contains("already in their Recipes"))
+        #expect(try await run(tools, "add_recipe", .object(explicitInput)).contains("already in their Recipes"))
         #expect(try await run(tools, "update_recipe", ["recipe": "lentil", "add_ingredients": [["name": "cumin"]], "explicit": true]).contains("Updated"))
         #expect(fields(server, id)["ingredients"]?.array?.count == 3)
     }
@@ -282,8 +282,8 @@ import Testing
         try server.put(entry: 70, content: "<p>Weekend shop</p>", metadata: ["_taxonomyId": 12, "_customFields": [
             "items": [["id": "a", "name": "Eggs", "category": "dairy", "checked": false]], "notes": "", "linkedRecipeIds": []]])
         let tools = try await actions(server)
-        let out = try await run(tools, "add_to_shopping_list", ["items": [["name": "eggs"], ["name": "Lemons", "category": "produce"]], "explicit": true])
-        #expect(out.contains("Added Lemons to Weekend shop") && out.contains("already there: eggs"))
+        let reply = try await run(tools, "add_to_shopping_list", ["items": [["name": "eggs"], ["name": "Lemons", "category": "produce"]], "explicit": true])
+        #expect(reply.contains("Added Lemons to Weekend shop") && reply.contains("already there: eggs"))
         #expect(fields(server, 70)["items"]?.array?.count == 2)
     }
 
@@ -320,7 +320,7 @@ import Testing
 
         // The writer's own check, from the account's sealed choices as they are now
         let (client, session) = try await unlocked(server)
-        server.settings["aiPrivacySealed"] = try ChroniclesCrypto.sealSetting(key: "aiPrivacySealed", value: ["hiddenFeatures": ["habits"]], mk: server.mk)
+        server.settings["aiPrivacySealed"] = try ChroniclesCrypto.sealSetting(key: "aiPrivacySealed", value: ["hiddenFeatures": ["habits"]], masterKey: server.masterKey)
         let writer = ChroniclesWriter(client: client, session: session)
         await #expect(throws: ChroniclesError.self) { try await writer.checkHabit(habitID: 50, day: "2026-11-25") }
         #expect(!server.calls.contains("PUT /api/settings"))
@@ -344,8 +344,8 @@ import Testing
             try server.put(entry: 10, content: "<p>Finish launch deck</p>", metadata: ["_taxonomyId": 1, "_customFields": [
                 "taskDescription": "Finish launch deck", "blockers": [["id": "b1", "note": "waiting on the figures"]]]])
         }
-        let out = try await run(tools, "task_blockers", ["task": "launch deck", "action": "add", "note": "Waiting on the figures", "explicit": true])
-        #expect(out.contains("already blocking") && out.contains("nothing was changed"))
+        let reply = try await run(tools, "task_blockers", ["task": "launch deck", "action": "add", "note": "Waiting on the figures", "explicit": true])
+        #expect(reply.contains("already blocking") && reply.contains("nothing was changed"))
     }
 
     // MARK: doses
@@ -376,7 +376,7 @@ import Testing
         let server = try seededServer()
         let other = "7d1e2a90-3b44-4f0a-8c11-5e6f7a8b9c0d"
         let sealed = try ChroniclesCrypto.sealRecord(kind: "bills", id: other, record: [
-            "name": "Rent storage unit", "kind": "bill", "amountCents": 5000, "frequency": "monthly", "dueDate": "2026-01-20", "status": "active", "payments": []], key: server.mk)
+            "name": "Rent storage unit", "kind": "bill", "amountCents": 5000, "frequency": "monthly", "dueDate": "2026-01-20", "status": "active", "payments": []], key: server.masterKey)
         server.bills[other] = ["id": .string(other), "payload": .string(sealed.payload), "iv": .string(sealed.iv)]
         let rent = "0b5c8f4e-8a51-4c3f-9d55-3a1f7c2e9b10"
         let writes = Collector()
@@ -403,8 +403,8 @@ import Testing
     @Test func aNoteTooLongToSaveIsRefusedWhole() async throws {
         let server = try seededServer()
         let tools = try await actions(server)
-        let out = try await run(tools, "save_note", ["text": .string(String(repeating: "a", count: SaveNoteTool.maxText + 1)), "topic": "Idea", "explicit": true])
-        #expect(out.contains("too long"))
+        let reply = try await run(tools, "save_note", ["text": .string(String(repeating: "a", count: SaveNoteTool.maxText + 1)), "topic": "Idea", "explicit": true])
+        #expect(reply.contains("too long"))
         #expect(server.created.isEmpty)
     }
 
@@ -418,10 +418,10 @@ import Testing
         let (client, session) = try await unlocked(server)
         let fact = Fact(id: id, text: "Likes green tea", category: .aboutYou, source: .addedByYou, confirmed: true, at: now)
         try await ChroniclesWriter(client: client, session: session).updateSmithRecord(entryID: 60, .fact(fact), topicID: 7)
-        let cf = fields(server, 60)
+        let customFields = fields(server, 60)
         // An untagged older note keeps the tags on the entry and adds the one for its kind
-        #expect(cf["tags"]?.array?.compactMap(\.string) == ["keep", "background"])
-        #expect(cf["confirmed"]?.bool == true && cf["smithId"]?.string == id.uuidString)
+        #expect(customFields["tags"]?.array?.compactMap(\.string) == ["keep", "background"])
+        #expect(customFields["confirmed"]?.bool == true && customFields["smithId"]?.string == id.uuidString)
         #expect(server.decrypt(60)?.0 == "<p>Likes green tea</p>")
         // A note with tags of its own: they are its tags (a tag removed in Smith goes)
         var tagged = fact; tagged.tags = ["preference", "tea"]
@@ -431,11 +431,11 @@ import Testing
 
     @Test func namesFromAFileAreCapped() throws {
         let long = String(repeating: "x", count: 5000)
-        let doc: JSONValue = ["app": "chronicles", "kind": "full-export", "version": 1, "exportedAt": "2026-11-25T14:00:00.000Z",
+        let exportJSON: JSONValue = ["app": "chronicles", "kind": "full-export", "version": 1, "exportedAt": "2026-11-25T14:00:00.000Z",
                               "topics": [["id": 1, "name": "Task"]],
                               "entries": [["id": 1, "content": "", "createdAt": "2026-11-20T10:00:00.000Z",
                                            "metadata": ["_taxonomyId": 1, "_customFields": ["taskDescription": .string(long), "taskType": .string(long)]]]]]
-        let task = try #require(try ExportParser.parse(doc, now: now).snapshot.tasks.first)
+        let task = try #require(try ExportParser.parse(exportJSON, now: now).snapshot.tasks.first)
         #expect(task.title.count == ExportParser.maxName)
         #expect(task.taskType?.count == ExportParser.maxName)
     }

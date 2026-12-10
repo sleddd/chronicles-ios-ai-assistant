@@ -55,9 +55,9 @@ import Testing
             SSE.toolCall(id: "t2", name: "write", input: #"{}"#),
             SSE.textReply("Done."),
         ])
-        let r = try await ChatRunner(transport: transport, tools: [news, Write()]).run(
+        let turnResult = try await ChatRunner(transport: transport, tools: [news, Write()]).run(
             ClaudeRequest(model: .opus, system: [], messages: [["role": "user", "content": "who won?"]])) { _ in }
-        #expect(r.readTheWeb && !r.changedData)
-        #expect(r.messages[4]["content"]?.array?.first?["content"]?.string?.hasPrefix("Not done.") == true)
+        #expect(turnResult.readTheWeb && !turnResult.changedData)
+        #expect(turnResult.messages[4]["content"]?.array?.first?["content"]?.string?.hasPrefix("Not done.") == true)
     }
 }

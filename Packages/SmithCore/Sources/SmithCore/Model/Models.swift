@@ -32,16 +32,16 @@ public struct PlanTask: Codable, Equatable, Sendable, Identifiable {
     /// The blockers still in the way: notes, and tasks that are still open. A task
     /// that is done, or isn't there any more, no longer blocks (Chronicles' rule).
     public func openBlockers(in tasks: [PlanTask]) -> [TaskBlocker] {
-        blockers.filter { b in
-            guard let other = b.taskID else { return true }
-            return tasks.first { $0.id == other }?.isOpen ?? false
+        blockers.filter { blocker in
+            guard let blockingTaskID = blocker.taskID else { return true }
+            return tasks.first { $0.id == blockingTaskID }?.isOpen ?? false
         }
     }
 
     /// "Get passport", "waiting on Dana's reply": each open blocker in words.
     public func blockerWords(in tasks: [PlanTask]) -> [String] {
-        openBlockers(in: tasks).map { b in
-            b.note ?? tasks.first { $0.id == b.taskID }?.title ?? "another task"
+        openBlockers(in: tasks).map { blocker in
+            blocker.note ?? tasks.first { $0.id == blocker.taskID }?.title ?? "another task"
         }
     }
 }
@@ -59,8 +59,8 @@ public struct TaskBlocker: Codable, Equatable, Sendable, Identifiable {
     /// saved without an id gets a new one on every read, so the id alone can miss it.
     public func same(_ other: TaskBlocker) -> Bool {
         if id == other.id { return true }
-        if let t = taskID { return other.taskID == t }
-        if let n = note?.lowercased() { return other.note?.lowercased() == n }
+        if let blockingTaskID = taskID { return other.taskID == blockingTaskID }
+        if let lowercasedNote = note?.lowercased() { return other.note?.lowercased() == lowercasedNote }
         return false
     }
 
@@ -74,25 +74,25 @@ public struct TaskBlocker: Codable, Equatable, Sendable, Identifiable {
     }
 
     /// The blockers in a task's fields (`blockers`): each valid one once, at most 10.
-    public static func list(from v: JSONValue?) -> [TaskBlocker] {
-        var out: [TaskBlocker] = []
-        for item in v?.array ?? [] {
-            guard out.count < maxPerTask else { break }
+    public static func list(from blockersField: JSONValue?) -> [TaskBlocker] {
+        var blockers: [TaskBlocker] = []
+        for item in blockersField?.array ?? [] {
+            guard blockers.count < maxPerTask else { break }
             let id = item["id"]?.string.flatMap { $0.isEmpty ? nil : $0 } ?? UUID().uuidString.lowercased()
-            if let n = item["taskId"]?.int ?? item["taskId"]?.string.flatMap(Int.init) {
-                let t = String(n)
-                if !out.contains(where: { $0.taskID == t }) { out.append(TaskBlocker(id: id, taskID: t)) }
+            if let taskNumber = item["taskId"]?.int ?? item["taskId"]?.string.flatMap(Int.init) {
+                let blockingTaskID = String(taskNumber)
+                if !blockers.contains(where: { $0.taskID == blockingTaskID }) { blockers.append(TaskBlocker(id: id, taskID: blockingTaskID)) }
             } else if let raw = item["note"]?.string {
                 let note = cleanNote(raw)
-                if !note.isEmpty, !out.contains(where: { $0.note?.lowercased() == note.lowercased() }) { out.append(TaskBlocker(id: id, note: note)) }
+                if !note.isEmpty, !blockers.contains(where: { $0.note?.lowercased() == note.lowercased() }) { blockers.append(TaskBlocker(id: id, note: note)) }
             }
         }
-        return out
+        return blockers
     }
 
     /// As Chronicles stores it: `{ id, taskId }` or `{ id, note }`.
     public var json: JSONValue {
-        if let t = taskID, let n = Int(t) { return ["id": .string(id), "taskId": .number(Double(n))] }
+        if let blockingTaskID = taskID, let taskNumber = Int(blockingTaskID) { return ["id": .string(id), "taskId": .number(Double(taskNumber))] }
         return ["id": .string(id), "note": .string(note ?? "")]
     }
 }
@@ -147,18 +147,18 @@ public struct Habit: Codable, Equatable, Sendable, Identifiable {
 
     /// Check-ins recorded on a day.
     public func count(on day: String) -> Int {
-        guard let (_, _, d) = Day.parse(day), let month = log[String(day.prefix(7))] else { return 0 }
-        let chars = Array(month)
-        guard d - 1 < chars.count else { return 0 }
-        return Int(String(chars[d - 1]), radix: 36) ?? 0
+        guard let (_, _, dayOfMonth) = Day.parse(day), let month = log[String(day.prefix(7))] else { return 0 }
+        let dayCounts = Array(month)
+        guard dayOfMonth - 1 < dayCounts.count else { return 0 }
+        return Int(String(dayCounts[dayOfMonth - 1]), radix: 36) ?? 0
     }
 
     /// The most recent day with a check-in, on or before `today`, looking back up to a year.
     public func lastDone(before today: String) -> String? {
-        var d = today
+        var checkedDay = today
         for _ in 0..<366 {
-            if count(on: d) > 0 { return d }
-            d = Day.addDays(d, -1)
+            if count(on: checkedDay) > 0 { return checkedDay }
+            checkedDay = Day.addDays(checkedDay, -1)
         }
         return nil
     }
@@ -186,8 +186,8 @@ public struct Routine: Codable, Equatable, Sendable, Identifiable {
 
     /// Chronicles' routineLinkKey: "<routineId>|<date>|<HH:MM>".
     public func linkKey(day: String, time: String) -> String {
-        let t = String(time.prefix(5))
-        return "\(id)|\(day)|\(t.count == 4 ? "0" + t : t)"
+        let shortTime = String(time.prefix(5))
+        return "\(id)|\(day)|\(shortTime.count == 4 ? "0" + shortTime : shortTime)"
     }
 
     static let typeLabels = ["walking": "Walking", "running": "Running", "cycling": "Cycling", "swimming": "Swimming",
@@ -196,14 +196,14 @@ public struct Routine: Codable, Equatable, Sendable, Identifiable {
 
     /// Chronicles' sessionFields for a full session.
     public func sessionFields(day: String, time: String) -> [String: JSONValue] {
-        var f: [String: JSONValue] = [
+        var fields: [String: JSONValue] = [
             "exerciseType": .string(exerciseType), "duration": .string(minutes > 0 ? String(minutes) : ""),
             "intensity": "medium", "distance": "", "distanceUnit": "miles", "calories": "",
             "performedDate": .string(day), "performedTime": .string(String(time.prefix(5))), "notes": "",
             "routineId": .number(Double(Int(id) ?? 0)), "routineItemsDone": .array(itemIDs.map { .string($0) }),
         ]
-        if !trainingCategory.isEmpty { f["trainingCategory"] = .string(trainingCategory) }
-        return f
+        if !trainingCategory.isEmpty { fields["trainingCategory"] = .string(trainingCategory) }
+        return fields
     }
 
     /// Chronicles' sessionTitle: "Morning yoga · Yoga · 30 min".
@@ -283,7 +283,7 @@ public struct PriorityList: Codable, Equatable, Sendable {
         /// The same item in a fresh read of the list: by Chronicles' id, else (an item
         /// saved without one) by its words.
         public func same(_ other: Item) -> Bool {
-            if let id, let o = other.id { return id == o }
+            if let id, let otherID = other.id { return id == otherID }
             return text == other.text
         }
         /// Stable while the list changes around it (for the Today page's checkboxes).
@@ -298,10 +298,10 @@ public struct PriorityList: Codable, Equatable, Sendable {
     }
 
     /// The items in a Priorities entry's fields (`priorities`), as Chronicles saves them.
-    public static func items(from v: JSONValue?) -> [Item] {
-        (v?.array ?? []).compactMap { i in
-            guard let t = i["text"]?.string, !t.isEmpty else { return nil }
-            return Item(text: t, done: i["done"]?.bool ?? false, id: i["id"]?.string)
+    public static func items(from prioritiesField: JSONValue?) -> [Item] {
+        (prioritiesField?.array ?? []).compactMap { itemJSON in
+            guard let itemText = itemJSON["text"]?.string, !itemText.isEmpty else { return nil }
+            return Item(text: itemText, done: itemJSON["done"]?.bool ?? false, id: itemJSON["id"]?.string)
         }
     }
 
@@ -366,21 +366,21 @@ public struct WellnessDay: Codable, Equatable, Sendable {
 
     public init(entryID: String, date: String) { self.entryID = entryID; self.date = date }
 
-    init?(entryID: String, fields cf: JSONValue) {
-        guard let date = cf["date"]?.string, Day.isValid(date) else { return nil }
+    init?(entryID: String, fields customFields: JSONValue) {
+        guard let date = customFields["date"]?.string, Day.isValid(date) else { return nil }
         self.init(entryID: entryID, date: String(date.prefix(10)))
-        mood = cf["moodScore"]?.int ?? 0
-        sleepHours = cf["sleepHours"]?.double ?? 0
-        sleepQuality = cf["sleepQuality"]?.int ?? 0
-        water = cf["waterGlasses"]?.int ?? 0
-        waterGoal = cf["waterGoal"]?.int ?? 8
-        stress = cf["stress"]?.int ?? 0
-        workDay = cf["workDay"]?.int ?? 0
-        social = cf["social"]?.int ?? 0
-        procrastination = cf["procrastination"]?.int ?? 0
-        eating = cf["eating"]?.string.flatMap { $0.isEmpty ? nil : $0 }
-        wokeAtNight = cf["wokeAtNight"]?.bool
-        dreamed = cf["dreamed"]?.bool
+        mood = customFields["moodScore"]?.int ?? 0
+        sleepHours = customFields["sleepHours"]?.double ?? 0
+        sleepQuality = customFields["sleepQuality"]?.int ?? 0
+        water = customFields["waterGlasses"]?.int ?? 0
+        waterGoal = customFields["waterGoal"]?.int ?? 8
+        stress = customFields["stress"]?.int ?? 0
+        workDay = customFields["workDay"]?.int ?? 0
+        social = customFields["social"]?.int ?? 0
+        procrastination = customFields["procrastination"]?.int ?? 0
+        eating = customFields["eating"]?.string.flatMap { $0.isEmpty ? nil : $0 }
+        wokeAtNight = customFields["wokeAtNight"]?.bool
+        dreamed = customFields["dreamed"]?.bool
     }
 
     static let moods = ["Very low", "Low", "Okay", "Good", "Great"]
@@ -391,20 +391,20 @@ public struct WellnessDay: Codable, Equatable, Sendable {
 
     /// What's filled in, in words ("mood Good; slept 7h, rested Mostly; water 3 of 8 …").
     public var line: String {
-        func word(_ v: Int, _ words: [String]) -> String? { (1...5).contains(v) ? words[v - 1] : nil }
-        var bits: [String] = []
-        if let m = word(mood, Self.moods) { bits.append("mood \(m)") }
-        if sleepHours > 0 { bits.append("slept \(sleepHours.formatted())h") }
-        if let r = word(sleepQuality, Self.rested) { bits.append("felt rested: \(r)") }
-        bits.append("water \(water) of \(waterGoal) glasses")
-        if let s = word(stress, Self.stressWords) { bits.append("stress \(s)") }
-        if let w = word(workDay, Self.quality) { bits.append("work day \(w)") }
-        if let s = word(social, Self.quality) { bits.append("social time \(s)") }
-        if let p = word(procrastination, Self.procrastinationWords) { bits.append("procrastinated \(p)") }
-        if let e = eating { bits.append("ate \(e.replacingOccurrences(of: "_", with: " "))") }
-        if let w = wokeAtNight { bits.append(w ? "woke in the night" : "slept through") }
-        if let d = dreamed { bits.append(d ? "remembers dreaming" : "no dreams remembered") }
-        return bits.joined(separator: "; ")
+        func word(_ score: Int, _ words: [String]) -> String? { (1...5).contains(score) ? words[score - 1] : nil }
+        var summaryParts: [String] = []
+        if let moodWord = word(mood, Self.moods) { summaryParts.append("mood \(moodWord)") }
+        if sleepHours > 0 { summaryParts.append("slept \(sleepHours.formatted())h") }
+        if let restedWord = word(sleepQuality, Self.rested) { summaryParts.append("felt rested: \(restedWord)") }
+        summaryParts.append("water \(water) of \(waterGoal) glasses")
+        if let stressWord = word(stress, Self.stressWords) { summaryParts.append("stress \(stressWord)") }
+        if let workDayWord = word(workDay, Self.quality) { summaryParts.append("work day \(workDayWord)") }
+        if let socialWord = word(social, Self.quality) { summaryParts.append("social time \(socialWord)") }
+        if let procrastinationWord = word(procrastination, Self.procrastinationWords) { summaryParts.append("procrastinated \(procrastinationWord)") }
+        if let eatingRating = eating { summaryParts.append("ate \(eatingRating.replacingOccurrences(of: "_", with: " "))") }
+        if let woke = wokeAtNight { summaryParts.append(woke ? "woke in the night" : "slept through") }
+        if let didDream = dreamed { summaryParts.append(didDream ? "remembers dreaming" : "no dreams remembered") }
+        return summaryParts.joined(separator: "; ")
     }
 }
 
@@ -445,12 +445,12 @@ public struct ChroniclesSnapshot: Codable, Equatable, Sendable {
     public var customTaskTypes: [String]?
     /// Every task type to offer: Chronicles' built-in ones, then theirs.
     public var taskTypes: [String] {
-        var out: [String] = []
-        for t in ["Regular task", "Small victory"] + (customTaskTypes ?? []) {
-            let clean = t.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-            if !clean.isEmpty, !out.contains(where: { $0.lowercased() == clean.lowercased() }) { out.append(clean) }
+        var types: [String] = []
+        for typeName in ["Regular task", "Small victory"] + (customTaskTypes ?? []) {
+            let clean = typeName.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            if !clean.isEmpty, !types.contains(where: { $0.lowercased() == clean.lowercased() }) { types.append(clean) }
         }
-        return out
+        return types
     }
 
     public init(exportedAt: Date) { self.exportedAt = exportedAt }

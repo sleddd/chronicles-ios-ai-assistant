@@ -24,14 +24,14 @@ final class StreamEmitter {
     /// so the log can tell when a different one answered.
     func asking(model: String) { tap?.asked(model: model) }
 
-    func send(_ e: SSEEvent) {
+    func send(_ event: SSEEvent) {
         // A safety refusal (after any fallback) is reported once for the ladder
-        if countsRefusals, e.event == "message_delta", e.data.contains("refusal"),
-           (try? JSONValue.parse(Data(e.data.utf8)))?["delta"]?["stop_reason"]?.string == "refusal" {
+        if countsRefusals, event.event == "message_delta", event.data.contains("refusal"),
+           (try? JSONValue.parse(Data(event.data.utf8)))?["delta"]?["stop_reason"]?.string == "refusal" {
             guardrail.reportRefusal()
         }
-        tap?.consume(e)
-        continuation.yield(e)
+        tap?.consume(event)
+        continuation.yield(event)
     }
 
     func send(_ events: [SSEEvent]) { events.forEach(send) }

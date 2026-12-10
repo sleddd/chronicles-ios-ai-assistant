@@ -37,24 +37,24 @@ public struct ConversationState: Equatable, Sendable {
     /// As of their new message, before it is sent: each reading a message older, and gone when
     /// it has outlived its evidence, so an expired reading never reaches a reply.
     public func aged() -> ConversationState {
-        func age(_ r: Reading?) -> Reading? {
-            guard var r else { return nil }
-            r.age += 1
-            return r.age > Self.lasts(r.source) ? nil : r
+        func age(_ reading: Reading?) -> Reading? {
+            guard var reading else { return nil }
+            reading.age += 1
+            return reading.age > Self.lasts(reading.source) ? nil : reading
         }
-        var s = self
-        s.energy = age(energy)
-        s.receptivity = age(receptivity)
-        return s
+        var agedState = self
+        agedState.energy = age(energy)
+        agedState.receptivity = age(receptivity)
+        return agedState
     }
 
     /// After the reply: the model's reading (the JSON it wrote; nil when none) taken in. Only the
     /// known values and bases count; anything else leaves the reading as it was.
     public func updated(assessment json: String?) -> ConversationState {
-        let a = json.flatMap { try? JSONValue.parse(Data($0.utf8)) }?.object ?? [:]
+        let assessment = json.flatMap { try? JSONValue.parse(Data($0.utf8)) }?.object ?? [:]
         func take(_ key: String, _ levels: Set<String>, _ current: Reading?) -> Reading? {
-            let value = a[key]?.string?.trimmingCharacters(in: .whitespaces).lowercased()
-            let basis = a[key + "_basis"]?.string?.trimmingCharacters(in: .whitespaces).lowercased()
+            let value = assessment[key]?.string?.trimmingCharacters(in: .whitespaces).lowercased()
+            let basis = assessment[key + "_basis"]?.string?.trimmingCharacters(in: .whitespaces).lowercased()
             // "carried", or nothing usable: as it was
             guard let value, let source = basis.flatMap(Source.init(rawValue:)) else { return current }
             // Energy they stated recently stands against an inference (receptivity can turn within one
@@ -66,33 +66,33 @@ public struct ConversationState: Equatable, Sendable {
             if source == .inferred, let current, current.source == .inferred, current.value == value { return current }
             return Reading(value: value, source: source)
         }
-        var s = self
-        s.energy = take("energy", Self.energyLevels, energy)
-        s.receptivity = take("receptivity", Self.receptivityLevels, receptivity)
-        return s
+        var updatedState = self
+        updatedState.energy = take("energy", Self.energyLevels, energy)
+        updatedState.receptivity = take("receptivity", Self.receptivityLevels, receptivity)
+        return updatedState
     }
 
     /// The reading as it goes with a message, in the same terms the model writes it.
     public var forModel: String {
-        var o: [String: JSONValue] = [:]
-        func put(_ key: String, _ r: Reading?) {
-            o[key] = .string(r?.value ?? "unknown")
-            guard let r else { return }
-            o[key + "_basis"] = .string(r.source.rawValue)
-            o[key + "_messages_ago"] = .number(Double(r.age))
+        var fields: [String: JSONValue] = [:]
+        func put(_ key: String, _ reading: Reading?) {
+            fields[key] = .string(reading?.value ?? "unknown")
+            guard let reading else { return }
+            fields[key + "_basis"] = .string(reading.source.rawValue)
+            fields[key + "_messages_ago"] = .number(Double(reading.age))
         }
         put("energy", energy)
         put("receptivity", receptivity)
-        let data = (try? JSONValue.object(o).encoded()) ?? Data()
+        let data = (try? JSONValue.object(fields).encoded()) ?? Data()
         return String(decoding: data, as: UTF8.self)
     }
 
     /// For "What was sent": the same, laid out to read.
     public var readable: String {
-        guard let v = try? JSONValue.parse(Data(forModel.utf8)) else { return forModel }
-        let e = JSONEncoder()
-        e.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        return (try? e.encode(v)).map { String(decoding: $0, as: UTF8.self) } ?? forModel
+        guard let parsed = try? JSONValue.parse(Data(forModel.utf8)) else { return forModel }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        return (try? encoder.encode(parsed)).map { String(decoding: $0, as: UTF8.self) } ?? forModel
     }
 
     /// The note that goes with their message (from the second message of a conversation on).
@@ -162,7 +162,7 @@ public struct StateBlockFilter: Sendable {
     /// The text to pass on.
     public mutating func feed(_ text: String) -> String {
         buffer += text
-        var out = ""
+        var passedOn = ""
         while true {
             if inside {
                 if let end = buffer.range(of: Self.close) {
@@ -177,12 +177,12 @@ public struct StateBlockFilter: Sendable {
                     var after = buffer[end...].drop(while: \.isWhitespace)
                     // A misspelt end tag ("</conversation_t>") still ends it, and is never shown
                     if after.hasPrefix("</") {
-                        guard let gt = after.prefix(Self.close.count + 10).firstIndex(of: ">") else {
-                            if after.count < Self.close.count + 10 { return out }   // the tag is still arriving
-                            buffer = ""; inside = false; return out
+                        guard let closingBracket = after.prefix(Self.close.count + 10).firstIndex(of: ">") else {
+                            if after.count < Self.close.count + 10 { return passedOn }   // the tag is still arriving
+                            buffer = ""; inside = false; return passedOn
                         }
                         captured = String(buffer[..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
-                        buffer = String(after[after.index(after: gt)...])
+                        buffer = String(after[after.index(after: closingBracket)...])
                         inside = false
                         afterBlock = true
                         continue
@@ -196,21 +196,21 @@ public struct StateBlockFilter: Sendable {
                     }
                 }
                 if buffer.count > Self.longest { buffer = ""; inside = false }
-                return out
+                return passedOn
             }
             // The reply starts after the block: no blank lines in front of it
             if afterBlock {
                 buffer = String(buffer.drop(while: \.isWhitespace))
-                if buffer.isEmpty { return out }
+                if buffer.isEmpty { return passedOn }
                 afterBlock = false
             }
             // A reading written without its tags, as the very first thing
             if atStart {
-                guard let first = buffer.first(where: { !$0.isWhitespace }) else { return out }
+                guard let first = buffer.first(where: { !$0.isWhitespace }) else { return passedOn }
                 guard first == "{" else { atStart = false; continue }
                 guard let end = Self.endOfObject(buffer) else {
                     if buffer.count > Self.longest { atStart = false; continue }
-                    return out   // still arriving
+                    return passedOn   // still arriving
                 }
                 atStart = false
                 let object = buffer[..<end].trimmingCharacters(in: .whitespacesAndNewlines)
@@ -222,7 +222,7 @@ public struct StateBlockFilter: Sendable {
                 continue
             }
             if let start = buffer.range(of: Self.open) {
-                out += buffer[..<start.lowerBound]
+                passedOn += buffer[..<start.lowerBound]
                 buffer = String(buffer[start.upperBound...])
                 inside = true
                 continue
@@ -233,9 +233,9 @@ public struct StateBlockFilter: Sendable {
             }
             // Hold back a tail that could be a tag beginning
             let keep = Self.partialTagLength(buffer)
-            out += buffer.dropLast(keep)
+            passedOn += buffer.dropLast(keep)
             buffer = String(buffer.suffix(keep))
-            return out
+            return passedOn
         }
     }
 
@@ -260,8 +260,8 @@ public struct StateBlockFilter: Sendable {
 
     /// The whole text with any block taken out (for the history).
     public static func strip(_ text: String) -> String {
-        var f = StateBlockFilter()
-        return (f.feed(text) + f.flush()).trimmingCharacters(in: .whitespacesAndNewlines)
+        var filter = StateBlockFilter()
+        return (filter.feed(text) + filter.flush()).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     static let assessmentValues: [String: Set<String>] = [
@@ -274,16 +274,16 @@ public struct StateBlockFilter: Sendable {
     /// Exactly the assessment: only its keys, energy and receptivity both there, and every value one
     /// it allows. JSON the person asked for (other keys, other values) is not.
     static func isAssessment(_ json: String) -> Bool {
-        guard let o = (try? JSONValue.parse(Data(json.utf8)))?.object, o["energy"] != nil, o["receptivity"] != nil else { return false }
-        return o.allSatisfy { key, value in
-            guard let allowed = assessmentValues[key], let v = value.string?.trimmingCharacters(in: .whitespaces).lowercased() else { return false }
-            return allowed.contains(v)
+        guard let fields = (try? JSONValue.parse(Data(json.utf8)))?.object, fields["energy"] != nil, fields["receptivity"] != nil else { return false }
+        return fields.allSatisfy { key, value in
+            guard let allowed = assessmentValues[key], let normalizedValue = value.string?.trimmingCharacters(in: .whitespaces).lowercased() else { return false }
+            return allowed.contains(normalizedValue)
         }
     }
 
     /// An unfinished object that so far is only the assessment's keys and values.
-    static func looksLikeAssessment(_ s: String) -> Bool {
-        let text = s.drop(while: \.isWhitespace)
+    static func looksLikeAssessment(_ buffered: String) -> Bool {
+        let text = buffered.drop(while: \.isWhitespace)
         guard text.first == "{", text.contains("\"energy\"") || text.contains("\"receptivity\"") else { return false }
         let keys = text.matches(of: /"([a-z_]+)"\s*:/).map { String($0.1) }
         return keys.allSatisfy { assessmentValues[$0] != nil }
@@ -295,28 +295,28 @@ public struct StateBlockFilter: Sendable {
         return isAssessment(String(text.drop(while: \.isWhitespace)[..<end]))
     }
 
-    /// How many characters at the end of `s` could be the start of either tag.
-    static func partialTagLength(_ s: String) -> Int {
-        for n in stride(from: min(close.count - 1, s.count), through: 1, by: -1)
-        where open.hasPrefix(s.suffix(n)) || close.hasPrefix(s.suffix(n)) {
-            return n
+    /// How many characters at the end of `text` could be the start of either tag.
+    static func partialTagLength(_ text: String) -> Int {
+        for tagLength in stride(from: min(close.count - 1, text.count), through: 1, by: -1)
+        where open.hasPrefix(text.suffix(tagLength)) || close.hasPrefix(text.suffix(tagLength)) {
+            return tagLength
         }
         return 0
     }
 
-    /// Just past the first complete JSON object at the start of `s` (after any spaces).
-    static func endOfObject(_ s: String) -> String.Index? {
+    /// Just past the first complete JSON object at the start of `text` (after any spaces).
+    static func endOfObject(_ text: String) -> String.Index? {
         var depth = 0, inString = false, escaped = false, started = false
-        var i = s.startIndex
-        while i < s.endIndex {
-            let c = s[i]
-            if !started { if c.isWhitespace { i = s.index(after: i); continue }; guard c == "{" else { return nil }; started = true }
+        var index = text.startIndex
+        while index < text.endIndex {
+            let character = text[index]
+            if !started { if character.isWhitespace { index = text.index(after: index); continue }; guard character == "{" else { return nil }; started = true }
             if inString {
-                if escaped { escaped = false } else if c == "\\" { escaped = true } else if c == "\"" { inString = false }
-            } else if c == "\"" { inString = true }
-            else if c == "{" { depth += 1 }
-            else if c == "}" { depth -= 1; if depth == 0 { return s.index(after: i) } }
-            i = s.index(after: i)
+                if escaped { escaped = false } else if character == "\\" { escaped = true } else if character == "\"" { inString = false }
+            } else if character == "\"" { inString = true }
+            else if character == "{" { depth += 1 }
+            else if character == "}" { depth -= 1; if depth == 0 { return text.index(after: index) } }
+            index = text.index(after: index)
         }
         return nil
     }

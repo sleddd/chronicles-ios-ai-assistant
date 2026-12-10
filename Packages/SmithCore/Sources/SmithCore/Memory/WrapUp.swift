@@ -16,9 +16,9 @@ public struct WrapUpResult: Equatable, Sendable {
     public struct Settled: Equatable, Sendable {
         public enum Status: String, Sendable { case resolved, superseded }
         /// The thread's short id, as it was given.
-        public var ref: String
+        public var threadID: String
         public var status: Status
-        public init(ref: String, status: Status) { self.ref = ref; self.status = status }
+        public init(threadID: String, status: Status) { self.threadID = threadID; self.status = status }
     }
     public var summary: String
     public var openThreads: [Thread]
@@ -77,14 +77,14 @@ public enum WrapUp {
 
     /// The conversation as plain text (only the words said; no tool output, no thinking).
     public static func transcript(_ messages: [JSONValue], name: String = CompanionName.fallback) -> String {
-        messages.compactMap { m -> String? in
-            let who = m["role"]?.string == "user" ? "Them" : name
+        messages.compactMap { message -> String? in
+            let who = message["role"]?.string == "user" ? "Them" : name
             let text: String
-            if let s = m["content"]?.string { text = s }
-            else { text = (m["content"]?.array ?? []).filter { $0["type"]?.string == "text" }.compactMap { $0["text"]?.string }.joined(separator: " ") }
+            if let contentText = message["content"]?.string { text = contentText }
+            else { text = (message["content"]?.array ?? []).filter { $0["type"]?.string == "text" }.compactMap { $0["text"]?.string }.joined(separator: " ") }
             // The hidden reading stays out of what is summarized
-            let t = StateBlockFilter.strip(text).trimmingCharacters(in: .whitespacesAndNewlines)
-            return t.isEmpty ? nil : "\(who): \(t)"
+            let spokenText = StateBlockFilter.strip(text).trimmingCharacters(in: .whitespacesAndNewlines)
+            return spokenText.isEmpty ? nil : "\(who): \(spokenText)"
         }.joined(separator: "\n")
     }
 
@@ -98,34 +98,34 @@ public enum WrapUp {
     public static func request(for messages: [JSONValue], model: ClaudeModel, name: String = CompanionName.fallback,
                                today: String? = nil, openThreads: [Fact] = []) -> ClaudeRequest {
         let text = input(transcript: transcript(messages, name: name), openThreads: openThreads)
-        var r = ClaudeRequest(model: model, maxTokens: 2000, effort: "low", system: [SystemBlock(instructions(name: name, today: today))],
+        var wrapUpRequest = ClaudeRequest(model: model, maxTokens: 2000, effort: "low", system: [SystemBlock(instructions(name: name, today: today))],
                               messages: [["role": "user", "content": .string(text)]], jsonSchema: schema)
         // Smith's own housekeeping, not something they asked: a summary the AI declines
         // is never counted against them
-        r.countsRefusals = false
-        return r
+        wrapUpRequest.countsRefusals = false
+        return wrapUpRequest
     }
 
     public static func parse(_ text: String) -> WrapUpResult? {
-        guard let v = try? JSONValue.parse(Data(text.utf8)), let summary = v["summary"]?.string else { return nil }
-        let threads = (v["open_threads"]?.array ?? []).compactMap { item -> WrapUpResult.Thread? in
-            guard let t = item["text"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
+        guard let response = try? JSONValue.parse(Data(text.utf8)), let summary = response["summary"]?.string else { return nil }
+        let threads = (response["open_threads"]?.array ?? []).compactMap { item -> WrapUpResult.Thread? in
+            guard let threadText = item["text"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines), !threadText.isEmpty else { return nil }
             // Only a real date counts; anything else stays undated rather than guessed
             let day = item["date"]?.string.flatMap { Day.isReal($0) ? $0 : nil }
-            return .init(text: t, day: day)
+            return .init(text: threadText, day: day)
         }
-        let settled = (v["settled"]?.array ?? []).compactMap { item -> WrapUpResult.Settled? in
-            guard let ref = item["id"]?.string, let status = item["status"]?.string.flatMap(WrapUpResult.Settled.Status.init(rawValue:)) else { return nil }
-            return .init(ref: ref, status: status)
+        let settled = (response["settled"]?.array ?? []).compactMap { item -> WrapUpResult.Settled? in
+            guard let threadID = item["id"]?.string, let status = item["status"]?.string.flatMap(WrapUpResult.Settled.Status.init(rawValue:)) else { return nil }
+            return .init(threadID: threadID, status: status)
         }
         return WrapUpResult(summary: summary.trimmingCharacters(in: .whitespacesAndNewlines), openThreads: threads, settled: settled)
     }
 
     /// "Wednesday 9 December 2026".
     static func long(_ date: Date) -> String {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_GB"); f.timeZone = TimeZone(identifier: "UTC")
-        f.dateFormat = "EEEE d MMMM yyyy"
-        return f.string(from: date)
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_GB"); formatter.timeZone = TimeZone(identifier: "UTC")
+        formatter.dateFormat = "EEEE d MMMM yyyy"
+        return formatter.string(from: date)
     }
 }

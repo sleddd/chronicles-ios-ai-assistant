@@ -26,9 +26,9 @@ public struct BillSchedule: Codable, Equatable, Sendable, Identifiable {
     private var monthStep: Int? { [.monthly: 1, .quarterly: 3, .yearly: 12][frequency] }
     private var dayStep: Int? { [.weekly: 7, .biweekly: 14][frequency] }
 
-    func occurrence(_ n: Int) -> String {
-        if let m = monthStep { return Day.addMonthsClamped(anchorDue, n * m) }
-        if let d = dayStep { return Day.addDays(anchorDue, n * d) }
+    func occurrence(_ index: Int) -> String {
+        if let monthsPerStep = monthStep { return Day.addMonthsClamped(anchorDue, index * monthsPerStep) }
+        if let daysPerStep = dayStep { return Day.addDays(anchorDue, index * daysPerStep) }
         return anchorDue
     }
 
@@ -36,18 +36,18 @@ public struct BillSchedule: Codable, Equatable, Sendable, Identifiable {
     public func dueDates(from start: String, to end: String) -> [String] {
         if frequency == .once { return anchorDue >= start && anchorDue <= end ? [anchorDue] : [] }
         let stepDays = Double(dayStep ?? (monthStep ?? 1)) * (dayStep == nil ? 30.44 : 1)
-        var n = Int(floor(Double(Day.daysBetween(anchorDue, start)) / stepDays)) - 1
-        while occurrence(n) >= start { n -= 1 }
-        var out: [String] = []
-        var i = n + 1
+        var startIndex = Int(floor(Double(Day.daysBetween(anchorDue, start)) / stepDays)) - 1
+        while occurrence(startIndex) >= start { startIndex -= 1 }
+        var dueDays: [String] = []
+        var occurrenceIndex = startIndex + 1
         while true {
-            let day = occurrence(i)
+            let day = occurrence(occurrenceIndex)
             if day > end { break }
-            if day >= start { out.append(day) }
-            if out.count > 400 { break }
-            i += 1
+            if day >= start { dueDays.append(day) }
+            if dueDays.count > 400 { break }
+            occurrenceIndex += 1
         }
-        return out
+        return dueDays
     }
 
     public func nextDue(from day: String) -> String? {
@@ -74,8 +74,8 @@ public struct BillDue: Equatable, Sendable {
 
     /// "Rent, due Monday 1 Dec, not paid yet" — never an amount.
     public func line(today: String) -> String {
-        let rel = Day.relative(due, today: today)
-        let when = rel == Day.short(due) ? rel : "\(rel) (\(Day.short(due)))"
+        let relativeDay = Day.relative(due, today: today)
+        let when = relativeDay == Day.short(due) ? relativeDay : "\(relativeDay) (\(Day.short(due)))"
         let dueText = due < today ? "was due \(when)" : "due \(when)"
         let status = paid ? "paid" : (autopay ? "autopay" : "not marked paid yet")
         return "\(name), \(dueText), \(status)"
@@ -87,16 +87,16 @@ public enum BillsDue {
     /// Bills marked private are named "a bill".
     public static func upcoming(_ bills: [BillSchedule], today: String, days: Int, privateIDs: Set<String> = []) -> [BillDue] {
         let end = Day.addDays(today, days)
-        var out: [BillDue] = []
-        for b in bills where !b.paused {
-            let name = privateIDs.contains(b.id) ? "a bill" : b.name
-            if let unpaid = b.nextUnpaidDue(today: today), unpaid < today {
-                out.append(BillDue(name: name, due: unpaid, paid: false, autopay: b.autopay))
+        var upcomingDues: [BillDue] = []
+        for bill in bills where !bill.paused {
+            let name = privateIDs.contains(bill.id) ? "a bill" : bill.name
+            if let unpaid = bill.nextUnpaidDue(today: today), unpaid < today {
+                upcomingDues.append(BillDue(name: name, due: unpaid, paid: false, autopay: bill.autopay))
             }
-            for d in b.dueDates(from: today, to: end) {
-                out.append(BillDue(name: name, due: d, paid: b.paidDues.contains(d), autopay: b.autopay))
+            for dueDay in bill.dueDates(from: today, to: end) {
+                upcomingDues.append(BillDue(name: name, due: dueDay, paid: bill.paidDues.contains(dueDay), autopay: bill.autopay))
             }
         }
-        return out.sorted { ($0.due, $0.name) < ($1.due, $1.name) }
+        return upcomingDues.sorted { ($0.due, $0.name) < ($1.due, $1.name) }
     }
 }

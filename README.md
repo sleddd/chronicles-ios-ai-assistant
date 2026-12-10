@@ -123,13 +123,11 @@ Smith is an AI. It isn't a therapist or a crisis service and can't contact anyon
   - the Claude client
   - the safety screening and refusal ladder
   - memory
-- `Smith/` — the SwiftUI app for macOS and iPadOS.
-  - storage and the Secure Enclave
-  - voice
-  - screens
-  - Siri intents
-  - the Mac menu bar
-  - device-to-device sync
+- `Smith/` — the SwiftUI app for macOS and iPadOS, in atomic design layers like the Chronicles client:
+  - `Components/` — atoms, molecules, organisms and templates
+  - `Views/` — one per page
+  - `Stores/`, `Services/` (Chronicles, the companion, voice, safety, storage, weather), `Platform/` (Mac, Siri, notifications)
+- `docs/ARCHITECTURE.md` — the layers, the rules for each, and the refactoring still to do.
 - `project.yml` — the XcodeGen project definition.
 - `docs/PLAN.md` — the full design.
 

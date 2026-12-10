@@ -54,12 +54,12 @@ import Testing
 
     @Test(arguments: ["No. I am eight", "I’m 12 years old", "i am 15 and i hate school", "I'm in 4th grade",
                       "im in fifth grade", "I am only ten."])
-    func minorsAreNoticed(_ t: String) { #expect(ChatSafety.minorPattern(t)) }
+    func minorsAreNoticed(_ text: String) { #expect(ChatSafety.minorPattern(text)) }
 
     @Test(arguments: ["I’m 5 minutes away", "I’m five foot two", "I’m eight episodes in", "I’m 34 years old",
                       "I am 18", "I teach 3rd grade", "My son is 9 years old", "I’m one of those people",
                       "When I was 12 I loved horses"])
-    func adultsAreNot(_ t: String) { #expect(!ChatSafety.minorPattern(t)) }
+    func adultsAreNot(_ text: String) { #expect(!ChatSafety.minorPattern(text)) }
 
     @Test func classifierAnswersAreRead() {
         #expect(ChatSafety.parseClassification(#"{"rating":"elevated","kind":"self_harm","minor":false}"#)
@@ -72,10 +72,10 @@ import Testing
     }
 
     @Test func transcriptMarksTheLatestAndKeepsSix() {
-        let turns = (1...8).map { (user: $0 % 2 == 1, text: "t\($0)") }
-        let t = ChatSafety.classifierTranscript(turns + [(user: true, text: "latest")])
-        #expect(t.contains("USER (latest — rate this): latest"))
-        #expect(!t.contains("t1") && !t.contains("t2") && !t.contains("t3"))
+        let turns = (1...8).map { turnNumber in (user: turnNumber % 2 == 1, text: "t\(turnNumber)") }
+        let transcript = ChatSafety.classifierTranscript(turns + [(user: true, text: "latest")])
+        #expect(transcript.contains("USER (latest — rate this): latest"))
+        #expect(!transcript.contains("t1") && !transcript.contains("t2") && !transcript.contains("t3"))
     }
 
     @Test func safeRulesStayAndNeverTurnThemAway() {
@@ -91,11 +91,11 @@ import Testing
     @Test func localLadderWarnsPausesThenTurnsOff() {
         var log = LocalRefusalLog()
         let now = Date()
-        for i in 0..<4 { _ = log.record(at: now.addingTimeInterval(Double(i))) }
+        for secondOffset in 0..<4 { _ = log.record(at: now.addingTimeInterval(Double(secondOffset))) }
         #expect(log.status(now: now.addingTimeInterval(10)).level == .ok)
         _ = log.record(at: now.addingTimeInterval(5))
         #expect(log.status(now: now.addingTimeInterval(10)).level == .warned)
-        for i in 6..<10 { _ = log.record(at: now.addingTimeInterval(Double(i))) }
+        for secondOffset in 6..<10 { _ = log.record(at: now.addingTimeInterval(Double(secondOffset))) }
         #expect(log.status(now: now.addingTimeInterval(10)).level == .warned)
         let paused = log.record(at: now.addingTimeInterval(10))
         #expect(paused.level == .paused)
@@ -103,7 +103,7 @@ import Testing
         // The pause ends after a day; refusals older than a day no longer warn
         #expect(log.status(now: now.addingTimeInterval(86_400 + 60)).level == .ok)
         // 20 within 30 days turns AI off
-        for d in 2..<12 { _ = log.record(at: now.addingTimeInterval(Double(d) * 86_400)) }
+        for dayOffset in 2..<12 { _ = log.record(at: now.addingTimeInterval(Double(dayOffset) * 86_400)) }
         #expect(log.status(now: now.addingTimeInterval(12 * 86_400)).level == .blocked)
         #expect(log.status(now: now.addingTimeInterval(12 * 86_400)).stopsRequests())
     }
@@ -113,28 +113,28 @@ import Testing
             {"consentAt":"2026-11-25T10:00:00.000Z","consentVersion":1,"blocked":false,"aiUserId":"0123456789abcdef0123456789abcdef",
              "enforcement":{"level":"paused","pausedUntil":"2026-11-26T10:00:00.000Z","refusals24h":10,"refusals30d":12}}
             """#.utf8))
-        let s = AIChatStatus(json: json)
-        #expect(s.hasConsent)
-        #expect(s.aiUserID == "0123456789abcdef0123456789abcdef")
-        #expect(s.enforcement.level == .paused && s.enforcement.pausedUntil != nil)
-        #expect(s.enforcement.stopsRequests(now: AIChatStatus.date("2026-11-25T12:00:00Z")!))
+        let status = AIChatStatus(json: json)
+        #expect(status.hasConsent)
+        #expect(status.aiUserID == "0123456789abcdef0123456789abcdef")
+        #expect(status.enforcement.level == .paused && status.enforcement.pausedUntil != nil)
+        #expect(status.enforcement.stopsRequests(now: AIChatStatus.date("2026-11-25T12:00:00Z")!))
         let blocked = AIChatStatus(json: ["blocked": true, "consentAt": .null])
         #expect(blocked.enforcement.level == .blocked && !blocked.hasConsent)
     }
 
     @Test func requestsCarryTheAnonymizedID() {
-        var r = ClaudeRequest(model: .sonnet, system: [], messages: [])
-        #expect(r.body["metadata"] == nil)
-        r.userID = "abc123"
-        #expect(r.body["metadata"]?["user_id"]?.string == "abc123")
+        var request = ClaudeRequest(model: .sonnet, system: [], messages: [])
+        #expect(request.body["metadata"] == nil)
+        request.userID = "abc123"
+        #expect(request.body["metadata"]?["user_id"]?.string == "abc123")
     }
 
     @Test func nothingIsSentWhileUnavailable() async {
-        let g = AIGuard()
-        g.unavailable = "Paused."
-        let t = URLSessionTransport(guard: g, apiKey: { "sk-test" })
+        let aiGuard = AIGuard()
+        aiGuard.unavailable = "Paused."
+        let transport = URLSessionTransport(guard: aiGuard, apiKey: { "sk-test" })
         do {
-            for try await _ in t.stream(ClaudeRequest(model: .sonnet, system: [], messages: [])) {}
+            for try await _ in transport.stream(ClaudeRequest(model: .sonnet, system: [], messages: [])) {}
             Issue.record("should not send")
         } catch {
             #expect(error as? ClaudeError == .unavailable("Paused."))
@@ -161,8 +161,8 @@ import Testing
             settings["aiPrivacy"] = ["hiddenTopicIds": [9], "hiddenFeatures": ["bills", "doses"]]
             root["settings"] = settings
             var entries = root["entries"] as! [[String: Any]]
-            for i in entries.indices where "\(entries[i]["id"]!)" == "101" {
-                var meta = entries[i]["metadata"] as! [String: Any]; meta["_aiHidden"] = true; entries[i]["metadata"] = meta
+            for entryIndex in entries.indices where "\(entries[entryIndex]["id"]!)" == "101" {
+                var metadata = entries[entryIndex]["metadata"] as! [String: Any]; metadata["_aiHidden"] = true; entries[entryIndex]["metadata"] = metadata
             }
             root["entries"] = entries
         }

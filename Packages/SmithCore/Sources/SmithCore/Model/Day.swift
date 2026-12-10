@@ -3,85 +3,85 @@ import Foundation
 /// A calendar day as "yyyy-MM-dd", the form Chronicles uses. Strings compare in date order.
 public enum Day {
     static let utc: Calendar = {
-        var c = Calendar(identifier: .gregorian)
-        c.timeZone = TimeZone(identifier: "UTC")!
-        return c
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        return calendar
     }()
 
-    public static func parse(_ s: String) -> (y: Int, m: Int, d: Int)? {
-        let p = s.prefix(10).split(separator: "-").compactMap { Int($0) }
+    public static func parse(_ text: String) -> (year: Int, month: Int, day: Int)? {
+        let dateParts = text.prefix(10).split(separator: "-").compactMap { Int($0) }
         // A real month and day: "2026-11-00" from outside must not become index -1 somewhere
-        guard p.count == 3, (1...9999).contains(p[0]), (1...12).contains(p[1]), (1...31).contains(p[2]) else { return nil }
-        return (p[0], p[1], p[2])
+        guard dateParts.count == 3, (1...9999).contains(dateParts[0]), (1...12).contains(dateParts[1]), (1...31).contains(dateParts[2]) else { return nil }
+        return (dateParts[0], dateParts[1], dateParts[2])
     }
 
-    public static func isValid(_ s: String?) -> Bool { s.flatMap(parse) != nil }
+    public static func isValid(_ text: String?) -> Bool { text.flatMap(parse) != nil }
 
     /// Exactly "yyyy-MM-dd" and a day that exists (no 30 February, no "2026-1-5").
     /// For days that come from outside (the model's tool inputs) and are about to be saved.
-    public static func isReal(_ s: String?) -> Bool {
-        guard let s, s.utf8.count == 10 else { return false }
-        let b = Array(s.utf8)
-        for (i, c) in b.enumerated() {
-            if i == 4 || i == 7 { guard c == UInt8(ascii: "-") else { return false } }
-            else { guard (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(c) else { return false } }
+    public static func isReal(_ text: String?) -> Bool {
+        guard let text, text.utf8.count == 10 else { return false }
+        let bytes = Array(text.utf8)
+        for (position, byte) in bytes.enumerated() {
+            if position == 4 || position == 7 { guard byte == UInt8(ascii: "-") else { return false } }
+            else { guard (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(byte) else { return false } }
         }
-        guard let (y, m, d) = parse(s) else { return false }
-        return d <= daysInMonth(y, m)
+        guard let (year, month, dayOfMonth) = parse(text) else { return false }
+        return dayOfMonth <= daysInMonth(year, month)
     }
 
-    static func date(_ s: String) -> Date? {
-        guard let (y, m, d) = parse(s) else { return nil }
-        return utc.date(from: DateComponents(year: y, month: m, day: d))
+    static func date(_ text: String) -> Date? {
+        guard let (year, month, dayOfMonth) = parse(text) else { return nil }
+        return utc.date(from: DateComponents(year: year, month: month, day: dayOfMonth))
     }
 
     static func string(_ date: Date) -> String {
-        let c = utc.dateComponents([.year, .month, .day], from: date)
-        return String(format: "%04d-%02d-%02d", c.year!, c.month!, c.day!)
+        let components = utc.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", components.year!, components.month!, components.day!)
     }
 
     /// Today (or `date`) in the given time zone.
-    public static func key(for date: Date = Date(), in tz: TimeZone = .current) -> String {
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = tz
-        let c = cal.dateComponents([.year, .month, .day], from: date)
-        return String(format: "%04d-%02d-%02d", c.year!, c.month!, c.day!)
+    public static func key(for date: Date = Date(), in timeZone: TimeZone = .current) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let components = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", components.year!, components.month!, components.day!)
     }
 
-    public static func addDays(_ s: String, _ n: Int) -> String {
-        guard let d = date(s), let r = utc.date(byAdding: .day, value: n, to: d) else { return s }
-        return string(r)
+    public static func addDays(_ day: String, _ count: Int) -> String {
+        guard let startDate = date(day), let movedDate = utc.date(byAdding: .day, value: count, to: startDate) else { return day }
+        return string(movedDate)
     }
 
-    public static func daysInMonth(_ y: Int, _ m: Int) -> Int {
-        let d = utc.date(from: DateComponents(year: y, month: m, day: 1))!
-        return utc.range(of: .day, in: .month, for: d)!.count
+    public static func daysInMonth(_ year: Int, _ month: Int) -> Int {
+        let firstOfMonth = utc.date(from: DateComponents(year: year, month: month, day: 1))!
+        return utc.range(of: .day, in: .month, for: firstOfMonth)!.count
     }
 
-    /// `s` moved by whole months, keeping its day, clamped to short months (Jan 31 → Feb 28/29).
-    public static func addMonthsClamped(_ s: String, _ months: Int) -> String {
-        guard let (y, m, d) = parse(s) else { return s }
-        let total = (m - 1) + months
-        let ny = y + Int(floor(Double(total) / 12))
-        let nm = ((total % 12) + 12) % 12 + 1
-        return String(format: "%04d-%02d-%02d", ny, nm, min(d, daysInMonth(ny, nm)))
+    /// `day` moved by whole months, keeping its day, clamped to short months (Jan 31 → Feb 28/29).
+    public static func addMonthsClamped(_ day: String, _ months: Int) -> String {
+        guard let (year, month, dayOfMonth) = parse(day) else { return day }
+        let total = (month - 1) + months
+        let newYear = year + Int(floor(Double(total) / 12))
+        let newMonth = ((total % 12) + 12) % 12 + 1
+        return String(format: "%04d-%02d-%02d", newYear, newMonth, min(dayOfMonth, daysInMonth(newYear, newMonth)))
     }
 
     public static func daysBetween(_ from: String, _ to: String) -> Int {
-        guard let a = date(from), let b = date(to) else { return 0 }
-        return Int((b.timeIntervalSince(a) / 86_400).rounded())
+        guard let fromDate = date(from), let toDate = date(to) else { return 0 }
+        return Int((toDate.timeIntervalSince(fromDate) / 86_400).rounded())
     }
 
     /// 1 = Sunday … 7 = Saturday
-    public static func weekday(_ s: String) -> Int {
-        guard let d = date(s) else { return 1 }
-        return utc.component(.weekday, from: d)
+    public static func weekday(_ day: String) -> Int {
+        guard let parsedDate = date(day) else { return 1 }
+        return utc.component(.weekday, from: parsedDate)
     }
 
     /// "Mon 1 Dec"
-    public static func short(_ s: String) -> String {
-        guard let d = date(s) else { return s }
-        return shortFormat.string(from: d)
+    public static func short(_ day: String) -> String {
+        guard let parsedDate = date(day) else { return day }
+        return shortFormat.string(from: parsedDate)
     }
 
     // Made once: these are asked for on every line of a day's review.
@@ -89,23 +89,23 @@ public enum Day {
     private static let shortFormat = formatter("EEE d MMM")
     private static let weekdayFormat = formatter("EEEE")
     private static func formatter(_ format: String) -> DateFormatter {
-        let f = DateFormatter()
-        f.timeZone = TimeZone(identifier: "UTC")
-        f.locale = Locale(identifier: "en_GB")
-        f.dateFormat = format
-        return f
+        let dateFormatter = DateFormatter()
+        dateFormatter.timeZone = TimeZone(identifier: "UTC")
+        dateFormatter.locale = Locale(identifier: "en_GB")
+        dateFormatter.dateFormat = format
+        return dateFormatter
     }
 
     /// "Tuesday" / "today" / "tomorrow", relative to `today`.
-    public static func relative(_ s: String, today: String) -> String {
-        switch daysBetween(today, s) {
+    public static func relative(_ day: String, today: String) -> String {
+        switch daysBetween(today, day) {
         case 0: return "today"
         case 1: return "tomorrow"
         case -1: return "yesterday"
         case 2...6, -6 ... -2:
-            guard let d = date(s) else { return s }
-            return weekdayFormat.string(from: d)
-        default: return short(s)
+            guard let parsedDate = date(day) else { return day }
+            return weekdayFormat.string(from: parsedDate)
+        default: return short(day)
         }
     }
 }

@@ -149,24 +149,24 @@ public enum ChroniclesCrypto {
 
     static func pbkdf2SHA256(password: Data, salt: Data, iterations: Int, length: Int = 32) throws -> Data {
         guard iterations > 0, iterations <= Int(UInt32.max) else { throw ChroniclesCryptoError.invalidIterations }
-        var out = Data(count: length)
+        var derivedKey = Data(count: length)
         // A pointer is needed even for an empty password
-        let pw = password.isEmpty ? Data([0]) : password
-        let status = out.withUnsafeMutableBytes { outBuf in
-            pw.withUnsafeBytes { pwBuf in
-                salt.withUnsafeBytes { saltBuf in
+        let passwordBytes = password.isEmpty ? Data([0]) : password
+        let status = derivedKey.withUnsafeMutableBytes { derivedKeyBuffer in
+            passwordBytes.withUnsafeBytes { passwordBuffer in
+                salt.withUnsafeBytes { saltBuffer in
                     CCKeyDerivationPBKDF(
                         CCPBKDFAlgorithm(kCCPBKDF2),
-                        pwBuf.baseAddress!.assumingMemoryBound(to: CChar.self), password.count,
-                        saltBuf.baseAddress?.assumingMemoryBound(to: UInt8.self), salt.count,
+                        passwordBuffer.baseAddress!.assumingMemoryBound(to: CChar.self), password.count,
+                        saltBuffer.baseAddress?.assumingMemoryBound(to: UInt8.self), salt.count,
                         CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256),
                         UInt32(iterations),
-                        outBuf.baseAddress!.assumingMemoryBound(to: UInt8.self), length)
+                        derivedKeyBuffer.baseAddress!.assumingMemoryBound(to: UInt8.self), length)
                 }
             }
         }
         guard status == kCCSuccess else { throw ChroniclesCryptoError.keyDerivationFailed }
-        return out
+        return derivedKey
     }
 
     // MARK: Sign-in secret
@@ -204,10 +204,10 @@ public enum ChroniclesCrypto {
         let ivData = try base64Decode(iv)
         let wrappedData = try base64Decode(wrapped)
         func attempt(asTyped: Bool) throws -> SymmetricKey {
-            let kek = try deriveKEK(password: password, salt: saltData, iterations: iterations, asTyped: asTyped)
-            let raw = try openRaw(wrappedData, iv: ivData, aad: Data(kekWrapAAD.utf8), key: kek)
-            guard raw.count == keyLength else { throw ChroniclesCryptoError.invalidKey }
-            return SymmetricKey(data: raw)
+            let keyEncryptionKey = try deriveKEK(password: password, salt: saltData, iterations: iterations, asTyped: asTyped)
+            let rawMasterKey = try openRaw(wrappedData, iv: ivData, aad: Data(kekWrapAAD.utf8), key: keyEncryptionKey)
+            guard rawMasterKey.count == keyLength else { throw ChroniclesCryptoError.invalidKey }
+            return SymmetricKey(data: rawMasterKey)
         }
         do {
             return try attempt(asTyped: false)
@@ -221,10 +221,10 @@ public enum ChroniclesCrypto {
     static func wrapMasterKey(_ masterKey: SymmetricKey, password: String, salt: Data, iv: Data? = nil,
                               iterations: Int = pbkdf2Iterations, asTyped: Bool = false) throws -> (salt: String, iv: String, wrapped: String) {
         try checkIterations(iterations)
-        let kek = try deriveKEK(password: password, salt: salt, iterations: iterations, asTyped: asTyped)
-        let raw = masterKey.withUnsafeBytes { Data($0) }
-        let (ct, ivUsed) = try sealRaw(raw, aad: Data(kekWrapAAD.utf8), key: kek, iv: iv)
-        return (base64Encode(salt), base64Encode(ivUsed), base64Encode(ct))
+        let keyEncryptionKey = try deriveKEK(password: password, salt: salt, iterations: iterations, asTyped: asTyped)
+        let rawMasterKey = masterKey.withUnsafeBytes { Data($0) }
+        let (wrappedKey, ivUsed) = try sealRaw(rawMasterKey, aad: Data(kekWrapAAD.utf8), key: keyEncryptionKey, iv: iv)
+        return (base64Encode(salt), base64Encode(ivUsed), base64Encode(wrappedKey))
     }
 
     // MARK: AES-GCM core
@@ -239,10 +239,10 @@ public enum ChroniclesCrypto {
     static func openRaw(_ ciphertextAndTag: Data, iv: Data, aad: Data, key: SymmetricKey) throws -> Data {
         guard iv.count == ivLength else { throw ChroniclesCryptoError.invalidIV }
         guard ciphertextAndTag.count >= tagLength else { throw ChroniclesCryptoError.decryptFailed }
-        let split = ciphertextAndTag.count - tagLength
+        let ciphertextLength = ciphertextAndTag.count - tagLength
         let box = try AES.GCM.SealedBox(
             nonce: try AES.GCM.Nonce(data: iv),
-            ciphertext: ciphertextAndTag.prefix(split),
+            ciphertext: ciphertextAndTag.prefix(ciphertextLength),
             tag: ciphertextAndTag.suffix(tagLength))
         do {
             return try AES.GCM.open(box, using: key, authenticating: aad)
@@ -254,17 +254,17 @@ public enum ChroniclesCrypto {
     /// Seal bytes with an AAD string, returning base64 ciphertext||tag and IV
     /// (primitives.ts encrypt). A random IV unless one is given (tests).
     public static func seal(_ plaintext: Data, aad: String, key: SymmetricKey, iv: Data? = nil) throws -> (ciphertext: String, iv: String) {
-        let (ct, ivUsed) = try sealRaw(plaintext, aad: Data(aad.utf8), key: key, iv: iv)
-        return (base64Encode(ct), base64Encode(ivUsed))
+        let (ciphertextAndTag, ivUsed) = try sealRaw(plaintext, aad: Data(aad.utf8), key: key, iv: iv)
+        return (base64Encode(ciphertextAndTag), base64Encode(ivUsed))
     }
 
     /// Open base64 ciphertext||tag with the first candidate key that works.
     public static func open(ciphertext: String, iv: String, aad: String, keys: [SymmetricKey]) throws -> Data {
         guard !keys.isEmpty else { throw ChroniclesCryptoError.noKeys }
-        let ct = try base64Decode(ciphertext)
+        let ciphertextData = try base64Decode(ciphertext)
         let ivData = try base64Decode(iv)
         for key in keys {
-            if let plain = try? openRaw(ct, iv: ivData, aad: Data(aad.utf8), key: key) { return plain }
+            if let plaintext = try? openRaw(ciphertextData, iv: ivData, aad: Data(aad.utf8), key: key) { return plaintext }
         }
         throw ChroniclesCryptoError.decryptFailed
     }
@@ -278,8 +278,8 @@ public enum ChroniclesCrypto {
     }
 
     static func utf8(_ data: Data) throws -> String {
-        guard let s = String(data: data, encoding: .utf8) else { throw ChroniclesCryptoError.invalidPlaintext }
-        return s
+        guard let text = String(data: data, encoding: .utf8) else { throw ChroniclesCryptoError.invalidPlaintext }
+        return text
     }
 
     // MARK: Entries (post v3)
@@ -299,12 +299,12 @@ public enum ChroniclesCrypto {
     static func encryptPost(content: String, metadataPlaintext: Data, id: Int, key: SymmetricKey,
                             contentIV: Data?, metadataIV: Data?) throws -> EncryptedPost {
         guard id >= 1 else { throw ChroniclesCryptoError.invalidID }
-        let cIV = contentIV ?? Data(AES.GCM.Nonce())
-        let mIV = metadataIV ?? Data(AES.GCM.Nonce())
-        let cIVText = base64Encode(cIV), mIVText = base64Encode(mIV)
-        let c = try seal(Data(content.utf8), aad: postAAD(part: .content, id: id, otherIV: mIVText), key: key, iv: cIV)
-        let m = try seal(metadataPlaintext, aad: postAAD(part: .metadata, id: id, otherIV: cIVText), key: key, iv: mIV)
-        return EncryptedPost(contentEncrypted: c.ciphertext, contentIv: c.iv, metadataEncrypted: m.ciphertext, metadataIv: m.iv)
+        let contentNonce = contentIV ?? Data(AES.GCM.Nonce())
+        let metadataNonce = metadataIV ?? Data(AES.GCM.Nonce())
+        let contentNonceText = base64Encode(contentNonce), metadataNonceText = base64Encode(metadataNonce)
+        let sealedContent = try seal(Data(content.utf8), aad: postAAD(part: .content, id: id, otherIV: metadataNonceText), key: key, iv: contentNonce)
+        let sealedMetadata = try seal(metadataPlaintext, aad: postAAD(part: .metadata, id: id, otherIV: contentNonceText), key: key, iv: metadataNonce)
+        return EncryptedPost(contentEncrypted: sealedContent.ciphertext, contentIv: sealedContent.iv, metadataEncrypted: sealedMetadata.ciphertext, metadataIv: sealedMetadata.iv)
     }
 
     /// Open a v3 entry. Both halves must open under the same key. Metadata
@@ -333,23 +333,23 @@ public enum ChroniclesCrypto {
     /// sealSetting). Not for the rollback-guarded keys (aiConfig,
     /// imageStorageConfig, googleCalendarId, calendarImportMode), which also
     /// carry a `_rev`; Smith doesn't write those.
-    public static func sealSetting(key: String, value: JSONValue, mk: SymmetricKey) throws -> JSONValue {
-        try sealSetting(key: key, plaintext: jsonData(value), mk: mk, iv: nil)
+    public static func sealSetting(key: String, value: JSONValue, masterKey: SymmetricKey) throws -> JSONValue {
+        try sealSetting(key: key, plaintext: jsonData(value), masterKey: masterKey, iv: nil)
     }
 
-    static func sealSetting(key: String, plaintext: Data, mk: SymmetricKey, iv: Data?) throws -> JSONValue {
-        let s = try seal(plaintext, aad: settingAAD(key), key: mk, iv: iv)
-        return .object(["ciphertext": .string(s.ciphertext), "iv": .string(s.iv), "v": .number(2)])
+    static func sealSetting(key: String, plaintext: Data, masterKey: SymmetricKey, iv: Data?) throws -> JSONValue {
+        let sealedSetting = try seal(plaintext, aad: settingAAD(key), key: masterKey, iv: iv)
+        return .object(["ciphertext": .string(sealedSetting.ciphertext), "iv": .string(sealedSetting.iv), "v": .number(2)])
     }
 
     /// Open a v2 sealed setting for `key`. Anything not bound to its key
     /// (no `v: 2`) or with extra fields is refused.
     public static func openSetting(key: String, sealed: JSONValue, keys: [SymmetricKey]) throws -> JSONValue {
-        guard let o = sealed.object, let ct = o["ciphertext"]?.string, let iv = o["iv"]?.string,
-              o["v"]?.double == 2, o.count == 3 else {
+        guard let sealedFields = sealed.object, let ciphertext = sealedFields["ciphertext"]?.string, let iv = sealedFields["iv"]?.string,
+              sealedFields["v"]?.double == 2, sealedFields.count == 3 else {
             throw ChroniclesCryptoError.invalidSealedValue
         }
-        return try parseJSON(try open(ciphertext: ct, iv: iv, aad: settingAAD(key), keys: keys))
+        return try parseJSON(try open(ciphertext: ciphertext, iv: iv, aad: settingAAD(key), keys: keys))
     }
 
     // MARK: Records (topics, doses, finance)
@@ -360,8 +360,8 @@ public enum ChroniclesCrypto {
     }
 
     static func sealRecord(kind: String, id: String, plaintext: Data, key: SymmetricKey, iv: Data?) throws -> SealedRecord {
-        let s = try seal(plaintext, aad: recordAAD(kind: kind, id: id), key: key, iv: iv)
-        return SealedRecord(payload: s.ciphertext, iv: s.iv)
+        let sealedPayload = try seal(plaintext, aad: recordAAD(kind: kind, id: id), key: key, iv: iv)
+        return SealedRecord(payload: sealedPayload.ciphertext, iv: sealedPayload.iv)
     }
 
     public static func openRecord(kind: String, id: String, payload: String, iv: String, keys: [SymmetricKey]) throws -> JSONValue {

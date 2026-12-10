@@ -7,8 +7,8 @@ import Foundation
 /// can send is the guidance the research measured, and the harness builds its prompts from the same
 /// production components.
 struct CompanionGuidanceTests {
-    static func fingerprint(_ s: String) -> String {
-        String(SHA256.hash(data: Data(s.utf8)).map { String(format: "%02x", $0) }.joined().prefix(16))
+    static func fingerprint(_ text: String) -> String {
+        String(SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined().prefix(16))
     }
 
     /// SHA-256 (first 16 hex) of each text exactly as the harness sent it in rounds 31-37, taken
@@ -21,19 +21,19 @@ struct CompanionGuidanceTests {
     ]
 
     static func context(_ guidance: [String]? = nil) -> SmithContext {
-        var ctx = SmithContext(name: "Sam", snapshot: nil, journalDigest: nil, aboutYou: nil, recentConversations: [],
+        var smithContext = SmithContext(name: "Sam", snapshot: nil, journalDigest: nil, aboutYou: nil, recentConversations: [],
                                concerns: [], freshnessNote: nil, privateBillIDs: [])
-        ctx.memoryEnabled = true
-        ctx.guidance = guidance
-        return ctx
+        smithContext.memoryEnabled = true
+        smithContext.guidance = guidance
+        return smithContext
     }
 
-    static func system(_ ctx: SmithContext) -> String { ctx.stableBlocks(spoken: false).map(\.text).joined(separator: "\n\n") }
+    static func system(_ smithContext: SmithContext) -> String { smithContext.stableBlocks(spoken: false).map(\.text).joined(separator: "\n\n") }
 
     @Test func researchTextsAreUnchangedByTheMove() throws {
-        for (name, print) in Self.frozen {
+        for (name, expectedFingerprint) in Self.frozen {
             let text = try #require(CompanionGuidance.overlay(name, companion: "Sam", user: "Atlas"), "\(name)")
-            #expect(Self.fingerprint(text) == print, "\(name) differs from what the research tested")
+            #expect(Self.fingerprint(text) == expectedFingerprint, "\(name) differs from what the research tested")
             #expect(try LiveConversationTests.overlay(named: name) == text, "the harness doesn't read \(name) from CompanionGuidance")
         }
         #expect(Self.fingerprint(SmithContext.participation) == "de4045aa22ab81e6", "the frozen conversation section has changed")
@@ -72,8 +72,8 @@ struct CompanionGuidanceTests {
     @Test(arguments: CompanionGuidance.Profile.allCases)
     func candidateDiffersOnlyByDesign(_ profile: CompanionGuidance.Profile) {
         let names = CompanionGuidance.overlayNames(profile).filter { !$0.hasPrefix("examples") }
-        let expected = [CompanionGuidance.named(CompanionGuidance.conversation, companion: "Sam", user: "Atlas")] + names.map {
-            $0 == "correction" ? CompanionGuidance.correction : CompanionGuidance.overlay($0, companion: "Sam", user: "Atlas")!
+        let expected = [CompanionGuidance.named(CompanionGuidance.conversation, companion: "Sam", user: "Atlas")] + names.map { overlayName in
+            overlayName == "correction" ? CompanionGuidance.correction : CompanionGuidance.overlay(overlayName, companion: "Sam", user: "Atlas")!
         }
         let candidate = CompanionGuidance.candidate(profile, companion: "Sam", user: "Atlas")
         #expect(candidate == expected)
@@ -166,24 +166,24 @@ struct CompanionGuidanceTests {
     /// The chosen persona card comes first, then the identity line; spoken replies add what the voice can do.
     @Test(.enabled(if: SmithContext.personaCardSent, "The persona card is off"), arguments: CompanionPersona.allCases)
     func personaCardComesFirst(_ persona: CompanionPersona) throws {
-        var ctx = Self.context(CompanionGuidance.candidate(.openAI, companion: "Sam", user: "Atlas"))
-        ctx.persona = persona
-        let text = Self.system(ctx)
+        var smithContext = Self.context(CompanionGuidance.candidate(.openAI, companion: "Sam", user: "Atlas"))
+        smithContext.persona = persona
+        let text = Self.system(smithContext)
         let card = persona.card.prompt(companionName: "Sam")
         #expect(SmithContext.personaCardSent && !card.isEmpty)
-        #expect(text.hasPrefix(card + "\n\n" + ctx.identity + "\n\nConversation"))
+        #expect(text.hasPrefix(card + "\n\n" + smithContext.identity + "\n\nConversation"))
         #expect(!text.contains(PersonaPrompt.plainSpeech))
-        ctx.expressiveVoice = false
-        #expect(ctx.stableBlocks(spoken: true).map(\.text).joined().contains(PersonaPrompt.plainSpeech))
+        smithContext.expressiveVoice = false
+        #expect(smithContext.stableBlocks(spoken: true).map(\.text).joined().contains(PersonaPrompt.plainSpeech))
     }
 
     @Test(.enabled(if: !SmithContext.personaCardSent))
     func noPersonaCardWhenOff() {
         for persona in CompanionPersona.allCases {
-            var ctx = Self.context(CompanionGuidance.candidate(.openAI, companion: "Sam", user: "Atlas"))
-            ctx.persona = persona
-            let text = Self.system(ctx)
-            #expect(text.hasPrefix(ctx.identity + "\n\nConversation"))
+            var smithContext = Self.context(CompanionGuidance.candidate(.openAI, companion: "Sam", user: "Atlas"))
+            smithContext.persona = persona
+            let text = Self.system(smithContext)
+            #expect(text.hasPrefix(smithContext.identity + "\n\nConversation"))
             #expect(!text.contains(persona.card.prompt(companionName: "Sam")))
         }
     }

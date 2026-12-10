@@ -9,7 +9,7 @@ public struct MemoryMetadata: Codable, Equatable, Sendable {
     public var subject: Subject?
     public var kinds: [String]?
     public var evidence: Evidence?
-    public var sourceRefs: [String]?
+    public var sourceReferences: [String]?
     public var occurredAt: Date?
     public var significance: Significance?
     public var state: State?
@@ -19,6 +19,10 @@ public struct MemoryMetadata: Codable, Equatable, Sendable {
     /// correction: what they said lives on here.
     public var mergedIDs: [UUID]?
     public init() {}
+    // "sourceRefs" is the key already saved in encrypted records; keep it
+    enum CodingKeys: String, CodingKey {
+        case subject, kinds, evidence, sourceReferences = "sourceRefs", occurredAt, significance, state, relatedIDs, supersedesID, mergedIDs
+    }
 }
 
 public struct MemoryRevision: Codable, Equatable, Sendable {

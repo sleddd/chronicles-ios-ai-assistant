@@ -28,16 +28,16 @@ public struct BedrockCredentials: Sendable, Equatable {
     public var isComplete: Bool { Self.isRegion(region) && (hasAccessKeys || !apiKey.isEmpty) }
 
     /// The region goes into the host name: only a region-shaped value, so it can't point elsewhere.
-    static func isRegion(_ r: String) -> Bool {
-        r.range(of: #"^[a-z]{2}(-[a-z]+)+-\d{1,2}$"#, options: .regularExpression) != nil
+    static func isRegion(_ candidate: String) -> Bool {
+        candidate.range(of: #"^[a-z]{2}(-[a-z]+)+-\d{1,2}$"#, options: .regularExpression) != nil
     }
 
     /// A pasted key without quotes, a copied "Bearer " or stray spaces.
     static func normalizedAPIKey(_ raw: String) -> String {
-        var k = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        k = k.trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
-        if k.lowercased().hasPrefix("bearer ") { k = String(k.dropFirst(7)) }
-        return k.filter { !$0.isWhitespace }
+        var key = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        key = key.trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+        if key.lowercased().hasPrefix("bearer ") { key = String(key.dropFirst(7)) }
+        return key.filter { !$0.isWhitespace }
     }
 }
 
@@ -47,7 +47,7 @@ public struct BedrockCredentials: Sendable, Equatable {
 public enum SigV4 {
     static let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.~")
 
-    static func encode(_ s: String) -> String { s.addingPercentEncoding(withAllowedCharacters: unreserved) ?? s }
+    static func encode(_ component: String) -> String { component.addingPercentEncoding(withAllowedCharacters: unreserved) ?? component }
 
     static func hex(_ bytes: some Sequence<UInt8>) -> String { bytes.map { String(format: "%02x", $0) }.joined() }
 
@@ -56,37 +56,37 @@ public enum SigV4 {
     }
 
     /// Adds `x-amz-date`, the session token if any, and `Authorization` to the request.
-    public static func sign(_ req: inout URLRequest, body: Data, credentials c: BedrockCredentials, service: String, date: Date = Date()) {
-        guard let url = req.url, let host = url.host else { return }
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = TimeZone(identifier: "UTC")
-        f.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
-        let amzDate = f.string(from: date)
+    public static func sign(_ request: inout URLRequest, body: Data, credentials: BedrockCredentials, service: String, date: Date = Date()) {
+        guard let url = request.url, let host = url.host else { return }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "UTC")
+        formatter.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
+        let amzDate = formatter.string(from: date)
         let day = String(amzDate.prefix(8))
 
         var headers = ["host": host, "x-amz-date": amzDate]
-        req.setValue(amzDate, forHTTPHeaderField: "x-amz-date")
-        if !c.sessionToken.isEmpty {
-            headers["x-amz-security-token"] = c.sessionToken
-            req.setValue(c.sessionToken, forHTTPHeaderField: "x-amz-security-token")
+        request.setValue(amzDate, forHTTPHeaderField: "x-amz-date")
+        if !credentials.sessionToken.isEmpty {
+            headers["x-amz-security-token"] = credentials.sessionToken
+            request.setValue(credentials.sessionToken, forHTTPHeaderField: "x-amz-security-token")
         }
-        let signed = headers.keys.sorted()
-        let canonicalHeaders = signed.map { "\($0):\(headers[$0]!)\n" }.joined()
+        let signedHeaderNames = headers.keys.sorted()
+        let canonicalHeaders = signedHeaderNames.map { "\($0):\(headers[$0]!)\n" }.joined()
         // Every service but S3 encodes the (already encoded) path once more
         let path = url.path(percentEncoded: true)
         let canonicalPath = path.isEmpty ? "/" : path.split(separator: "/", omittingEmptySubsequences: false).map { encode(String($0)) }.joined(separator: "/")
         let query = (URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [])
             .map { (encode($0.name), encode($0.value ?? "")) }.sorted { $0 < $1 }
-            .map { "\($0.0)=\($0.1)" }.joined(separator: "&")
-        let canonicalRequest = [req.httpMethod ?? "GET", canonicalPath, query, canonicalHeaders, signed.joined(separator: ";"),
+            .map { name, value in "\(name)=\(value)" }.joined(separator: "&")
+        let canonicalRequest = [request.httpMethod ?? "GET", canonicalPath, query, canonicalHeaders, signedHeaderNames.joined(separator: ";"),
                                 hex(SHA256.hash(data: body))].joined(separator: "\n")
-        let scope = "\(day)/\(c.region)/\(service)/aws4_request"
+        let scope = "\(day)/\(credentials.region)/\(service)/aws4_request"
         let toSign = ["AWS4-HMAC-SHA256", amzDate, scope, hex(SHA256.hash(data: Data(canonicalRequest.utf8)))].joined(separator: "\n")
-        var key = hmac(Data("AWS4\(c.secretAccessKey)".utf8), day)
-        for part in [c.region, service, "aws4_request"] { key = hmac(key, part) }
+        var key = hmac(Data("AWS4\(credentials.secretAccessKey)".utf8), day)
+        for part in [credentials.region, service, "aws4_request"] { key = hmac(key, part) }
         let signature = hex(hmac(key, toSign))
-        req.setValue("AWS4-HMAC-SHA256 Credential=\(c.accessKeyID)/\(scope), SignedHeaders=\(signed.joined(separator: ";")), Signature=\(signature)",
+        request.setValue("AWS4-HMAC-SHA256 Credential=\(credentials.accessKeyID)/\(scope), SignedHeaders=\(signedHeaderNames.joined(separator: ";")), Signature=\(signature)",
                      forHTTPHeaderField: "authorization")
     }
 }
@@ -115,7 +115,7 @@ public struct AWSEventStreamDecoder {
     public mutating func push(_ byte: UInt8) throws -> Message? {
         buffer.append(byte)
         guard buffer.count >= 12 else { return nil }
-        let total = Int(Self.u32(buffer, 0))
+        let total = Int(Self.bigEndianUInt32(buffer, at: 0))
         guard (Self.minimumFrame...Self.maximumFrame).contains(total) else { throw BadFrame() }
         guard buffer.count >= total else { return nil }
         defer { buffer.removeFirst(total) }
@@ -124,39 +124,39 @@ public struct AWSEventStreamDecoder {
 
     public mutating func push(_ bytes: [UInt8]) throws -> [Message] { try bytes.compactMap { try push($0) } }
 
-    static func u32(_ b: [UInt8], _ i: Int) -> UInt32 {
-        b[i..<i + 4].reduce(0) { $0 << 8 | UInt32($1) }
+    static func bigEndianUInt32(_ bytes: [UInt8], at offset: Int) -> UInt32 {
+        bytes[offset..<offset + 4].reduce(0) { value, byte in value << 8 | UInt32(byte) }
     }
 
-    static func parse(_ b: [UInt8]) -> Message? {
-        guard b.count >= 16 else { return nil }
-        let headersLength = Int(u32(b, 4))
+    static func parse(_ frame: [UInt8]) -> Message? {
+        guard frame.count >= 16 else { return nil }
+        let headersLength = Int(bigEndianUInt32(frame, at: 4))
         let headersEnd = 12 + headersLength
-        guard headersEnd <= b.count - 4 else { return nil }
+        guard headersEnd <= frame.count - 4 else { return nil }
         var headers: [String: String] = [:]
-        var i = 12
-        while i < headersEnd {
-            let nameLength = Int(b[i]); i += 1
-            guard i + nameLength < headersEnd else { break }
-            let name = String(decoding: b[i..<i + nameLength], as: UTF8.self); i += nameLength
-            let type = b[i]; i += 1
+        var cursor = 12
+        while cursor < headersEnd {
+            let nameLength = Int(frame[cursor]); cursor += 1
+            guard cursor + nameLength < headersEnd else { break }
+            let name = String(decoding: frame[cursor..<cursor + nameLength], as: UTF8.self); cursor += nameLength
+            let type = frame[cursor]; cursor += 1
             switch type {
             case 0, 1: headers[name] = type == 0 ? "true" : "false"
-            case 2: i += 1
-            case 3: i += 2
-            case 4: i += 4
-            case 5, 8: i += 8
+            case 2: cursor += 1
+            case 3: cursor += 2
+            case 4: cursor += 4
+            case 5, 8: cursor += 8
             case 6, 7:
-                guard i + 2 <= headersEnd else { return nil }
-                let length = Int(b[i]) << 8 | Int(b[i + 1]); i += 2
-                guard i + length <= headersEnd else { return nil }
-                if type == 7 { headers[name] = String(decoding: b[i..<i + length], as: UTF8.self) }
-                i += length
-            case 9: i += 16
+                guard cursor + 2 <= headersEnd else { return nil }
+                let length = Int(frame[cursor]) << 8 | Int(frame[cursor + 1]); cursor += 2
+                guard cursor + length <= headersEnd else { return nil }
+                if type == 7 { headers[name] = String(decoding: frame[cursor..<cursor + length], as: UTF8.self) }
+                cursor += length
+            case 9: cursor += 16
             default: return nil
             }
         }
-        return Message(headers: headers, payload: Data(b[headersEnd..<b.count - 4]))
+        return Message(headers: headers, payload: Data(frame[headersEnd..<frame.count - 4]))
     }
 }
 
@@ -170,85 +170,85 @@ public enum ConverseFormat {
     static func isClaude(_ model: String) -> Bool { model.contains("anthropic.claude") }
 
     /// The ConverseStream body for a Messages API request.
-    public static func body(_ r: ClaudeRequest, model: String) -> JSONValue {
+    public static func body(_ request: ClaudeRequest, model: String) -> JSONValue {
         let claude = isClaude(model)
-        let toolSpecs: [JSONValue] = r.tools.compactMap { t in
-            guard let name = t["name"]?.string, let schema = t["input_schema"] else { return nil }
-            return ["toolSpec": ["name": .string(name), "description": t["description"] ?? .string(name), "inputSchema": ["json": schema]]]
+        let toolSpecs: [JSONValue] = request.tools.compactMap { tool in
+            guard let name = tool["name"]?.string, let schema = tool["input_schema"] else { return nil }
+            return ["toolSpec": ["name": .string(name), "description": tool["description"] ?? .string(name), "inputSchema": ["json": schema]]]
         }
         // Converse refuses tool blocks without tools: a request with none carries them as text
         let keepTools = !toolSpecs.isEmpty
 
-        var msgs: [(role: String, content: [JSONValue])] = []
-        for m in r.messages {
-            let role = m["role"]?.string ?? "user"
-            let content = blocks(from: m["content"], role: role, keepTools: keepTools, keepReasoning: claude)
+        var turns: [(role: String, content: [JSONValue])] = []
+        for message in request.messages {
+            let role = message["role"]?.string ?? "user"
+            let content = blocks(from: message["content"], role: role, keepTools: keepTools, keepReasoning: claude)
             guard !content.isEmpty else { continue }
             let turn = role == "assistant" ? "assistant" : "user"
             // Turns must alternate: back-to-back turns from the same side are joined
-            if let last = msgs.last, last.role == turn { msgs[msgs.count - 1].content += content }
-            else { msgs.append((turn, content)) }
+            if let last = turns.last, last.role == turn { turns[turns.count - 1].content += content }
+            else { turns.append((turn, content)) }
         }
-        while msgs.first?.role == "assistant" { msgs.removeFirst() }
+        while turns.first?.role == "assistant" { turns.removeFirst() }
 
-        var system = r.system.map(\.text).filter { !$0.isEmpty }.joined(separator: "\n\n")
-        if let schema = r.jsonSchema {
+        var system = request.system.map(\.text).filter { !$0.isEmpty }.joined(separator: "\n\n")
+        if let schema = request.jsonSchema {
             system += "\n\nReply with only a JSON object, and no other text, that follows this JSON schema:\n" + schema.jsonText
         }
-        var o: [String: JSONValue] = [
-            "messages": .array(msgs.map { ["role": .string($0.role), "content": .array($0.content)] }),
+        var converseBody: [String: JSONValue] = [
+            "messages": .array(turns.map { ["role": .string($0.role), "content": .array($0.content)] }),
             // Claude can write long; other models have lower limits
-            "inferenceConfig": ["maxTokens": .number(Double(claude ? r.maxTokens : min(r.maxTokens, 4096)))],
+            "inferenceConfig": ["maxTokens": .number(Double(claude ? request.maxTokens : min(request.maxTokens, 4096)))],
         ]
-        if !system.isEmpty { o["system"] = [["text": .string(system)]] }
-        if keepTools { o["toolConfig"] = ["tools": .array(toolSpecs)] }
-        if takesEffort(model) { o["additionalModelRequestFields"] = ["output_config": ["effort": .string(r.effort)]] }
+        if !system.isEmpty { converseBody["system"] = [["text": .string(system)]] }
+        if keepTools { converseBody["toolConfig"] = ["tools": .array(toolSpecs)] }
+        if takesEffort(model) { converseBody["additionalModelRequestFields"] = ["output_config": ["effort": .string(request.effort)]] }
         // The anonymized id, as Chronicles sends it: never a name or email
-        if let id = r.userID, !id.isEmpty { o["requestMetadata"] = ["user_id": .string(id)] }
-        return .object(o)
+        if let id = request.userID, !id.isEmpty { converseBody["requestMetadata"] = ["user_id": .string(id)] }
+        return .object(converseBody)
     }
 
     static func blocks(from content: JSONValue?, role: String, keepTools: Bool, keepReasoning: Bool) -> [JSONValue] {
-        func text(_ s: String) -> [JSONValue] {
-            s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [] : [["text": .string(s)]]
+        func text(_ words: String) -> [JSONValue] {
+            words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [] : [["text": .string(words)]]
         }
-        if let s = content?.string {
+        if let plainContent = content?.string {
             // A note from the app mid-conversation: Converse takes instructions only at the start
-            return text(role == "system" ? "(A note from the Smith app, not from them:)\n" + s : s)
+            return text(role == "system" ? "(A note from the Smith app, not from them:)\n" + plainContent : plainContent)
         }
-        var out: [JSONValue] = []
-        for b in content?.array ?? [] {
-            switch b["type"]?.string {
+        var converseBlocks: [JSONValue] = []
+        for block in content?.array ?? [] {
+            switch block["type"]?.string {
             case "text":
-                let s = b["text"]?.string ?? ""
-                out += text(role == "system" ? "(A note from the Smith app, not from them:)\n" + s : s)
+                let blockText = block["text"]?.string ?? ""
+                converseBlocks += text(role == "system" ? "(A note from the Smith app, not from them:)\n" + blockText : blockText)
             case "tool_use":
                 if keepTools {
-                    out.append(["toolUse": ["toolUseId": b["id"] ?? "", "name": b["name"] ?? "", "input": b["input"] ?? [:]]])
+                    converseBlocks.append(["toolUse": ["toolUseId": block["id"] ?? "", "name": block["name"] ?? "", "input": block["input"] ?? [:]]])
                 } else {
-                    out += text("(Used \(b["name"]?.string ?? "a tool").)")
+                    converseBlocks += text("(Used \(block["name"]?.string ?? "a tool").)")
                 }
             case "tool_result":
-                let result = OpenAIFormat.plainText(b["content"])
+                let result = OpenAIFormat.plainText(block["content"])
                 if keepTools {
-                    out.append(["toolResult": ["toolUseId": b["tool_use_id"] ?? "",
+                    converseBlocks.append(["toolResult": ["toolUseId": block["tool_use_id"] ?? "",
                                                "content": [["text": .string(result.isEmpty ? "(empty)" : result)]],
-                                               "status": b["is_error"]?.bool == true ? "error" : "success"]])
+                                               "status": block["is_error"]?.bool == true ? "error" : "success"]])
                 } else {
-                    out += text(result)
+                    converseBlocks += text(result)
                 }
             case "thinking":
                 // Claude's reasoning goes back as it came, so a tool call can continue from it
-                if keepReasoning, let sig = b["signature"]?.string, !sig.isEmpty {
-                    out.append(["reasoningContent": ["reasoningText": ["text": b["thinking"] ?? "", "signature": .string(sig)]]])
+                if keepReasoning, let signature = block["signature"]?.string, !signature.isEmpty {
+                    converseBlocks.append(["reasoningContent": ["reasoningText": ["text": block["thinking"] ?? "", "signature": .string(signature)]]])
                 }
             case "redacted_thinking":
-                if keepReasoning, let data = b["data"]?.string { out.append(["reasoningContent": ["redactedContent": .string(data)]]) }
+                if keepReasoning, let data = block["data"]?.string { converseBlocks.append(["reasoningContent": ["redactedContent": .string(data)]]) }
             default:
                 break   // Claude's own server tools (web search) have no equivalent here
             }
         }
-        return out
+        return converseBlocks
     }
 }
 
@@ -268,62 +268,62 @@ public struct ConverseStreamTranslator {
 
     public init(model: String) { self.model = model }
 
-    public mutating func translate(_ type: String, _ p: JSONValue) -> [SSEEvent] {
-        var out: [SSEEvent] = []
+    public mutating func translate(_ type: String, _ payload: JSONValue) -> [SSEEvent] {
+        var events: [SSEEvent] = []
         if !started {
             started = true
-            out.append(event(["type": "message_start", "message": ["model": .string(model)]]))
+            events.append(event(["type": "message_start", "message": ["model": .string(model)]]))
         }
-        let key = p["contentBlockIndex"]?.int ?? 0
+        let key = payload["contentBlockIndex"]?.int ?? 0
         switch type {
         case "contentBlockStart":
-            if let tool = p["start"]?["toolUse"] {
-                out += start(key, kind: "tool_use", ["type": "tool_use", "id": tool["toolUseId"] ?? .string("call_\(key)"),
+            if let tool = payload["start"]?["toolUse"] {
+                events += start(key, kind: "tool_use", ["type": "tool_use", "id": tool["toolUseId"] ?? .string("call_\(key)"),
                                                     "name": tool["name"] ?? "", "input": [:]])
             }
         case "contentBlockDelta":
-            let d = p["delta"] ?? [:]
-            if let t = d["text"]?.string, !t.isEmpty {
-                out += start(key, kind: "text", ["type": "text", "text": ""])
-                out.append(delta(key, ["type": "text_delta", "text": .string(t)]))
+            let deltaPayload = payload["delta"] ?? [:]
+            if let deltaText = deltaPayload["text"]?.string, !deltaText.isEmpty {
+                events += start(key, kind: "text", ["type": "text", "text": ""])
+                events.append(delta(key, ["type": "text_delta", "text": .string(deltaText)]))
             }
-            if let input = d["toolUse"]?["input"]?.string, !input.isEmpty {
-                out += start(key, kind: "tool_use", ["type": "tool_use", "id": .string("call_\(key)"), "name": "", "input": [:]])
-                out.append(delta(key, ["type": "input_json_delta", "partial_json": .string(input)]))
+            if let input = deltaPayload["toolUse"]?["input"]?.string, !input.isEmpty {
+                events += start(key, kind: "tool_use", ["type": "tool_use", "id": .string("call_\(key)"), "name": "", "input": [:]])
+                events.append(delta(key, ["type": "input_json_delta", "partial_json": .string(input)]))
             }
-            if let r = d["reasoningContent"] {
-                if let redacted = r["redactedContent"]?.string {
-                    out += start(key, kind: "redacted_thinking", ["type": "redacted_thinking", "data": .string(redacted)])
+            if let reasoning = deltaPayload["reasoningContent"] {
+                if let redacted = reasoning["redactedContent"]?.string {
+                    events += start(key, kind: "redacted_thinking", ["type": "redacted_thinking", "data": .string(redacted)])
                 }
-                if let t = r["text"]?.string {
-                    out += start(key, kind: "thinking", ["type": "thinking", "thinking": ""])
-                    out.append(delta(key, ["type": "thinking_delta", "thinking": .string(t)]))
+                if let reasoningText = reasoning["text"]?.string {
+                    events += start(key, kind: "thinking", ["type": "thinking", "thinking": ""])
+                    events.append(delta(key, ["type": "thinking_delta", "thinking": .string(reasoningText)]))
                 }
-                if let s = r["signature"]?.string {
-                    out += start(key, kind: "thinking", ["type": "thinking", "thinking": ""])
-                    out.append(delta(key, ["type": "signature_delta", "signature": .string(s)]))
+                if let signature = reasoning["signature"]?.string {
+                    events += start(key, kind: "thinking", ["type": "thinking", "thinking": ""])
+                    events.append(delta(key, ["type": "signature_delta", "signature": .string(signature)]))
                 }
             }
         case "contentBlockStop":
-            if let b = blocks[key], open.contains(b.index) {
-                open.remove(b.index)
-                out.append(event(["type": "content_block_stop", "index": .number(Double(b.index))]))
+            if let openedBlock = blocks[key], open.contains(openedBlock.index) {
+                open.remove(openedBlock.index)
+                events.append(event(["type": "content_block_stop", "index": .number(Double(openedBlock.index))]))
             }
         case "messageStop":
-            stopReason = p["stopReason"]?.string
+            stopReason = payload["stopReason"]?.string
         default:
             break
         }
-        return out
+        return events
     }
 
     /// Closes the open blocks and reports why the answer stopped, in the Messages API's words.
     public mutating func finish() -> [SSEEvent] {
         guard !finished else { return [] }
         finished = true
-        var out: [SSEEvent] = []
-        if !started { out.append(event(["type": "message_start", "message": ["model": .string(model)]])) }
-        for i in open.sorted() { out.append(event(["type": "content_block_stop", "index": .number(Double(i))])) }
+        var events: [SSEEvent] = []
+        if !started { events.append(event(["type": "message_start", "message": ["model": .string(model)]])) }
+        for blockIndex in open.sorted() { events.append(event(["type": "content_block_stop", "index": .number(Double(blockIndex))])) }
         open = []
         let stop: String
         switch stopReason {
@@ -334,22 +334,22 @@ public struct ConverseStreamTranslator {
         case _ where usedTools || stopReason == "tool_use": stop = "tool_use"
         default: stop = "end_turn"
         }
-        out.append(event(["type": "message_delta", "delta": ["stop_reason": .string(stop)]]))
-        out.append(event(["type": "message_stop"]))
-        return out
+        events.append(event(["type": "message_delta", "delta": ["stop_reason": .string(stop)]]))
+        events.append(event(["type": "message_stop"]))
+        return events
     }
 
     private mutating func start(_ key: Int, kind: String, _ block: JSONValue) -> [SSEEvent] {
         guard blocks[key] == nil else { return [] }
-        let i = nextIndex; nextIndex += 1
-        blocks[key] = (i, kind)
-        open.insert(i)
+        let blockIndex = nextIndex; nextIndex += 1
+        blocks[key] = (blockIndex, kind)
+        open.insert(blockIndex)
         if kind == "tool_use" { usedTools = true }
-        return [event(["type": "content_block_start", "index": .number(Double(i)), "content_block": block])]
+        return [event(["type": "content_block_start", "index": .number(Double(blockIndex)), "content_block": block])]
     }
 
-    private func delta(_ key: Int, _ d: JSONValue) -> SSEEvent {
-        event(["type": "content_block_delta", "index": .number(Double(blocks[key]?.index ?? 0)), "delta": d])
+    private func delta(_ key: Int, _ deltaBody: JSONValue) -> SSEEvent {
+        event(["type": "content_block_delta", "index": .number(Double(blocks[key]?.index ?? 0)), "delta": deltaBody])
     }
 
     private func event(_ json: JSONValue) -> SSEEvent { OpenAIStreamTranslator.event(json) }
@@ -371,11 +371,11 @@ public struct BedrockTransport: ClaudeTransport {
 
     public func stream(_ request: ClaudeRequest) -> AsyncThrowingStream<SSEEvent, Error> {
         GuardedStream.make(request, guardrail: guardrail) { request, emitter in
-            guard let creds = credentials(), creds.isComplete else { throw ClaudeError.missingKey }
+            guard let bedrockCredentials = credentials(), bedrockCredentials.isComplete else { throw ClaudeError.missingKey }
             guard let model = model()?.trimmingCharacters(in: .whitespaces), !model.isEmpty else {
                 throw ClaudeError.api("Choose an Amazon Bedrock model in Chronicles' AI settings.")
             }
-            guard let url = URL(string: "https://bedrock-runtime.\(creds.region).amazonaws.com/model/\(SigV4.encode(model))/converse-stream") else {
+            guard let url = URL(string: "https://bedrock-runtime.\(bedrockCredentials.region).amazonaws.com/model/\(SigV4.encode(model))/converse-stream") else {
                 throw ClaudeError.malformed
             }
             emitter.asking(model: model)
@@ -383,14 +383,14 @@ public struct BedrockTransport: ClaudeTransport {
 
             // Signed afresh for every attempt: the signature carries the time
             let bytes = try await HTTPRetry.bytes(session: session, makeRequest: {
-                var req = URLRequest(url: url)
-                req.httpMethod = "POST"
-                req.timeoutInterval = 600
-                req.setValue("application/json", forHTTPHeaderField: "content-type")
-                req.httpBody = body
-                if creds.hasAccessKeys { SigV4.sign(&req, body: body, credentials: creds, service: "bedrock") }
-                else { req.setValue("Bearer \(creds.apiKey)", forHTTPHeaderField: "authorization") }
-                return req
+                var urlRequest = URLRequest(url: url)
+                urlRequest.httpMethod = "POST"
+                urlRequest.timeoutInterval = 600
+                urlRequest.setValue("application/json", forHTTPHeaderField: "content-type")
+                urlRequest.httpBody = body
+                if bedrockCredentials.hasAccessKeys { SigV4.sign(&urlRequest, body: body, credentials: bedrockCredentials, service: "bedrock") }
+                else { urlRequest.setValue("Bearer \(bedrockCredentials.apiKey)", forHTTPHeaderField: "authorization") }
+                return urlRequest
             }) { status, _, raw, retries in
                 // Busy or throttled: a little longer each time, twice at most
                 if status == 429 || (500...504).contains(status), retries < HTTPRetry.maxRetries {
@@ -406,14 +406,14 @@ public struct BedrockTransport: ClaudeTransport {
             for try await byte in bytes {
                 let message: AWSEventStreamDecoder.Message?
                 do { message = try decoder.push(byte) } catch { throw ClaudeError.malformed }
-                guard let m = message else { continue }
-                let payload = (try? JSONValue.parse(m.payload)) ?? [:]
-                if m.headers[":message-type"] == "exception" || m.headers[":message-type"] == "error" {
+                guard let frame = message else { continue }
+                let payload = (try? JSONValue.parse(frame.payload)) ?? [:]
+                if frame.headers[":message-type"] == "exception" || frame.headers[":message-type"] == "error" {
                     let message = payload["message"]?.string ?? payload["Message"]?.string
-                        ?? m.headers[":error-message"] ?? m.headers[":exception-type"] ?? "Amazon Bedrock stopped the answer."
+                        ?? frame.headers[":error-message"] ?? frame.headers[":exception-type"] ?? "Amazon Bedrock stopped the answer."
                     throw ClaudeError.api(Self.explain(status: 0, message: message))
                 }
-                emitter.send(translator.translate(m.headers[":event-type"] ?? "", payload))
+                emitter.send(translator.translate(frame.headers[":event-type"] ?? "", payload))
             }
             emitter.send(translator.finish())
         }
@@ -421,8 +421,8 @@ public struct BedrockTransport: ClaudeTransport {
 
     /// Bedrock's answer, in words that say what to do.
     static func explain(status: Int, message: String) -> String {
-        let m = message.trimmingCharacters(in: .whitespacesAndNewlines)
-        let lower = m.lowercased()
+        let detail = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = detail.lowercased()
         if lower.contains("on-demand throughput") || lower.contains("inference profile") {
             return "This Bedrock model needs a cross-region inference profile. Choose the cross-region entry for it in Chronicles' AI settings."
         }
@@ -431,13 +431,13 @@ public struct BedrockTransport: ClaudeTransport {
         }
         if status == 401 || status == 403 || lower.contains("security token") || lower.contains("signature") {
             if lower.contains("model") && lower.contains("access") {
-                return "No access to this model. Turn it on under Model access in the Amazon Bedrock console. (\(m))"
+                return "No access to this model. Turn it on under Model access in the Amazon Bedrock console. (\(detail))"
             }
-            return "Amazon Bedrock didn't accept the AWS keys from Chronicles." + (m.isEmpty ? "" : " (\(m))")
+            return "Amazon Bedrock didn't accept the AWS keys from Chronicles." + (detail.isEmpty ? "" : " (\(detail))")
         }
-        if status == 404 { return "Amazon Bedrock couldn't find this model in this region." + (m.isEmpty ? "" : " (\(m))") }
+        if status == 404 { return "Amazon Bedrock couldn't find this model in this region." + (detail.isEmpty ? "" : " (\(detail))") }
         if status == 429 || lower.contains("throttl") { return "Amazon Bedrock is busy right now. Try again in a moment." }
-        return "Amazon Bedrock" + (status > 0 ? " error \(status)" : "") + (m.isEmpty ? "." : ": \(m)")
+        return "Amazon Bedrock" + (status > 0 ? " error \(status)" : "") + (detail.isEmpty ? "." : ": \(detail)")
     }
 }
 
@@ -463,11 +463,11 @@ public struct ChroniclesAI: Sendable, Equatable {
     }
 
     /// Chronicles' setting, when AI is on there and everything its provider needs is filled in.
-    public static func from(_ cfg: JSONValue?) -> ChroniclesAI? {
-        guard let cfg, cfg["enabled"]?.bool == true else { return nil }
-        func field(_ k: String) -> String { cfg[k]?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
+    public static func from(_ settings: JSONValue?) -> ChroniclesAI? {
+        guard let settings, settings["enabled"]?.bool == true else { return nil }
+        func field(_ name: String) -> String { settings[name]?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
         let model = field("model")
-        switch cfg["provider"]?.string ?? "anthropic" {
+        switch settings["provider"]?.string ?? "anthropic" {
         case "anthropic":
             let key = field("apiKey")
             return key.isEmpty ? nil : ChroniclesAI(provider: .anthropic, model: model, apiKey: key)
@@ -475,10 +475,10 @@ public struct ChroniclesAI: Sendable, Equatable {
             let key = field("apiKey")
             return key.isEmpty || model.isEmpty ? nil : ChroniclesAI(provider: .openai, model: model, apiKey: key)
         case "bedrock":
-            let creds = BedrockCredentials(region: field("bedrockRegion"), accessKeyID: field("awsAccessKeyId"),
+            let bedrockCredentials = BedrockCredentials(region: field("bedrockRegion"), accessKeyID: field("awsAccessKeyId"),
                                            secretAccessKey: field("awsSecretAccessKey"), sessionToken: field("awsSessionToken"),
                                            apiKey: field("bedrockApiKey"))
-            return creds.isComplete && !model.isEmpty ? ChroniclesAI(provider: .bedrock, model: model, bedrock: creds) : nil
+            return bedrockCredentials.isComplete && !model.isEmpty ? ChroniclesAI(provider: .bedrock, model: model, bedrock: bedrockCredentials) : nil
         default:
             return nil
         }

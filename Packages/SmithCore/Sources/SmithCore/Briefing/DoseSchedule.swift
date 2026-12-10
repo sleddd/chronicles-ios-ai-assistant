@@ -17,8 +17,8 @@ public struct DoseAlert: Sendable, Equatable, Hashable {
 
     /// "8:00 AM"
     public var dueText: String {
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "h:mm a"
-        return f.string(from: due)
+        let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX"); formatter.dateFormat = "h:mm a"
+        return formatter.string(from: due)
     }
 }
 
@@ -31,34 +31,34 @@ public enum DoseSchedule {
 
     /// Every scheduled dose of active, non-as-needed medications on these days that has no
     /// taken or skipped log.
-    public static func unlogged(_ s: ChroniclesSnapshot, days: [String], timeZone: TimeZone = .current) -> [DoseAlert] {
-        var cal = Calendar(identifier: .gregorian); cal.timeZone = timeZone
-        var out: [DoseAlert] = []
+    public static func unlogged(_ snapshot: ChroniclesSnapshot, days: [String], timeZone: TimeZone = .current) -> [DoseAlert] {
+        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = timeZone
+        var alerts: [DoseAlert] = []
         for day in days {
-            for m in s.medications where m.isActive && m.frequency != "as_needed" {
-                for t in m.scheduleTimes {
-                    let time = String(t.prefix(5))
-                    let logged = s.doseLogs.contains { l in
-                        l.medicationID == m.id && l.date == day && l.scheduledTime == time && !l.asNeeded
-                            && (l.status == "taken" || l.status == "skipped")
+            for medication in snapshot.medications where medication.isActive && medication.frequency != "as_needed" {
+                for scheduledTime in medication.scheduleTimes {
+                    let time = String(scheduledTime.prefix(5))
+                    let logged = snapshot.doseLogs.contains { doseLog in
+                        doseLog.medicationID == medication.id && doseLog.date == day && doseLog.scheduledTime == time && !doseLog.asNeeded
+                            && (doseLog.status == "taken" || doseLog.status == "skipped")
                     }
-                    guard !logged, let due = date(day, time, cal) else { continue }
-                    out.append(DoseAlert(medicationID: m.id, medication: m.name, dosage: m.dosage, day: day, time: time, due: due))
+                    guard !logged, let due = date(day, time, calendar) else { continue }
+                    alerts.append(DoseAlert(medicationID: medication.id, medication: medication.name, dosage: medication.dosage, day: day, time: time, due: due))
                 }
             }
         }
-        return out.sorted { $0.due < $1.due }
+        return alerts.sorted { $0.due < $1.due }
     }
 
     /// Today's doses more than `grace` past their time and not logged.
-    public static func missed(_ s: ChroniclesSnapshot, now: Date = Date(), timeZone: TimeZone = .current) -> [DoseAlert] {
-        unlogged(s, days: [Day.key(for: now, in: timeZone)], timeZone: timeZone).filter { $0.due.addingTimeInterval(grace) <= now }
+    public static func missed(_ snapshot: ChroniclesSnapshot, now: Date = Date(), timeZone: TimeZone = .current) -> [DoseAlert] {
+        unlogged(snapshot, days: [Day.key(for: now, in: timeZone)], timeZone: timeZone).filter { $0.due.addingTimeInterval(grace) <= now }
     }
 
     /// Doses today and tomorrow whose missed moment (time + grace) is still ahead: for notifications.
-    public static func upcoming(_ s: ChroniclesSnapshot, now: Date = Date(), timeZone: TimeZone = .current) -> [DoseAlert] {
+    public static func upcoming(_ snapshot: ChroniclesSnapshot, now: Date = Date(), timeZone: TimeZone = .current) -> [DoseAlert] {
         let today = Day.key(for: now, in: timeZone)
-        return unlogged(s, days: [today, Day.addDays(today, 1)], timeZone: timeZone).filter { $0.due.addingTimeInterval(grace) > now }
+        return unlogged(snapshot, days: [today, Day.addDays(today, 1)], timeZone: timeZone).filter { $0.due.addingTimeInterval(grace) > now }
     }
 
     /// The line for Smith after a message: facts only.
@@ -68,9 +68,9 @@ public enum DoseSchedule {
                 + missed.map { "\($0.name) (due \($0.dueText))" }.joined(separator: "; ") + "."
     }
 
-    static func date(_ day: String, _ time: String, _ cal: Calendar) -> Date? {
-        let d = day.split(separator: "-").compactMap { Int($0) }, t = time.split(separator: ":").compactMap { Int($0) }
-        guard d.count == 3, t.count == 2 else { return nil }
-        return cal.date(from: DateComponents(year: d[0], month: d[1], day: d[2], hour: t[0], minute: t[1]))
+    static func date(_ day: String, _ time: String, _ calendar: Calendar) -> Date? {
+        let dayParts = day.split(separator: "-").compactMap { Int($0) }, timeParts = time.split(separator: ":").compactMap { Int($0) }
+        guard dayParts.count == 3, timeParts.count == 2 else { return nil }
+        return calendar.date(from: DateComponents(year: dayParts[0], month: dayParts[1], day: dayParts[2], hour: timeParts[0], minute: timeParts[1]))
     }
 }

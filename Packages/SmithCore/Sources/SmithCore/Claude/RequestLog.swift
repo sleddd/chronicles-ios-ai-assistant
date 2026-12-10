@@ -42,7 +42,7 @@ public struct LoggedExchange: Codable, Sendable, Equatable, Identifiable {
     /// A different model answered than the one asked for. A dated name for the same
     /// model ("some-model-2026-01-01" for "some-model") is not a different one.
     public var switchedModel: Bool {
-        fallback || answeredModels.contains { !$0.isEmpty && !$0.hasPrefix(requestedModel) && !requestedModel.hasPrefix($0) }
+        fallback || answeredModels.contains { answeredModel in !answeredModel.isEmpty && !answeredModel.hasPrefix(requestedModel) && !requestedModel.hasPrefix(answeredModel) }
     }
 }
 
@@ -55,7 +55,7 @@ public final class RequestLog: @unchecked Sendable {
     /// Held while a change is handed to `onChange`, so two exchanges finishing together
     /// are saved in the order they were recorded (never the older list last).
     private let notifying = NSLock()
-    private var on = false
+    private var switchedOn = false
     private var open = true
     private var items: [LoggedExchange] = []
     private var changed: (@Sendable ([LoggedExchange]) -> Void)?
@@ -72,8 +72,8 @@ public final class RequestLog: @unchecked Sendable {
     }
 
     public var isEnabled: Bool {
-        get { lock.withLock { on } }
-        set { lock.withLock { on = newValue } }
+        get { lock.withLock { switchedOn } }
+        set { lock.withLock { switchedOn = newValue } }
     }
 
     /// False while the app is locked: nothing is recorded then, whatever `isEnabled` says,
@@ -86,15 +86,15 @@ public final class RequestLog: @unchecked Sendable {
     /// Newest first.
     public var exchanges: [LoggedExchange] { lock.withLock { items } }
 
-    public func record(_ e: LoggedExchange) {
+    public func record(_ exchange: LoggedExchange) {
         notifying.withLock {
-            let (all, tell): ([LoggedExchange]?, (@Sendable ([LoggedExchange]) -> Void)?) = lock.withLock {
-                guard on, open else { return (nil, nil) }
-                items.insert(e, at: 0)
+            let (updatedList, listener): ([LoggedExchange]?, (@Sendable ([LoggedExchange]) -> Void)?) = lock.withLock {
+                guard switchedOn, open else { return (nil, nil) }
+                items.insert(exchange, at: 0)
                 if items.count > limit { items.removeLast(items.count - limit) }
                 return (items, changed)
             }
-            if let all { tell?(all) }
+            if let updatedList { listener?(updatedList) }
         }
     }
 
@@ -106,8 +106,8 @@ public final class RequestLog: @unchecked Sendable {
     /// Empties the list. `notify` = save the empty list too (Clear); false when locking.
     public func clear(notify: Bool) {
         notifying.withLock {
-            let tell = lock.withLock { items = []; return changed }
-            if notify { tell?([]) }
+            let listener = lock.withLock { items = []; return changed }
+            if notify { listener?([]) }
         }
     }
 
@@ -115,15 +115,15 @@ public final class RequestLog: @unchecked Sendable {
 
     /// The request as readable parts: each system block, then each message's text,
     /// tool calls and results (thinking is left out: it's the model's own, never sent by Smith).
-    public static func flatten(_ r: ClaudeRequest) -> [LoggedPart] {
-        var parts = r.system.enumerated().map { LoggedPart(label: "System \($0.offset + 1)", text: $0.element.text) }
-        for (i, m) in r.messages.enumerated() {
-            let role = m["role"]?.string ?? "?"
-            parts.append(LoggedPart(label: "Message \(i + 1) · \(role)", text: text(of: m["content"])))
+    public static func flatten(_ request: ClaudeRequest) -> [LoggedPart] {
+        var parts = request.system.enumerated().map { LoggedPart(label: "System \($0.offset + 1)", text: $0.element.text) }
+        for (messageIndex, message) in request.messages.enumerated() {
+            let role = message["role"]?.string ?? "?"
+            parts.append(LoggedPart(label: "Message \(messageIndex + 1) · \(role)", text: text(of: message["content"])))
         }
-        if !r.tools.isEmpty {
-            let names = r.tools.compactMap { $0["name"]?.string }.joined(separator: ", ")
-            let described = r.tools.map { t in "\(t["name"]?.string ?? "?"): \(t["description"]?.string ?? "")" }.joined(separator: "\n")
+        if !request.tools.isEmpty {
+            let names = request.tools.compactMap { $0["name"]?.string }.joined(separator: ", ")
+            let described = request.tools.map { tool in "\(tool["name"]?.string ?? "?"): \(tool["description"]?.string ?? "")" }.joined(separator: "\n")
             parts.append(LoggedPart(label: "Tools (\(names))", text: described))
         }
         return parts
@@ -131,24 +131,24 @@ public final class RequestLog: @unchecked Sendable {
 
     static func text(of content: JSONValue?) -> String {
         guard let content else { return "" }
-        if let s = content.string { return s }
+        if let plainText = content.string { return plainText }
         guard let blocks = content.array else { return compact(content) }
-        return blocks.compactMap { b -> String? in
-            switch b["type"]?.string {
-            case "text": return b["text"]?.string
-            case "tool_use": return "[tool call \(b["name"]?.string ?? "?")] \(compact(b["input"]))"
-            case "tool_result": return "[tool result] \(text(of: b["content"]))"
+        return blocks.compactMap { block -> String? in
+            switch block["type"]?.string {
+            case "text": return block["text"]?.string
+            case "tool_use": return "[tool call \(block["name"]?.string ?? "?")] \(compact(block["input"]))"
+            case "tool_result": return "[tool result] \(text(of: block["content"]))"
             case "image": return "[image]"
-            case "document": return "[document] \(text(of: b["source"]?["data"]))"
+            case "document": return "[document] \(text(of: block["source"]?["data"]))"
             case "thinking", "redacted_thinking": return nil
-            default: return compact(b)
+            default: return compact(block)
             }
         }.joined(separator: "\n")
     }
 
-    private static func compact(_ v: JSONValue?) -> String {
-        guard let v, let d = try? v.encoded() else { return "" }
-        return String(decoding: d, as: UTF8.self)
+    private static func compact(_ value: JSONValue?) -> String {
+        guard let value, let encodedData = try? value.encoded() else { return "" }
+        return String(decoding: encodedData, as: UTF8.self)
     }
 }
 
@@ -163,22 +163,22 @@ public struct RequestLogTap {
         if !model.isEmpty { exchange.requestedModel = model }
     }
 
-    public mutating func consume(_ e: SSEEvent) {
-        guard let json = try? JSONValue.parse(Data(e.data.utf8)) else { return }
+    public mutating func consume(_ event: SSEEvent) {
+        guard let json = try? JSONValue.parse(Data(event.data.utf8)) else { return }
         switch json["type"]?.string {
         case "message_start":
-            if let m = json["message"]?["model"]?.string { exchange.answeredModels.append(m) }
+            if let answeredModel = json["message"]?["model"]?.string { exchange.answeredModels.append(answeredModel) }
         case "content_block_start":
             let block = json["content_block"]
             if block?["type"]?.string == "fallback" {
                 exchange.fallback = true
-                if let m = block?["model"]?.string { exchange.answeredModels.append(m) }
+                if let fallbackModel = block?["model"]?.string { exchange.answeredModels.append(fallbackModel) }
             }
-            if block?["type"]?.string == "text", let t = block?["text"]?.string { exchange.reply += t }
+            if block?["type"]?.string == "text", let blockText = block?["text"]?.string { exchange.reply += blockText }
         case "content_block_delta":
             if json["delta"]?["type"]?.string == "text_delta" { exchange.reply += json["delta"]?["text"]?.string ?? "" }
         case "message_delta":
-            if let r = json["delta"]?["stop_reason"]?.string { exchange.stopReason = r }
+            if let stopReason = json["delta"]?["stop_reason"]?.string { exchange.stopReason = stopReason }
         default: break
         }
     }
@@ -204,16 +204,16 @@ public struct WatchHit: Sendable, Equatable {
 public enum RequestLogScan {
     /// Each watch word the reply uses. A word matches at the start of a word, any case,
     /// so "oyster" finds "Oysters" and "fingerprint" finds "fingerprinting".
-    public static func scan(_ e: LoggedExchange, words: [String]) -> [WatchHit] {
+    public static func scan(_ exchange: LoggedExchange, words: [String]) -> [WatchHit] {
         var seen = Set<String>()
         return words.compactMap { raw -> WatchHit? in
             let word = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !word.isEmpty, seen.insert(word.lowercased()).inserted,
-                  let re = pattern(word) else { return nil }
-            let n = count(re, in: e.reply)
-            guard n > 0 else { return nil }
-            let places = e.sent.filter { count(re, in: $0.text) > 0 }.map(\.label)
-            return WatchHit(word: word, inReply: n, sentIn: places)
+                  let wordPattern = pattern(word) else { return nil }
+            let replyCount = count(wordPattern, in: exchange.reply)
+            guard replyCount > 0 else { return nil }
+            let places = exchange.sent.filter { count(wordPattern, in: $0.text) > 0 }.map(\.label)
+            return WatchHit(word: word, inReply: replyCount, sentIn: places)
         }
     }
 
@@ -221,7 +221,7 @@ public enum RequestLogScan {
         try? NSRegularExpression(pattern: "\\b" + NSRegularExpression.escapedPattern(for: word), options: [.caseInsensitive])
     }
 
-    static func count(_ re: NSRegularExpression, in text: String) -> Int {
-        re.numberOfMatches(in: text, range: NSRange(text.startIndex..., in: text))
+    static func count(_ wordPattern: NSRegularExpression, in text: String) -> Int {
+        wordPattern.numberOfMatches(in: text, range: NSRange(text.startIndex..., in: text))
     }
 }

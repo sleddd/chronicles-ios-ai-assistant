@@ -87,9 +87,9 @@ public enum CompanionGuidance {
     /// Demonstrations are written with {companion}, {user} (in a greeting: dropped with the space before
     /// it when there's no name) and {userRef} (in narration: "the user" when there's no name).
     static func named(_ text: String, companion: String, user: String?) -> String {
-        var t = text.replacingOccurrences(of: "{companion}", with: companion)
-        t = t.replacingOccurrences(of: "{userRef}", with: user ?? "the user")
-        return t.replacingOccurrences(of: user == nil ? " {user}" : "{user}", with: user ?? "")
+        var filled = text.replacingOccurrences(of: "{companion}", with: companion)
+        filled = filled.replacingOccurrences(of: "{userRef}", with: user ?? "the user")
+        return filled.replacingOccurrences(of: user == nil ? " {user}" : "{user}", with: user ?? "")
     }
 
     // MARK: The revised conversation section (candidate)

@@ -6,13 +6,13 @@ import Testing
 /// and checked on every draft (a second read for their own words, a pattern for trivia openings).
 @Suite struct LetterRulesTests {
     @Test func builtInRulesUntilTheyChangeTheList() {
-        var p = HenryPersona()
-        #expect(p.letterRules == HenryPersona.builtInRules)
-        #expect(p.letterRules.contains(HenryPersona.noTriviaRule))
-        p.rules = ["Never mention ships", "  ", "Always end with how much you miss me"]
-        #expect(p.letterRules == ["Never mention ships", "Always end with how much you miss me"])
-        p.rules = []
-        #expect(p.letterRules.isEmpty)
+        var persona = HenryPersona()
+        #expect(persona.letterRules == HenryPersona.builtInRules)
+        #expect(persona.letterRules.contains(HenryPersona.noTriviaRule))
+        persona.rules = ["Never mention ships", "  ", "Always end with how much you miss me"]
+        #expect(persona.letterRules == ["Never mention ships", "Always end with how much you miss me"])
+        persona.rules = []
+        #expect(persona.letterRules.isEmpty)
     }
 
     /// Letters come from a person, whoever signs them; Smith's own story stays in chat.
@@ -39,16 +39,16 @@ import Testing
     }
 
     @Test func rulesComeFirstInThePrompt() throws {
-        var p = HenryPersona()
-        p.rules = ["Never mention ships"]
-        let system = HenryPrompt.system(p)
+        var persona = HenryPersona()
+        persona.rules = ["Never mention ships"]
+        let system = HenryPrompt.system(persona)
         #expect(system.contains("- Never mention ships"))
         let rules = try #require(system.range(of: "Their rules for every letter"))
         let flattery = try #require(system.range(of: "Never use flattery"))
         #expect(rules.lowerBound < flattery.lowerBound)
         #expect(system.contains("never with a fact, a piece of news or a story about something else"))
-        p.rules = []
-        #expect(!HenryPrompt.system(p).contains("Their rules for every letter"))
+        persona.rules = []
+        #expect(!HenryPrompt.system(persona).contains("Their rules for every letter"))
         // Settings saved before rules existed still open, with the built-in rules
         let old = try JSONDecoder().decode(HenryPersona.self, from: Data(#"{"name":"","description":"","romance":0.7,"poetry":0.5,"length":"letter","samples":[],"drawOnMyDay":false}"#.utf8))
         #expect(old.rules == nil && old.letterRules == HenryPersona.builtInRules)
@@ -56,8 +56,8 @@ import Testing
 
     @Test func theCheckNamesOnlyRulesOnTheList() {
         let rules = ["Never mention ships", "Write with longing"]
-        let msg = LetterRules.checkMessage(letter: "The harbour was full of ships.", rules: rules)
-        #expect(msg.contains("1. Never mention ships") && msg.contains("2. Write with longing") && msg.contains("harbour"))
+        let checkMessage = LetterRules.checkMessage(letter: "The harbour was full of ships.", rules: rules)
+        #expect(checkMessage.contains("1. Never mention ships") && checkMessage.contains("2. Write with longing") && checkMessage.contains("harbour"))
         let answer = #"{"broken":[{"rule":1,"where":"the second line, about the harbour"},{"rule":1,"where":"again"},{"rule":7,"where":"x"}]}"#
         #expect(LetterRules.broken(in: answer, rules: rules) == ["broke the rule \"Never mention ships\" (the second line, about the harbour)"])
         #expect(LetterRules.broken(in: #"{"broken":[]}"#, rules: rules).isEmpty)
