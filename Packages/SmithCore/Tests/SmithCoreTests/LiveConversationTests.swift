@@ -620,6 +620,11 @@ import Testing
         return try #require(adaptations[name], "no adaptation named \(name)")
     }
 
+    /// The guidance in candidate mode (SMITH_LIVE_GUIDANCE=candidate): the app's, then any experiments.
+    static func candidateGuidance(_ provider: AIProvider, companion: String, experiments: [String]) throws -> [String] {
+        try CompanionGuidance.candidate(.init(provider), companion: companion, user: researchUser) + experiments.map { try overlay(named: $0) }
+    }
+
     /// The system prompt the harness sends: the production prompt with the conversation section followed
     /// by the overlays, as `scriptedConversation` builds it. Used by the parity tests.
     static func overlaid(_ text: String, overlays: [String]) -> String {
@@ -743,8 +748,9 @@ import Testing
         // SMITH_LIVE_GUIDANCE=candidate: the app's integration candidate for this provider (CompanionGuidance),
         // with SMITH_LIVE_ADAPT experiments after it; otherwise the frozen conversation section with overlays
         if env["SMITH_LIVE_GUIDANCE"] == "candidate" {
-            let experiments = try (env["SMITH_LIVE_ADAPT"] ?? "").split(separator: ",").map { try Self.overlay(named: String($0)) }
-            ctx.guidance = CompanionGuidance.candidate(.init(env["SMITH_LIVE_PROVIDER"].flatMap(AIProvider.init(rawValue:)) ?? .anthropic), companion: CompanionName.resolved(ctx.name), user: Self.researchUser) + experiments
+            ctx.guidance = try Self.candidateGuidance(env["SMITH_LIVE_PROVIDER"].flatMap(AIProvider.init(rawValue:)) ?? .anthropic,
+                                                      companion: CompanionName.resolved(ctx.name),
+                                                      experiments: (env["SMITH_LIVE_ADAPT"] ?? "").split(separator: ",").map(String.init))
         }
         let system = try ctx.stableBlocks(spoken: false).map { block in
             var text = assess ? block.text : block.text.replacingOccurrences(of: "\n\n" + ConversationState.instructions, with: "")

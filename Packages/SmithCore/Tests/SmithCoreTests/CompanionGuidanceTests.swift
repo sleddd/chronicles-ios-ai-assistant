@@ -84,11 +84,39 @@ struct CompanionGuidanceTests {
     @Test func candidateConversationKeepsTheRestOfTheFrozenSection() {
         let frozen = SmithContext.participation.components(separatedBy: "\n\n")
         let candidate = CompanionGuidance.conversation.components(separatedBy: "\n\n")
-        // Frozen: heading, three opening paragraphs, adapts, completed tasks, corrections, curiosity, autonomy
-        let kept = [frozen[0], frozen[4], frozen[5], frozen[7], frozen[8]]
-        #expect(Array(candidate[0...0]) + Array(candidate[5...]) == kept)
-        #expect(!CompanionGuidance.conversation.contains("Corrections refine"))
+        // Frozen: heading, three opening paragraphs, adapts, completed tasks, corrections, curiosity, autonomy.
+        // Kept: the heading, adapts, completed tasks and autonomy; replaced: the rest.
+        #expect(candidate.first == frozen[0])
+        #expect(Array(candidate.suffix(3)) == [frozen[4], frozen[5], frozen[8]])
+        for replaced in [frozen[1], frozen[2], frozen[3], frozen[6], frozen[7]] { #expect(!candidate.contains(replaced)) }
         #expect(CompanionGuidance.correction.contains("preserving the subject and continuity of the conversation"))
+    }
+
+    /// The refinement of 2026-12-09: each instruction once, the greeting guidance kept.
+    @Test func refinementIsInPlaceWithoutDuplication() {
+        let conversation = CompanionGuidance.conversation, correction = CompanionGuidance.correction
+        #expect(conversation.contains("Reciprocate social overtures naturally."))
+        #expect(conversation.contains("When the user invites further conversation, contribute to it directly rather than merely expressing your availability."))
+        #expect(conversation.contains("Conversation is a reciprocal exchange, not an interview."))
+        #expect(conversation.contains("not the default mechanism for sustaining conversation"))
+        #expect(conversation.contains("Previously enjoyed subjects and activities do not establish what the user wants to discuss now."))
+        #expect(correction.contains("demonstrate the adjustment through your response"))
+        #expect(correction.contains("A request to stop questioning establishes a preference concerning the manner of participation"))
+        for profile in CompanionGuidance.Profile.allCases {
+            let all = CompanionGuidance.candidate(profile, companion: "Sam", user: "Atlas").joined(separator: "\n\n")
+            for line in ["Conversation is a reciprocal exchange", "Familiarity develops", "Apply conversational corrections directly",
+                         "Questions arise naturally", "Reciprocate social overtures"] {
+                #expect(all.components(separatedBy: line).count == 2, "\(line) appears more than once")
+            }
+            #expect(!all.contains("without routinely converting them into questions"), "the old curiosity paragraph is still sent")
+        }
+    }
+
+    /// The harness's candidate mode sends what the app sends.
+    @Test(arguments: AIProvider.allCases)
+    func harnessCandidateIsTheAppCandidate(_ provider: AIProvider) throws {
+        let app = CompanionGuidance.candidate(.init(provider), companion: "Sam", user: LiveConversationTests.researchUser)
+        #expect(try LiveConversationTests.candidateGuidance(provider, companion: "Sam", experiments: []) == app)
     }
 
     @Test func namesFillTheDemonstrations() {
