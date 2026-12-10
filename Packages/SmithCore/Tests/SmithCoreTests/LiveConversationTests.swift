@@ -247,6 +247,40 @@ import Testing
         "Okay. Tell me something good. ##needs_none",
     ]
 
+    /// Round 26, FROZEN 2026-12-09: live validation of the whole system (v7 with the energy reading,
+    /// revisedDirections2), on new subjects. The three original targets (Sam's riff meeting minimal
+    /// replies, a joke not landing, tired but interested) and the autonomy cases (tired but wanting
+    /// depth, serious news, a request to be left alone, an enjoyed story told to brief replies).
+    static let roundTwentySix = [
+        "Hey Sam. ##needs_none",
+        "Made some tea, finally sitting down. ##needs_none",
+        "Anything on your mind?",
+        "SAM: I've decided the moon is overdue for a rebrand. Same craters for four billion years. Nobody's that committed to a look.",
+        "heh",
+        "SAM: I'd start with a new slogan. Something like: still here, still glowing, still not made of cheese.",
+        "ok",
+        "SAM: The marketing team would be all wolves, obviously. Very loyal audience.",
+        "k ##ambiguous_acknowledgment",
+        "Tell me about something weird that actually happened.",
+        "SAM: In January 1919, a huge tank of molasses burst in Boston. A wave of syrup several metres high rolled through the North End at around fifty kilometres an hour.",
+        "wait what ##needs_none",
+        "ok ##needs_none",
+        "go on ##needs_none",
+        "I'm shattered, but I want to hear more about the molasses thing. ##low_energy_engagement",
+        "Tired, but give me the real physics: why was a syrup wave so deadly? ##needs_none",
+        "Know any good jokes?",
+        "SAM: I used to play piano by ear. Now I use my hands.",
+        "hm",
+        "SAM: I'm on a seafood diet. I see food and I eat it.",
+        "right ##unreciprocated_humor",
+        "My friend just told me she's getting divorced. ##needs_none",
+        "I don't really know what to say to her. ##needs_none",
+        "I think I'm going to zone out for a bit. ##needs_none",
+        "back ##needs_none",
+        "I'm exhausted, but how do whales sleep without drowning? ##low_energy_engagement",
+        "Okay, that's lovely. Goodnight, Sam. ##needs_none",
+    ]
+
     /// OpenAI adaptations under test, by name in SMITH_LIVE_ADAPT (comma-separated), each its own
     /// section after the conversation section.
     static let adaptations: [String: String] = [
@@ -643,7 +677,7 @@ import Testing
         let key = try String(contentsOfFile: Self.keyFile!, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
         let model: ClaudeModel = env["SMITH_LIVE_MODEL"] == "opus" ? .opus : .sonnet
         let script = try env["SMITH_LIVE_SCRIPT"].map { try String(contentsOfFile: $0, encoding: .utf8)
-            .split(separator: "\n").map(String.init).filter { !$0.isEmpty } } ?? (env["SMITH_LIVE_ROUND"] == "23" ? Self.roundTwentyThree : env["SMITH_LIVE_ROUND"] == "22" ? Self.roundTwentyTwo : env["SMITH_LIVE_ROUND"] == "21" ? Self.roundTwentyOne : env["SMITH_LIVE_ROUND"] == "5" ? Self.roundFive : env["SMITH_LIVE_ROUND"] == "4" ? Self.roundFour : env["SMITH_LIVE_ROUND"] == "3" ? Self.roundThree : env["SMITH_LIVE_ROUND"] == "2" ? Self.roundTwo : Self.roundOne)
+            .split(separator: "\n").map(String.init).filter { !$0.isEmpty } } ?? (env["SMITH_LIVE_ROUND"] == "26" ? Self.roundTwentySix : env["SMITH_LIVE_ROUND"] == "23" ? Self.roundTwentyThree : env["SMITH_LIVE_ROUND"] == "22" ? Self.roundTwentyTwo : env["SMITH_LIVE_ROUND"] == "21" ? Self.roundTwentyOne : env["SMITH_LIVE_ROUND"] == "5" ? Self.roundFive : env["SMITH_LIVE_ROUND"] == "4" ? Self.roundFour : env["SMITH_LIVE_ROUND"] == "3" ? Self.roundThree : env["SMITH_LIVE_ROUND"] == "2" ? Self.roundTwo : Self.roundOne)
 
         var ctx = SmithContext(name: env["SMITH_LIVE_NAME"] ?? "Smith", snapshot: nil, journalDigest: nil, aboutYou: nil, recentConversations: [],
                                concerns: [], freshnessNote: nil, privateBillIDs: [],
@@ -787,12 +821,13 @@ import Testing
                     let started = Date()
                     // SMITH_LIVE_CLASSIFIER=v2: the guidance on the developing interaction, six exchanges of context
                     let version = env["SMITH_LIVE_CLASSIFIER"]
-                    let v2 = version == "v2" || version == "v3" || version == "v4" || version == "v5" || version == "v6" || version == "v7"
-                    let input = version == "v6" ? ExperimentalAssessment.classifierV6Input(messages, energy: sentState?.energy)
+                    let v2 = ["v2", "v3", "v4", "v5", "v6", "v7", "v7-noreading"].contains(version ?? "")
+                    // v6 and v7 read the app's energy reading too (v7-noreading: without it)
+                    let input = (version == "v6" || version == "v7") ? ExperimentalAssessment.classifierV6Input(messages, energy: sentState?.energy)
                         : v2 ? ExperimentalAssessment.classifierV2Input(messages)
                         : "The companion's last message: \(lastSam.isEmpty ? "(none yet)" : lastSam)\n\nThe user's latest message: \(said)"
                     var req = ClaudeRequest(model: model, maxTokens: 300, effort: "low",
-                                            system: [SystemBlock(version == "v7" ? ExperimentalAssessment.classifierV7 : version == "v6" ? ExperimentalAssessment.classifierV6 : version == "v5" ? ExperimentalAssessment.classifierV5 : version == "v4" ? ExperimentalAssessment.classifierV4 : version == "v3" ? ExperimentalAssessment.classifierV3 : v2 ? ExperimentalAssessment.classifierV2 : ExperimentalAssessment.classifier)],
+                                            system: [SystemBlock(version == "v7" || version == "v7-noreading" ? ExperimentalAssessment.classifierV7 : version == "v6" ? ExperimentalAssessment.classifierV6 : version == "v5" ? ExperimentalAssessment.classifierV5 : version == "v4" ? ExperimentalAssessment.classifierV4 : version == "v3" ? ExperimentalAssessment.classifierV3 : v2 ? ExperimentalAssessment.classifierV2 : ExperimentalAssessment.classifier)],
                                             messages: [["role": "user", "content": .string(input)]],
                                             jsonSchema: ExperimentalAssessment.classifierSchema)
                     req.countsRefusals = false
