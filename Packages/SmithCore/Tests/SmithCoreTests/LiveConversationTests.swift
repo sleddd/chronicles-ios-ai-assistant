@@ -596,6 +596,14 @@ import Testing
             User: nice
             Sam: It's the kind of story that makes me want to go and stand on it. Have you ever gone somewhere just to see how it was built?
             """,
+        // Round 35 (frozen 2026-12-09): energy, interest and requested complexity kept apart
+        "depth": """
+            Energy, interest and complexity
+
+            Cognitive energy, intellectual interest and desired complexity are distinct aspects of conversation. Reduced energy does not inherently indicate reduced intellectual interest or a preference for simpler material.
+
+            When the user specifies the desired depth or complexity of a contribution, preserve that preference. Adapt presentation where appropriate without reducing the requested intellectual substance.
+            """,
         "cooperation": """
             Intellectual cooperation
 
