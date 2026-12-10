@@ -120,7 +120,7 @@ struct CompanionGuidanceTests {
     }
 
     /// The chosen persona card comes first, then the identity line; spoken replies add what the voice can do.
-    @Test(arguments: CompanionPersona.allCases)
+    @Test(.enabled(if: SmithContext.personaCardSent, "The persona card is off"), arguments: CompanionPersona.allCases)
     func personaCardComesFirst(_ persona: CompanionPersona) throws {
         var ctx = Self.context(CompanionGuidance.candidate(.openAI, companion: "Sam", user: "Atlas"))
         ctx.persona = persona
@@ -131,6 +131,17 @@ struct CompanionGuidanceTests {
         #expect(!text.contains(PersonaPrompt.plainSpeech))
         ctx.expressiveVoice = false
         #expect(ctx.stableBlocks(spoken: true).map(\.text).joined().contains(PersonaPrompt.plainSpeech))
+    }
+
+    @Test(.enabled(if: !SmithContext.personaCardSent))
+    func noPersonaCardWhenOff() {
+        for persona in CompanionPersona.allCases {
+            var ctx = Self.context(CompanionGuidance.candidate(.openAI, companion: "Sam", user: "Atlas"))
+            ctx.persona = persona
+            let text = Self.system(ctx)
+            #expect(text.hasPrefix(ctx.identity + "\n\nConversation"))
+            #expect(!text.contains(persona.card.prompt(companionName: "Sam")))
+        }
     }
 
     @Test func providersMapToTheirResearchedProfiles() {
