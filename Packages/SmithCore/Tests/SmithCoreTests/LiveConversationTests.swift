@@ -787,12 +787,12 @@ import Testing
                     let started = Date()
                     // SMITH_LIVE_CLASSIFIER=v2: the guidance on the developing interaction, six exchanges of context
                     let version = env["SMITH_LIVE_CLASSIFIER"]
-                    let v2 = version == "v2" || version == "v3" || version == "v4" || version == "v5" || version == "v6"
+                    let v2 = version == "v2" || version == "v3" || version == "v4" || version == "v5" || version == "v6" || version == "v7"
                     let input = version == "v6" ? ExperimentalAssessment.classifierV6Input(messages, energy: sentState?.energy)
                         : v2 ? ExperimentalAssessment.classifierV2Input(messages)
                         : "The companion's last message: \(lastSam.isEmpty ? "(none yet)" : lastSam)\n\nThe user's latest message: \(said)"
                     var req = ClaudeRequest(model: model, maxTokens: 300, effort: "low",
-                                            system: [SystemBlock(version == "v6" ? ExperimentalAssessment.classifierV6 : version == "v5" ? ExperimentalAssessment.classifierV5 : version == "v4" ? ExperimentalAssessment.classifierV4 : version == "v3" ? ExperimentalAssessment.classifierV3 : v2 ? ExperimentalAssessment.classifierV2 : ExperimentalAssessment.classifier)],
+                                            system: [SystemBlock(version == "v7" ? ExperimentalAssessment.classifierV7 : version == "v6" ? ExperimentalAssessment.classifierV6 : version == "v5" ? ExperimentalAssessment.classifierV5 : version == "v4" ? ExperimentalAssessment.classifierV4 : version == "v3" ? ExperimentalAssessment.classifierV3 : v2 ? ExperimentalAssessment.classifierV2 : ExperimentalAssessment.classifier)],
                                             messages: [["role": "user", "content": .string(input)]],
                                             jsonSchema: ExperimentalAssessment.classifierSchema)
                     req.countsRefusals = false
