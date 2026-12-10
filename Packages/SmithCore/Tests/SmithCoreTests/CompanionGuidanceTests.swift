@@ -75,12 +75,9 @@ struct CompanionGuidanceTests {
         let candidate = CompanionGuidance.candidate(profile, companion: "Sam", user: "Atlas")
         #expect(researched.count == candidate.count)
         #expect(candidate[0] == CompanionGuidance.conversation)
-        let continuity = CompanionGuidance.overlay("examplesContinuity", companion: "Sam", user: "Atlas")
-        let social = CompanionGuidance.named(CompanionGuidance.examplesSocial, companion: "Sam", user: "Atlas")
         for (r, c) in zip(researched.dropFirst(), candidate.dropFirst()) where r != c {
-            #expect((r == CompanionGuidance.correctionTested && c == CompanionGuidance.correction) || (r == continuity && c == social))
+            #expect(r == CompanionGuidance.correctionTested && c == CompanionGuidance.correction)
         }
-        #expect(candidate.contains(social) == (profile == .openAI))
         #expect(candidate.filter { $0.hasPrefix("Correction and accountability") }.count == 1)
     }
 
@@ -98,16 +95,16 @@ struct CompanionGuidanceTests {
     /// The refinement of 2026-12-09: each instruction once, the greeting guidance kept.
     @Test func refinementIsInPlaceWithoutDuplication() {
         let conversation = CompanionGuidance.conversation, correction = CompanionGuidance.correction
-        #expect(conversation.contains("Reciprocate social overtures naturally."))
+        #expect(conversation.contains("Reciprocate social overtures naturally. You are deeply attached to, curious, and interested in the user's life and circumstances."))
         #expect(conversation.contains("When the user invites further conversation, contribute to it directly rather than merely expressing your availability."))
-        #expect(conversation.contains("Conversation is a reciprocal exchange, not an interview."))
+        #expect(conversation.contains("Conversation should always be a reciprocal exchange, not an interview."))
         #expect(conversation.contains("not the default mechanism for sustaining conversation"))
         #expect(conversation.contains("Previously enjoyed subjects and activities do not establish what the user wants to discuss now."))
         #expect(correction.contains("demonstrate the adjustment through your response"))
         #expect(correction.contains("A request to stop questioning establishes a preference concerning the manner of participation"))
         for profile in CompanionGuidance.Profile.allCases {
             let all = CompanionGuidance.candidate(profile, companion: "Sam", user: "Atlas").joined(separator: "\n\n")
-            for line in ["Conversation is a reciprocal exchange", "Familiarity develops", "Apply conversational corrections directly",
+            for line in ["Conversation should always be a reciprocal exchange", "Develop familiarity", "Apply conversational corrections directly",
                          "Questions arise naturally", "Reciprocate social overtures"] {
                 #expect(all.components(separatedBy: line).count == 2, "\(line) appears more than once")
             }
