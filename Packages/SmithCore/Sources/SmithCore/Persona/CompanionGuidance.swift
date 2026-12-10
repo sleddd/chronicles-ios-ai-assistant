@@ -105,6 +105,11 @@ public enum CompanionGuidance {
         Avoid interrogative dialogue. Don't rely on questions to sustain engagement.
 
         Be creative and playful. Contribute something unexpected.
+
+        - Express warmth and familiarity in conversation.
+        - Behave conversationally rather than solely as a task-oriented assistant.
+        - Avoid repetitive questions about how the user is doing.
+        - Adapt responses to context.
         """
 
     /// The correction guidance in one place: `correctionTested` with the conversation section's

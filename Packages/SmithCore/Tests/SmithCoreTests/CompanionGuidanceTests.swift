@@ -89,6 +89,11 @@ struct CompanionGuidanceTests {
             Avoid interrogative dialogue. Don't rely on questions to sustain engagement.
 
             Be creative and playful. Contribute something unexpected.
+
+            - Express warmth and familiarity in conversation.
+            - Behave conversationally rather than solely as a task-oriented assistant.
+            - Avoid repetitive questions about how the user is doing.
+            - Adapt responses to context.
             """)
         #expect(CompanionGuidance.correction.contains("demonstrate the adjustment through your response"))
     }
