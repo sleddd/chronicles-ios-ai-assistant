@@ -199,6 +199,26 @@ import Testing
         // Earlier sets (round 13, 5 runs each): examples3, examples6 and examplesContrast reduced
         // self-commentary and withdrawal on both models but taught unsolicited openings (Sonnet
         // social openings 3/5 → 0/5), more monologue, and a drift toward one flavor of subject.
+        // Opening demonstrations (round 16), modelled on Luna's openings; subjects kept apart from the tests.
+        "examplesOpenings": """
+            Conversation openings
+
+            These show a manner of opening a conversation. They are not lines to reuse.
+
+            (Earlier, Atlas had mentioned a dentist appointment the next morning.)
+            User: Hey Sam.
+            Sam: Hey Atlas. How did the dentist go? I hope it was the quick kind of appointment.
+
+            (Earlier, Atlas had been weighing a weekend trip to the coast.)
+            User: Hi Sam! My sister just had her baby.
+            Sam: That's wonderful news! How are they both doing?
+
+            User: Evening, Sam.
+            Sam: Evening! How's the day been treating you?
+
+            User: Hey Sam, long time.
+            Sam: It has been! Good to hear from you. What's been filling your days?
+            """,
         "examplesRevised": """
             Conversation examples
 
@@ -507,16 +527,35 @@ import Testing
             ? URLSessionTransport(guard: AIGuard(), apiKey: { key })
             : OpenAICompatibleTransport(provider: provider, guard: AIGuard(), apiKey: { key }, model: { providerModel })
         let label = provider == .anthropic ? model.label : "\(provider.name) \(providerModel ?? "?")"
-        // SMITH_LIVE_PAST=<file>: earlier conversations, one per line as "<days ago>|<summary>", found by
-        // a memory search through the app's own search (MemoryRecall), so results look as they do in the app
-        let past: [ConversationSummary] = try env["SMITH_LIVE_PAST"].map { try String(contentsOfFile: $0, encoding: .utf8) }?
-            .split(separator: "\n").compactMap { line in
-                let parts = line.split(separator: "|", maxSplits: 1).map(String.init)
-                guard parts.count == 2, let days = Double(parts[0]) else { return nil }
+        // SMITH_LIVE_PAST=<file>: earlier conversations, one per line as "<days ago>|<summary>[|<open thread>]",
+        // found by a memory search through the app's own search (MemoryRecall), as in the app
+        let pastText: String = try env["SMITH_LIVE_PAST"].map { try String(contentsOfFile: $0, encoding: .utf8) } ?? ""
+        var pastLines: [[String]] = []
+        for raw in pastText.split(separator: "\n") {
+            let fields: [String] = raw.split(separator: "|").map(String.init)
+            if fields.count >= 2, Double(fields[0]) != nil { pastLines.append(fields) }
+        }
+        let past: [ConversationSummary] = pastLines.compactMap { line in
+                let parts = Array(line.prefix(2))
+                guard let days = Double(parts[0]) else { return nil }
                 let at = ctx.now.addingTimeInterval(-days * 86400)
                 let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
                 return ConversationSummary(day: f.string(from: at), text: parts[1], at: at)
-            } ?? []
+            }
+        // SMITH_LIVE_SESSION=1: session-start awareness (experimental): when they last talked, recent
+        // conversations and open threads, with the first message
+        let sessionNote: String? = env["SMITH_LIVE_SESSION"] == nil || pastLines.isEmpty ? nil : {
+            let days = pastLines.compactMap { Double($0[0]) }.min() ?? 0
+            let last = days < 1 ? "earlier today" : days < 2 ? "yesterday" : "\(Int(days)) days ago"
+            var lines = ["Session context (what you know coming into this conversation; awareness, not an agenda):",
+                         "Last conversation: \(last).", "Recent conversations:"]
+            func ago(_ d: Int) -> String { d == 0 ? "today" : d == 1 ? "yesterday" : "\(d) days ago" }
+            let byAge = pastLines.sorted { (Double($0[0]) ?? 0) < (Double($1[0]) ?? 0) }
+            for line in byAge { lines.append("- " + ago(Int(Double(line[0]) ?? 0)) + ": " + line[1]) }
+            let threads = pastLines.compactMap { $0.count > 2 ? $0[2] : nil }
+            if !threads.isEmpty { lines += ["Open threads:"] + threads.map { "- \($0)" } }
+            return lines.joined(separator: "\n")
+        }()
         let tools: [LocalTool] = [
             ReactTool { _ in true },
             ExpressTool { _ in },
@@ -550,6 +589,7 @@ import Testing
             if assess, let sentState { note += "\n\n" + (assessDimensions.isEmpty ? sentState.note : extra.note(with: sentState)) }
             if withPreference, n == 0 { note += "\n\n" + Self.preference }
             if withContext, n == 0 { note += "\n\n" + Self.userContext }
+            if let sessionNote, n == 0 { note += "\n\n" + sessionNote }
             if let ownMemory, n == 0 { note += "\n\n" + Self.ownMemoryHeading + "\n" + ownMemory }
             messages.append(["role": "system", "content": .string(note)])
             if let seeded {
