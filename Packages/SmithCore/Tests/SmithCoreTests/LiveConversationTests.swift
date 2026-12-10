@@ -634,6 +634,11 @@ import Testing
         // SMITH_LIVE_SELECT=classifier|oracle: one relevant demonstration with the message, chosen by a
         // separate current-turn classification, or by the script (oracle)
         let select = env["SMITH_LIVE_SELECT"]
+        // SMITH_LIVE_PLAN=separate|oracle|classified|selective: the direction for each reply decided by a
+        // separate call first, supplied by the script (oracle, from the line's ## category), or found by
+        // classifying the moment and mapping it to a fixed direction: for every kind (classified) or only
+        // where the model is weak (selective)
+        let plan = env["SMITH_LIVE_PLAN"]
         var lastSam = ""
         if let ownMemory {
             out += "Own memory sent: in the app's note with the first message (to OpenAI: a developer message right after it; to Anthropic: a system-role message), and kept in the history for every later turn. Exactly:\n\n```\n\(Self.ownMemoryHeading)\n\(ownMemory)\n```\n\n"
@@ -652,6 +657,35 @@ import Testing
             if let sessionNote, n == 0 { note += "\n\n" + sessionNote }
             if let ownMemory, n == 0 { note += "\n\n" + Self.ownMemoryHeading + "\n" + ownMemory }
             if seeded == nil, assess, assessReminder { note += "\n\n" + ConversationState.reminder }
+            var planLog: String?
+            if seeded == nil, let plan {
+                var approach = plan == "oracle" ? oracle.flatMap { ExperimentalAssessment.oracleApproaches[$0] } : nil
+                var took = ""
+                if plan == "classified" || plan == "selective" {
+                    let started = Date()
+                    var req = ClaudeRequest(model: model, maxTokens: 300, effort: "low", system: [SystemBlock(ExperimentalAssessment.classifier)],
+                                            messages: [["role": "user", "content": .string("The companion's last message: \(lastSam.isEmpty ? "(none yet)" : lastSam)\n\nThe user's latest message: \(said)")]],
+                                            jsonSchema: ExperimentalAssessment.classifierSchema)
+                    req.countsRefusals = false
+                    let answer = try await ChatRunner(transport: transport, tools: []).complete(req)
+                    let category = (try? JSONValue.parse(Data(answer.utf8)))?["demonstration_category"]?.string ?? "none"
+                    approach = (plan == "selective" ? ExperimentalAssessment.selectiveDirections : ExperimentalAssessment.fullDirections)[category]
+                    took = " [\(category)] (classified in \(Int(Date().timeIntervalSince(started) * 1000)) ms)"
+                }
+                if plan == "separate" {
+                    let started = Date()
+                    let recent = WrapUp.transcript(Array(messages.filter { $0["role"]?.string != "system" }.suffix(7)), name: "Sam")
+                    var req = ClaudeRequest(model: model, maxTokens: 400, effort: "low", system: [SystemBlock(ExperimentalAssessment.planner)],
+                                            messages: [["role": "user", "content": .string("The recent conversation (\"Them\" is the user):\n" + recent)]],
+                                            jsonSchema: ExperimentalAssessment.plannerSchema)
+                    req.countsRefusals = false
+                    let answer = try await ChatRunner(transport: transport, tools: []).complete(req)
+                    approach = (try? JSONValue.parse(Data(answer.utf8)))?["approach"]?.string
+                    took = " (decided in \(Int(Date().timeIntervalSince(started) * 1000)) ms)"
+                }
+                if let approach { note += "\n\n" + ExperimentalAssessment.directionNote(approach) }
+                planLog = (approach ?? "none") + took
+            }
             if seeded == nil, let select {
                 var category = oracle ?? "none"
                 var took = ""
@@ -710,6 +744,7 @@ import Testing
             if shown != result.text { out += "**As shown (filtered):** \(shown)\n\n" }
             if let memoryCheck { out += "- Own memory: \(memoryCheck)\n" }
             if let demoLog { out += "- Demonstration: \(demoLog)\n" }
+            if let planLog { out += "- Direction: \(planLog)\n" }
             lastSam = result.text
             out += "- Questions in reply: \(result.text.filter { $0 == "?" }.count)\n"
             out += "- Assessment written: \(result.conversationState ?? "NONE")\n"

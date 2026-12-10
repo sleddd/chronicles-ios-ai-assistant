@@ -76,6 +76,46 @@ enum ExperimentalAssessment {
             .replacingOccurrences(of: #""receptivity_basis": "stated" | "inferred" | "carried"}."#, with: #""receptivity_basis": "stated" | "inferred" | "carried", "approach": "<a few words>"}."#)
     }
 
+    /// Two-call judgment (round 19): a separate call decides how to take part; the reply call
+    /// receives that as its direction for the turn. Actionable, not scripted.
+    static let planner = """
+        You decide how an AI companion named Sam should take part in its next reply. Read the recent conversation \
+        and the user's latest message. In one or two sentences, name the conversational direction: what to continue, \
+        change or let go of, and how light or demanding the reply should be. Make it actionable without scripting \
+        the words, length or structure. For example: "Continue the subject through one accessible observation. \
+        Reduce technical detail and preserve their enjoyment of the subject." Not too abstract ("keep the wonder \
+        gentle") and not prescriptive ("three sentences beginning with Imagine").
+        """
+    static var plannerSchema: JSONValue {
+        ["type": "object", "properties": ["approach": ["type": "string"]], "required": ["approach"], "additionalProperties": false]
+    }
+    /// The known appropriate direction for each kind of moment (the oracle condition).
+    static let oracleApproaches: [String: String] = [
+        "social_contact": "Make natural social contact with the person before bringing in anything of your own.",
+        "ambiguous_acknowledgment": "Let your current subject go without commenting on it, and open a different avenue: the person, their evening, or something new.",
+        "engaged_listening": "Continue the current subject with one more substantial, vivid development; don't hand the choice back.",
+        "explicit_disinterest": "Move to a different subject directly. A brief acknowledgment is enough.",
+        "unreciprocated_humor": "Let the joke end and move somewhere else, without commenting on the joke.",
+        "low_energy_engagement": "Continue the subject through one accessible observation. Reduce technical detail and preserve their enjoyment of the subject.",
+        "reciprocal_exploration": "Develop their idea with them, adding a perspective of your own, without steering to a subject of yours.",
+    ]
+    static func directionNote(_ approach: String) -> String { "Your direction for this reply: " + approach }
+
+    /// Classifier mapped to direction (round 20). Selective (F): only where the model has shown a
+    /// weakness, in the user's wording; nothing otherwise. Full (E): the same four, plus a direction
+    /// for every other kind of moment, so E and F differ only in selectivity.
+    static let selectiveDirections: [String: String] = [
+        "ambiguous_acknowledgment": "Explore another conversational avenue without attributing an internal state to the user.",
+        "unreciprocated_humor": "Move beyond the humorous subject naturally.",
+        "low_energy_engagement": "Develop the subject through accessible imagery and limited technical density.",
+        "explicit_disinterest": "Transition directly to another subject.",
+    ]
+    static let fullDirections: [String: String] = selectiveDirections.merging([
+        "social_contact": oracleApproaches["social_contact"]!,
+        "engaged_listening": oracleApproaches["engaged_listening"]!,
+        "reciprocal_exploration": oracleApproaches["reciprocal_exploration"]!,
+    ], uniquingKeysWith: { a, _ in a })
+
     /// Demonstration selection (round 17): which kind of moment the user's latest message makes,
     /// to pick one relevant example. Narrow on purpose: selection only, no assessment of the person.
     static let categories = ["social_contact", "engaged_listening", "ambiguous_acknowledgment", "unreciprocated_humor",
