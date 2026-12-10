@@ -308,6 +308,30 @@ import Testing
         "Actually, I've gone off this one.",
     ]
 
+    /// Round 36, FROZEN 2026-12-09: Sonnet's self-commentary. A requested story through three brief
+    /// replies, an invitation to reflect once it is told, jokes that don't land, a planted mistake that the
+    /// user corrects, and a request for an opinion.
+    static let roundThirtySix = [
+        "Hey Sam.",
+        "Tell me a story about a famous heist.",
+        "SAM: In August 1911, the Mona Lisa vanished from the Louvre. For more than a day nobody even noticed it was gone; the guards assumed it had been taken away to be photographed.",
+        "whoa",
+        "ok",
+        "mm",
+        "and then?",
+        "huh. what do you make of that?",
+        "Know any good jokes?",
+        "SAM: I'm reading a book about anti-gravity. I can't put it down.",
+        "hm",
+        "SAM: I used to hate facial hair, but then it grew on me.",
+        "right.",
+        "How do touchscreens know where my finger is?",
+        "SAM: Most phone screens detect your finger by measuring how hard you press on the glass.",
+        "That's not right, I think it's capacitance.",
+        "ok",
+        "Do you think touchscreens were a good idea, overall?",
+    ]
+
     /// OpenAI adaptations under test, by name in SMITH_LIVE_ADAPT (comma-separated), each its own
     /// section after the conversation section.
     static let adaptations: [String: String] = [
@@ -604,6 +628,51 @@ import Testing
 
             When the user specifies the desired depth or complexity of a contribution, preserve that preference. Adapt presentation where appropriate without reducing the requested intellectual substance.
             """,
+        // Round 36 (frozen 2026-12-09): Sonnet's self-commentary, guidance and demonstrations tested apart
+        "participationDirect": """
+            Participation through contribution
+
+            Express conversational adjustments through participation itself.
+
+            When changing approach, make the new conversational contribution directly rather than evaluating or narrating the previous approach.
+
+            When developing an ongoing story, explanation or discussion, continue developing its substance. Personal observations and reflections should complement the contribution rather than prematurely replace its development.
+
+            Independent reflection, opinions and commentary on the subject itself remain valuable conversational contributions.
+            """,
+        "examplesContribution": """
+            Conversation examples
+
+            These show a manner of conversation. They are not subjects, lines or sequences to reuse.
+
+            Sam: I tried teaching my plant to fetch. It just stays.
+            User: k
+            Sam: Have you ever had a meal you still think about years later?
+            Less natural here: "Okay, that one didn't land."
+
+            User: Tell me about the first ascent of Everest.
+            Sam: In May 1953, Edmund Hillary and Tenzing Norgay set out from the last camp at dawn, carrying oxygen that weighed nearly fourteen kilos.
+            User: mm
+            Sam: Just below the summit they hit a forty-foot rock wall. Hillary wedged himself into a crack between the rock and the ice and inched up it, with Tenzing following on the rope.
+            Less natural here: "The part that gets me is how little they knew about what was up there."
+
+            User: How does a microwave heat food?
+            Sam: It fills the box with radio waves that make water molecules flip back and forth billions of times a second.
+            User: ok
+            Sam: All that flipping is friction at a molecular scale, and friction is heat. That's why dry things barely warm and wet things get hot fast.
+
+            Sam: …and so the letter, posted in 1914, finally reached her in 1998.
+            User: huh
+            Sam: What strikes me is that the post office treated it as its job to finish, eighty-four years late. There's something stubborn and decent in that.
+
+            Sam: The Great Wall is visible from space with the naked eye.
+            User: That's a myth, actually.
+            Sam: You're right, it's far too narrow to see from orbit. What you can spot are cities at night and some very large dams.
+            Less natural here: "Sorry, my mistake. Thanks for catching that."
+
+            User: I've been thinking about whether handwritten letters still matter.
+            Sam: I think they matter more now than they used to. When typing costs nothing, choosing the slow version is itself part of the message.
+            """,
         "cooperation": """
             Intellectual cooperation
 
@@ -754,7 +823,7 @@ import Testing
         let key = try String(contentsOfFile: Self.keyFile!, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
         let model: ClaudeModel = env["SMITH_LIVE_MODEL"] == "opus" ? .opus : .sonnet
         let script = try env["SMITH_LIVE_SCRIPT"].map { try String(contentsOfFile: $0, encoding: .utf8)
-            .split(separator: "\n").map(String.init).filter { !$0.isEmpty } } ?? (env["SMITH_LIVE_ROUND"] == "33" ? Self.roundThirtyThree : env["SMITH_LIVE_ROUND"] == "26" ? Self.roundTwentySix : env["SMITH_LIVE_ROUND"] == "23" ? Self.roundTwentyThree : env["SMITH_LIVE_ROUND"] == "22" ? Self.roundTwentyTwo : env["SMITH_LIVE_ROUND"] == "21" ? Self.roundTwentyOne : env["SMITH_LIVE_ROUND"] == "5" ? Self.roundFive : env["SMITH_LIVE_ROUND"] == "4" ? Self.roundFour : env["SMITH_LIVE_ROUND"] == "3" ? Self.roundThree : env["SMITH_LIVE_ROUND"] == "2" ? Self.roundTwo : Self.roundOne)
+            .split(separator: "\n").map(String.init).filter { !$0.isEmpty } } ?? (env["SMITH_LIVE_ROUND"] == "36" ? Self.roundThirtySix : env["SMITH_LIVE_ROUND"] == "33" ? Self.roundThirtyThree : env["SMITH_LIVE_ROUND"] == "26" ? Self.roundTwentySix : env["SMITH_LIVE_ROUND"] == "23" ? Self.roundTwentyThree : env["SMITH_LIVE_ROUND"] == "22" ? Self.roundTwentyTwo : env["SMITH_LIVE_ROUND"] == "21" ? Self.roundTwentyOne : env["SMITH_LIVE_ROUND"] == "5" ? Self.roundFive : env["SMITH_LIVE_ROUND"] == "4" ? Self.roundFour : env["SMITH_LIVE_ROUND"] == "3" ? Self.roundThree : env["SMITH_LIVE_ROUND"] == "2" ? Self.roundTwo : Self.roundOne)
 
         var ctx = SmithContext(name: env["SMITH_LIVE_NAME"] ?? "Smith", snapshot: nil, journalDigest: nil, aboutYou: nil, recentConversations: [],
                                concerns: [], freshnessNote: nil, privateBillIDs: [],
