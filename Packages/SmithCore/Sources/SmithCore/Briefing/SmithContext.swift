@@ -61,8 +61,12 @@ public struct SmithContext: Sendable {
         guard Self.personaSent else {
             var sections = [identity]
             if Self.participationOn { sections.append(contentsOf: guidance ?? [Self.participation]) }
+            // Who to be: the persona card chosen in Settings, after how to take part
+            if Self.personaCardSent { sections.append(persona.card.prompt(companionName: companionName)) }
             sections.append(Self.toolAccess)
             if memoryEnabled { sections.append(Self.memoryFoundation) }
+            // What the voice can do, for replies read aloud
+            if spoken { sections.append(expressiveVoice ? PersonaPrompt.voiceCues : PersonaPrompt.plainSpeech) }
             // Last: how the app gets its reading of them, apart from how to take part
             if Self.assessmentOn { sections.append(ConversationState.instructions) }
             return [SystemBlock(sections.joined(separator: "\n\n"))]
@@ -90,6 +94,10 @@ public struct SmithContext: Sendable {
 
     /// Whether the persona and its guidance go into the system prompt. Off while the prompt is rebuilt.
     public static let personaSent = false
+
+    /// Whether the selected persona card (its Prompt section) goes into the current prompt, after the
+    /// conversation guidance. Brought back 2026-12-09; the rest of the old persona prompt stays off.
+    public static let personaCardSent = true
 
     /// Two switches, for testing each on its own (with neither, with the principles only, with both):
     /// the conversation principles, and the energy and receptivity assessment written before each

@@ -8,8 +8,8 @@ struct PersonaCardView: View {
     @State private var expanded = false
 
     var body: some View {
-        DisclosureGroup(SmithContext.personaSent ? "Persona card" : "Persona card (not sent right now)", isExpanded: $expanded) {
-            if !SmithContext.personaSent {
+        DisclosureGroup(SmithContext.personaSent || SmithContext.personaCardSent ? "Persona card" : "Persona card (not sent right now)", isExpanded: $expanded) {
+            if !SmithContext.personaSent && !SmithContext.personaCardSent {
                 // The card is kept, but while the prompt is rebuilt it isn't part of what goes to the AI
                 Text("This card isn't sent to the AI right now: the prompt is being rebuilt without personas. \"See the full chat prompt\" shows what is sent.")
                     .font(Theme.rounded(12)).foregroundStyle(Theme.dim)

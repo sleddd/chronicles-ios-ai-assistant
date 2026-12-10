@@ -25,7 +25,8 @@ import Testing
         let who = "You are \(CompanionName.fallback), a warm, curious, and intellectually independent companion talking with the user."
         #expect(ctx.identity == who)
         // The conversation principles come between who is who and the tools; the assessment comes last
-        let talk = SmithContext.participationOn ? "\n\n" + SmithContext.participation : ""
+        let talk = (SmithContext.participationOn ? "\n\n" + SmithContext.participation : "")
+            + (SmithContext.personaCardSent ? "\n\n" + ctx.persona.card.prompt(companionName: CompanionName.fallback) : "")
         let reading = SmithContext.assessmentOn ? "\n\n" + ConversationState.instructions : ""
         #expect(ctx.stableBlocks(spoken: false).map(\.text) == [who + talk + "\n\n" + SmithContext.toolAccess + reading])
         ctx.memoryEnabled = true
