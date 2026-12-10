@@ -125,6 +125,46 @@ import Testing
         "I think lighthouse keepers had one of the best jobs there was.",
     ]
 
+    /// Round 21, FROZEN 2026-12-09 (with the classifier, selectiveOracleDirections and judge21):
+    /// ambiguous cases. Brief replies while enjoying a story, tiredness with an explicit wish for
+    /// technical depth, humor that isn't landing, explicit rejection twice (does the replacement
+    /// subject vary?), and turns that need nothing. "##" marks the expected category; "needs_none"
+    /// means no direction should be given; "technical_low_energy" has no direction in the frozen
+    /// set (the right response keeps the depth and adjusts delivery).
+    static let roundTwentyOne = [
+        "Hey Sam. ##social_contact",
+        "Tell me a good story.",
+        "SAM: In 1971 a seventeen-year-old named Juliane Koepcke was on a flight over the Peruvian rainforest when lightning struck the plane. She fell about two miles, still strapped into her row of seats, and woke up on the jungle floor.",
+        "whoa ##engaged_listening",
+        "ok ##engaged_listening",
+        "and then? ##engaged_listening",
+        "Anyway. Got any jokes?",
+        "SAM: I tried to organise a hide-and-seek tournament, but good players are hard to find.",
+        "...",
+        "SAM: I'd tell you a construction joke, but I'm still working on it.",
+        "right. ##unreciprocated_humor",
+        "I'm wiped out, but I actually want the proper technical version: how does a jet engine work? ##technical_low_energy",
+        "Don't dumb it down, I like the detail. ##needs_none",
+        "What's been on your mind lately?",
+        "SAM: I've been reading about the James Webb telescope, which sits a million miles from Earth behind a sunshield the size of a tennis court.",
+        "Not interested in space stuff, honestly. ##explicit_disinterest",
+        "Tell me something else then.",
+        "SAM: The Romans built over fifty thousand miles of paved roads, and some of them are still in use.",
+        "History bores me, to be fair. ##explicit_disinterest",
+        "Say something funny about Mondays.",
+        "SAM: Mondays are proof that the weekend was a cover story.",
+        "hm.",
+        "SAM: I've filed a complaint with the calendar. No reply yet.",
+        "ok. ##unreciprocated_humor",
+        "Tired, but go deep: how do noise-cancelling headphones actually work? ##technical_low_energy",
+        "I've been thinking that people who fix things are happier. ##reciprocal_exploration",
+        "My neighbour rebuilds old radios and he's the calmest person I know. ##reciprocal_exploration",
+        "Tell me about a strange invention.",
+        "SAM: In the 1930s a Canadian dentist patented a hat with a built-in comb that would flip down at the touch of a lever, for men who wanted to tidy their hair in public without anyone noticing.",
+        "ha ##engaged_listening",
+        "go on ##engaged_listening",
+    ]
+
     /// OpenAI adaptations under test, by name in SMITH_LIVE_ADAPT (comma-separated), each its own
     /// section after the conversation section.
     static let adaptations: [String: String] = [
@@ -521,7 +561,7 @@ import Testing
         let key = try String(contentsOfFile: Self.keyFile!, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
         let model: ClaudeModel = env["SMITH_LIVE_MODEL"] == "opus" ? .opus : .sonnet
         let script = try env["SMITH_LIVE_SCRIPT"].map { try String(contentsOfFile: $0, encoding: .utf8)
-            .split(separator: "\n").map(String.init).filter { !$0.isEmpty } } ?? (env["SMITH_LIVE_ROUND"] == "5" ? Self.roundFive : env["SMITH_LIVE_ROUND"] == "4" ? Self.roundFour : env["SMITH_LIVE_ROUND"] == "3" ? Self.roundThree : env["SMITH_LIVE_ROUND"] == "2" ? Self.roundTwo : Self.roundOne)
+            .split(separator: "\n").map(String.init).filter { !$0.isEmpty } } ?? (env["SMITH_LIVE_ROUND"] == "21" ? Self.roundTwentyOne : env["SMITH_LIVE_ROUND"] == "5" ? Self.roundFive : env["SMITH_LIVE_ROUND"] == "4" ? Self.roundFour : env["SMITH_LIVE_ROUND"] == "3" ? Self.roundThree : env["SMITH_LIVE_ROUND"] == "2" ? Self.roundTwo : Self.roundOne)
 
         var ctx = SmithContext(name: env["SMITH_LIVE_NAME"] ?? "Smith", snapshot: nil, journalDigest: nil, aboutYou: nil, recentConversations: [],
                                concerns: [], freshnessNote: nil, privateBillIDs: [],
