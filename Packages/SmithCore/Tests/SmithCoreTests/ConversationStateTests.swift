@@ -161,6 +161,63 @@ final class SentenceBox: @unchecked Sendable {
 }
 
 @Suite struct FilterRepairTests {
+    static let bare = #"{"energy":"moderate","energy_basis":"inferred","receptivity":"open","receptivity_basis":"inferred"}"#
+
+    @Test func aBareReadingAtTheStartIsTakenWhateverTheChunks() {
+        // What Luna wrote: the reading with no tags, the reply straight after it
+        let whole = Self.bare + "Fair—I still choose the printing press."
+        for cut in 1..<whole.count {
+            var f = StateBlockFilter()
+            let i = whole.index(whole.startIndex, offsetBy: cut)
+            let out = f.feed(String(whole[..<i])) + f.feed(String(whole[i...])) + f.flush()
+            #expect(out == "Fair—I still choose the printing press.", "cut at \(cut)")
+            #expect(f.captured == Self.bare)
+        }
+        var f = StateBlockFilter()
+        #expect(f.feed("  \n" + Self.bare + "\n\nHello.") + f.flush() == "Hello.")
+    }
+
+    @Test func taggedReadingsStillWork() {
+        var f = StateBlockFilter()
+        #expect(f.feed("<conversation_state>" + Self.bare + "</conversation_state> Hi.") + f.flush() == "Hi.")
+        #expect(f.captured == Self.bare)
+    }
+
+    @Test func jsonTheyAskedForIsTheReply() {
+        // Other keys, other values, or not at the start: the reply, untouched
+        let asked = [
+            #"{"energy":"moderate","receptivity":"open","date":"today"}"#,
+            #"{"energy":7,"receptivity":"open"}"#,
+            #"{"energy":"tired","receptivity":"open"}"#,
+            #"{"energy":"low"}"#,
+            #"{"mood":"fine"} and that's the file."#,
+        ]
+        for text in asked {
+            var f = StateBlockFilter()
+            #expect(f.feed(text) + f.flush() == text)
+            #expect(f.captured == nil)
+        }
+        var f = StateBlockFilter()
+        let later = "Here it is: " + Self.bare
+        #expect(f.feed(later) + f.flush() == later)
+        #expect(f.captured == nil)
+    }
+
+    @Test func aMalformedOrCutOffBareReadingIsNeverShown() {
+        var f = StateBlockFilter()
+        #expect(f.feed(#"{"energy":"low","energy_basis":"sta"#) + f.flush() == "")
+        // Cut off JSON that isn't the reading is still shown
+        var g = StateBlockFilter()
+        #expect(g.feed(#"{"name":"Atlas","#) + g.flush() == #"{"name":"Atlas","#)
+    }
+
+    @Test func theHistoryLosesABareReadingToo() {
+        let content: [JSONValue] = [["type": "text", "text": .string(Self.bare + "Fair enough.")]]
+        #expect(ChatRunner.withoutStateBlock(content).first?["text"]?.string == "Fair enough.")
+        let asked: [JSONValue] = [["type": "text", "text": #"{"energy":7,"receptivity":"open"}"#]]
+        #expect(ChatRunner.withoutStateBlock(asked) == asked)
+    }
+
     @Test func aMisspeltEndTagIsNeverShown() {
         for cut in [5, 30, 52, 60] {
             let whole = #"<conversation_state>{"energy":"low","energy_basis":"stated"}</conversation_t> Sounds like it."#

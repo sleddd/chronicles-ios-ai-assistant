@@ -360,7 +360,7 @@ public struct ChatRunner: Sendable {
     /// carries the state itself). A text block left empty goes: the API refuses empty ones.
     static func withoutStateBlock(_ content: [JSONValue]) -> [JSONValue] {
         content.compactMap { block in
-            guard block["type"]?.string == "text", let text = block["text"]?.string, text.contains(StateBlockFilter.open) else { return block }
+            guard block["type"]?.string == "text", let text = block["text"]?.string, text.contains(StateBlockFilter.open) || StateBlockFilter.startsWithAssessment(text) else { return block }
             let rest = StateBlockFilter.strip(text)
             guard !rest.isEmpty, case .object(var o) = block else { return nil }
             o["text"] = .string(rest)

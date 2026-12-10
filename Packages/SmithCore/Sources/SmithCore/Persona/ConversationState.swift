@@ -125,7 +125,14 @@ public struct ConversationState: Equatable, Sendable {
 /// Takes `<conversation_state>…</conversation_state>` out of streamed text, wherever it falls,
 /// and keeps what was inside. Text that might be the start of the tag is held until it's clear.
 /// What is inside a block is never passed on: a block whose end tag never comes ends with its
-/// JSON (the reply follows it), and one with no JSON end at all is dropped whole.
+/// JSON (the reply follows it), and one with no JSON end at all is dropped whole. A reading
+/// written with no tags at all is taken too, but only at the very start of the reply and only
+/// when it is exactly the assessment (its four keys, its values): other JSON is the reply.
+/// Only a reply that begins with "{" is held back, and only until its object is complete (or
+/// grows past `longest`); any other reply passes straight on.
+/// Known limit: JSON the person asks for that is exactly the assessment's schema, at the very
+/// start of the reply, can't be told apart from the reading and is taken out. Fixing that needs
+/// explicit output framing, not more matching.
 public struct StateBlockFilter: Sendable {
     static let open = "<conversation_state>"
     static let close = "</conversation_state>"
@@ -138,6 +145,8 @@ public struct StateBlockFilter: Sendable {
     private var inside = false
     /// Just after a block: the blank space before the reply is dropped, however it arrives.
     private var afterBlock = false
+    /// Nothing passed on yet: a bare reading can still be the first thing written.
+    private var atStart = true
     /// The last complete block's contents.
     public private(set) var captured: String?
 
@@ -188,6 +197,23 @@ public struct StateBlockFilter: Sendable {
                 if buffer.isEmpty { return out }
                 afterBlock = false
             }
+            // A reading written without its tags, as the very first thing
+            if atStart {
+                guard let first = buffer.first(where: { !$0.isWhitespace }) else { return out }
+                guard first == "{" else { atStart = false; continue }
+                guard let end = Self.endOfObject(buffer) else {
+                    if buffer.count > Self.longest { atStart = false; continue }
+                    return out   // still arriving
+                }
+                atStart = false
+                let object = buffer[..<end].trimmingCharacters(in: .whitespacesAndNewlines)
+                if Self.isAssessment(object) {
+                    captured = object
+                    buffer = String(buffer[end...])
+                    afterBlock = true
+                }
+                continue
+            }
             if let start = buffer.range(of: Self.open) {
                 out += buffer[..<start.lowerBound]
                 buffer = String(buffer[start.upperBound...])
@@ -209,8 +235,12 @@ public struct StateBlockFilter: Sendable {
     /// The end of a round: whatever is held is passed on. A block left open is taken as far as
     /// its JSON goes; what follows the JSON is the reply.
     public mutating func flush() -> String {
-        defer { buffer = ""; inside = false; afterBlock = false }
-        guard inside else { return buffer.replacingOccurrences(of: Self.close, with: "") }
+        defer { buffer = ""; inside = false; afterBlock = false; atStart = true }
+        guard inside else {
+            // A bare reading cut off before its end: never shown
+            if atStart, Self.looksLikeAssessment(buffer) { return "" }
+            return buffer.replacingOccurrences(of: Self.close, with: "")
+        }
         if let end = Self.endOfObject(buffer) {
             captured = String(buffer[..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
             return String(buffer[end...].drop(while: \.isWhitespace))
@@ -225,6 +255,37 @@ public struct StateBlockFilter: Sendable {
     public static func strip(_ text: String) -> String {
         var f = StateBlockFilter()
         return (f.feed(text) + f.flush()).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static let assessmentValues: [String: Set<String>] = [
+        "energy": ConversationState.energyLevels.union(["unknown"]),
+        "receptivity": ConversationState.receptivityLevels.union(["unknown"]),
+        "energy_basis": Set(["stated", "inferred", "carried"]),
+        "receptivity_basis": Set(["stated", "inferred", "carried"]),
+    ]
+
+    /// Exactly the assessment: only its keys, energy and receptivity both there, and every value one
+    /// it allows. JSON the person asked for (other keys, other values) is not.
+    static func isAssessment(_ json: String) -> Bool {
+        guard let o = (try? JSONValue.parse(Data(json.utf8)))?.object, o["energy"] != nil, o["receptivity"] != nil else { return false }
+        return o.allSatisfy { key, value in
+            guard let allowed = assessmentValues[key], let v = value.string?.trimmingCharacters(in: .whitespaces).lowercased() else { return false }
+            return allowed.contains(v)
+        }
+    }
+
+    /// An unfinished object that so far is only the assessment's keys and values.
+    static func looksLikeAssessment(_ s: String) -> Bool {
+        let text = s.drop(while: \.isWhitespace)
+        guard text.first == "{", text.contains("\"energy\"") || text.contains("\"receptivity\"") else { return false }
+        let keys = text.matches(of: /"([a-z_]+)"\s*:/).map { String($0.1) }
+        return keys.allSatisfy { assessmentValues[$0] != nil }
+    }
+
+    /// The text starts with a bare reading (for the history).
+    static func startsWithAssessment(_ text: String) -> Bool {
+        guard let end = endOfObject(text) else { return false }
+        return isAssessment(String(text.drop(while: \.isWhitespace)[..<end]))
     }
 
     /// How many characters at the end of `s` could be the start of either tag.
