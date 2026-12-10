@@ -284,6 +284,13 @@ final class SentenceBox: @unchecked Sendable {
         #expect(ExperimentalAssessment.demonstrationNote("none") == nil)
         #expect(ExperimentalAssessment.classifierV4.contains("take precedence over inferred conversational needs") && ExperimentalAssessment.classifierV4.contains("Requests for quiet, space or cessation of conversation belong in this category.") && ExperimentalAssessment.classifierV4.contains("Distinguish declining a subject from requesting quiet"))
         #expect(ExperimentalAssessment.revisedDirections["ambiguous_acknowledgment"]?.contains("evening") == false && ExperimentalAssessment.revisedDirections["low_energy_engagement"] == ExperimentalAssessment.selectiveOracleDirections["low_energy_engagement"])
+        #expect(ExperimentalAssessment.classifierV5.contains("Asking a question establishes a desired subject") && ExperimentalAssessment.classifierV5.contains("does not exclude this classification") && !ExperimentalAssessment.classifierV5.contains("take precedence over inferred conversational needs"))
+        // The prompts as the harness sends them, for classifier replays (SMITH_DUMP_CLASSIFIERS=<dir>)
+        if let dir = ProcessInfo.processInfo.environment["SMITH_DUMP_CLASSIFIERS"] {
+            for (n, t) in [("v3", ExperimentalAssessment.classifierV3), ("v4", ExperimentalAssessment.classifierV4), ("v5", ExperimentalAssessment.classifierV5)] {
+                try? t.write(toFile: dir + "/classifier-\(n).txt", atomically: true, encoding: .utf8)
+            }
+        }
         #expect(ExperimentalAssessment.simple.contains("containing only energy and receptivity.") && !ExperimentalAssessment.simple.contains("_basis"))
     }
 }

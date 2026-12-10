@@ -184,6 +184,14 @@ enum ExperimentalAssessment {
         return t
     }()
 
+    /// Classifier v5 (round 24), FROZEN 2026-12-09: v4 with the user's dimensional precedence rule
+    /// (a request settles only the aspect it addresses) and their revised low_energy_engagement.
+    static let classifierV5: String = classifierV4
+        .replacingOccurrences(of: "Explicit user requests concerning participation, continuation, quiet, space, closure, subject matter or level of detail take precedence over inferred conversational needs. The purpose of classification is to identify when the companion's current approach requires adjustment, not to override the user's expressed preferences.",
+                              with: "Explicit requests establish preferences within the aspects of conversation they address, including subject matter, participation, continuation, complexity and depth of delivery. A request concerning one aspect does not necessarily establish a preference concerning another. Asking a question establishes a desired subject but does not inherently establish the desired complexity, density or depth of the response. Preserve explicit preferences while considering other applicable conversational circumstances. Requests for quiet, space or cessation of conversation take precedence over conversational intervention.")
+        .replacingOccurrences(of: "low_energy_engagement: The user explicitly indicates reduced energy while expressing interest in continuing the subject, without requesting a particular level of complexity or detail. When the user explicitly requests depth, technical detail or comprehensive treatment, preserve that request and select no intervention.",
+                              with: "low_energy_engagement: The user explicitly indicates reduced energy while expressing interest in continuing, exploring or asking about a subject, without requesting a level of detail or complexity that conflicts with reduced cognitive demand. A question or request to continue establishes interest in the subject and does not exclude this classification. When the user explicitly requests technical depth, detailed explanation or comprehensive treatment, preserve that preference.")
+
     /// Revised directions (round 23): the two transition directions without example avenues; the
     /// fatigue and disinterest directions as before.
     static let revisedDirections: [String: String] = selectiveOracleDirections.merging([
