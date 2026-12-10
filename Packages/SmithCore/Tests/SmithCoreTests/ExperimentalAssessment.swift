@@ -110,6 +110,8 @@ enum ExperimentalAssessment {
         "low_energy_engagement": "Develop the subject through accessible imagery and limited technical density.",
         "explicit_disinterest": "Transition directly to another subject.",
     ]
+    /// Selective, with the oracle's exact wording for the four (round 20b): the reference directions.
+    static let selectiveOracleDirections: [String: String] = oracleApproaches.filter { selectiveDirections.keys.contains($0.key) }
     static let fullDirections: [String: String] = selectiveDirections.merging([
         "social_contact": oracleApproaches["social_contact"]!,
         "engaged_listening": oracleApproaches["engaged_listening"]!,

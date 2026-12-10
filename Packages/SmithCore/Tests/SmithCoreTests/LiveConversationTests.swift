@@ -661,7 +661,7 @@ import Testing
             if seeded == nil, let plan {
                 var approach = plan == "oracle" ? oracle.flatMap { ExperimentalAssessment.oracleApproaches[$0] } : nil
                 var took = ""
-                if plan == "classified" || plan == "selective" {
+                if plan == "classified" || plan == "selective" || plan == "selective-oracle" {
                     let started = Date()
                     var req = ClaudeRequest(model: model, maxTokens: 300, effort: "low", system: [SystemBlock(ExperimentalAssessment.classifier)],
                                             messages: [["role": "user", "content": .string("The companion's last message: \(lastSam.isEmpty ? "(none yet)" : lastSam)\n\nThe user's latest message: \(said)")]],
@@ -669,7 +669,9 @@ import Testing
                     req.countsRefusals = false
                     let answer = try await ChatRunner(transport: transport, tools: []).complete(req)
                     let category = (try? JSONValue.parse(Data(answer.utf8)))?["demonstration_category"]?.string ?? "none"
-                    approach = (plan == "selective" ? ExperimentalAssessment.selectiveDirections : ExperimentalAssessment.fullDirections)[category]
+                    approach = (plan == "selective" ? ExperimentalAssessment.selectiveDirections
+                                : plan == "selective-oracle" ? ExperimentalAssessment.selectiveOracleDirections
+                                : ExperimentalAssessment.fullDirections)[category]
                     took = " [\(category)] (classified in \(Int(Date().timeIntervalSince(started) * 1000)) ms)"
                 }
                 if plan == "separate" {
