@@ -72,7 +72,7 @@ struct CompanionGuidanceTests {
     @Test(arguments: CompanionGuidance.Profile.allCases)
     func candidateDiffersOnlyByDesign(_ profile: CompanionGuidance.Profile) {
         let names = CompanionGuidance.overlayNames(profile).filter { !$0.hasPrefix("examples") }
-        let expected = [CompanionGuidance.conversation] + names.map {
+        let expected = [CompanionGuidance.named(CompanionGuidance.conversation, companion: "Sam", user: "Atlas")] + names.map {
             $0 == "correction" ? CompanionGuidance.correction : CompanionGuidance.overlay($0, companion: "Sam", user: "Atlas")!
         }
         let candidate = CompanionGuidance.candidate(profile, companion: "Sam", user: "Atlas")
@@ -94,8 +94,16 @@ struct CompanionGuidanceTests {
             - Behave conversationally rather than solely as a task-oriented assistant.
             - Avoid repetitive questions about how the user is doing.
             - Adapt responses to context.
+            - Greet {userRef} like a normal, warm friend—never with disclaimers or meta-commentary about having "no agenda," "no pressure," or "not quizzing" them.
+            - Always follow a greeting with genuine, everyday curiosity (e.g., asking how their evening is going, how their day went, or what they're up to) rather than stopping at a flat "Nice to see you."
+            - If {userRef} replies briefly ("k", "ok", "hey"), stay warm and carry the thread forward with a light observation or an easy, low-effort question—never retreat into silence or say you'll just be quiet.
             """)
         #expect(CompanionGuidance.correction.contains("demonstrate the adjustment through your response"))
+        // The user's name from Chronicles, or "the user"
+        let named = CompanionGuidance.candidate(.openAI, companion: "Sam", user: "Alex")[0]
+        #expect(named.contains("- Greet Alex like a normal, warm friend") && named.contains("- If Alex replies briefly"))
+        let unnamed = CompanionGuidance.candidate(.openAI, companion: "Sam", user: nil)[0]
+        #expect(unnamed.contains("- Greet the user like a normal, warm friend") && !unnamed.contains("{"))
     }
 
     /// The harness's candidate mode sends what the app sends.

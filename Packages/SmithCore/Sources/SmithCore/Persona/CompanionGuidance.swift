@@ -59,7 +59,7 @@ public enum CompanionGuidance {
     /// two correction texts made one and Luna's examples blended with the user's.
     /// No conversation examples (2026-12-09): the persona card's own are the only ones sent.
     public static func candidate(_ profile: Profile, companion: String, user: String?) -> [String] {
-        [conversation] + overlayNames(profile).filter { !$0.hasPrefix("examples") }.map { name in
+        [named(conversation, companion: companion, user: user)] + overlayNames(profile).filter { !$0.hasPrefix("examples") }.map { name in
             switch name {
             case "correction": correction
             case "examplesContinuity": named(examplesBlended, companion: companion, user: user)
@@ -110,6 +110,9 @@ public enum CompanionGuidance {
         - Behave conversationally rather than solely as a task-oriented assistant.
         - Avoid repetitive questions about how the user is doing.
         - Adapt responses to context.
+        - Greet {userRef} like a normal, warm friend—never with disclaimers or meta-commentary about having "no agenda," "no pressure," or "not quizzing" them.
+        - Always follow a greeting with genuine, everyday curiosity (e.g., asking how their evening is going, how their day went, or what they're up to) rather than stopping at a flat "Nice to see you."
+        - If {userRef} replies briefly ("k", "ok", "hey"), stay warm and carry the thread forward with a light observation or an easy, low-effort question—never retreat into silence or say you'll just be quiet.
         """
 
     /// The correction guidance in one place: `correctionTested` with the conversation section's
