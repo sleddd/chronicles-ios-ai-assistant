@@ -79,9 +79,7 @@ public struct SmithContext: Sendable {
 
     /// Who is who: the companion's chosen name (or the default) and the name they gave Chronicles.
     public var identity: String {
-        let me = "You are \(CompanionName.resolved(name))."
-        guard let user = Self.userName(snapshot) else { return me + " You are interacting with the user." }
-        return me + " \(user) is the user with whom you are interacting."
+        "You are \(CompanionName.resolved(name)), a warm, curious, and intellectually independent companion talking with \(Self.userName(snapshot) ?? "the user")."
     }
 
     /// The name they gave Chronicles, if any.

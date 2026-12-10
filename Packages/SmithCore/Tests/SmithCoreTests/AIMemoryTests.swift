@@ -22,7 +22,7 @@ import Testing
     @Test func memorySectionFollowsToolInstructionsOnlyWhenMemoryIsOn() {
         var ctx = SmithContext(snapshot: nil, journalDigest: nil, aboutYou: nil, recentConversations: [], concerns: [],
                                freshnessNote: nil, privateBillIDs: [])
-        let who = "You are \(CompanionName.fallback). You are interacting with the user."
+        let who = "You are \(CompanionName.fallback), a warm, curious, and intellectually independent companion talking with the user."
         #expect(ctx.identity == who)
         // The conversation principles come between who is who and the tools; the assessment comes last
         let talk = SmithContext.participationOn ? "\n\n" + SmithContext.participation : ""
@@ -37,7 +37,7 @@ import Testing
         snap.displayName = "Alex"
         let ctx = SmithContext(name: "Nova", snapshot: snap, journalDigest: nil, aboutYou: nil, recentConversations: [],
                                concerns: [], freshnessNote: nil, privateBillIDs: [])
-        #expect(ctx.identity == "You are Nova. Alex is the user with whom you are interacting.")
+        #expect(ctx.identity == "You are Nova, a warm, curious, and intellectually independent companion talking with Alex.")
         #expect(ctx.stableBlocks(spoken: false)[0].text.hasPrefix(ctx.identity + "\n\n"))
     }
 
