@@ -822,24 +822,28 @@ import Testing
                     let started = Date()
                     // SMITH_LIVE_CLASSIFIER=v2: the guidance on the developing interaction, six exchanges of context
                     let version = env["SMITH_LIVE_CLASSIFIER"]
-                    let v2 = ["v2", "v3", "v4", "v5", "v6", "v7", "v7-noreading", "v7-frozen"].contains(version ?? "")
+                    let v2 = ["v2", "v3", "v4", "v5", "v6", "v7", "v7-noreading", "v7-frozen", "v7-continuity"].contains(version ?? "")
                     // v6 and v7 read the app's energy reading too (v7-noreading: without it)
                     // v7-frozen: the frozen architecture (stated energy only, two observations, policy gates)
-                    let frozen = version == "v7-frozen"
+                    // v7-continuity: round 32, the frozen architecture plus the continuity observation and gate
+                    let continuity = version == "v7-continuity"
+                    let frozen = version == "v7-frozen" || continuity
                     let input = frozen ? ExperimentalAssessment.classifierV6Input(messages, energy: ExperimentalAssessment.statedOnly(sentState?.energy))
                         : (version == "v6" || version == "v7") ? ExperimentalAssessment.classifierV6Input(messages, energy: sentState?.energy)
                         : v2 ? ExperimentalAssessment.classifierV2Input(messages)
                         : "The companion's last message: \(lastSam.isEmpty ? "(none yet)" : lastSam)\n\nThe user's latest message: \(said)"
                     var req = ClaudeRequest(model: model, maxTokens: 300, effort: "low",
-                                            system: [SystemBlock(frozen ? ExperimentalAssessment.classifierV7Observed : version == "v7" || version == "v7-noreading" ? ExperimentalAssessment.classifierV7 : version == "v6" ? ExperimentalAssessment.classifierV6 : version == "v5" ? ExperimentalAssessment.classifierV5 : version == "v4" ? ExperimentalAssessment.classifierV4 : version == "v3" ? ExperimentalAssessment.classifierV3 : v2 ? ExperimentalAssessment.classifierV2 : ExperimentalAssessment.classifier)],
+                                            system: [SystemBlock(continuity ? ExperimentalAssessment.classifierV7Continuity : frozen ? ExperimentalAssessment.classifierV7Observed : version == "v7" || version == "v7-noreading" ? ExperimentalAssessment.classifierV7 : version == "v6" ? ExperimentalAssessment.classifierV6 : version == "v5" ? ExperimentalAssessment.classifierV5 : version == "v4" ? ExperimentalAssessment.classifierV4 : version == "v3" ? ExperimentalAssessment.classifierV3 : v2 ? ExperimentalAssessment.classifierV2 : ExperimentalAssessment.classifier)],
                                             messages: [["role": "user", "content": .string(input)]],
-                                            jsonSchema: frozen ? ExperimentalAssessment.observedSchema : ExperimentalAssessment.classifierSchema)
+                                            jsonSchema: continuity ? ExperimentalAssessment.continuitySchema : frozen ? ExperimentalAssessment.observedSchema : ExperimentalAssessment.classifierSchema)
                     req.countsRefusals = false
                     // SMITH_LIVE_CLASSIFIER_EFFORT: the classifier's own effort (default low)
                     if let e = env["SMITH_LIVE_CLASSIFIER_EFFORT"] { req.effort = e }
                     // SMITH_LIVE_CLASSIFIER_MODEL=gpt-5.5: the judgment model, apart from the one that replies
+                    // SMITH_LIVE_CLASSIFIER_KEY_FILE: the OpenAI key for the judgment when the replies come from another provider
+                    let judgeKey = try env["SMITH_LIVE_CLASSIFIER_KEY_FILE"].map { try String(contentsOfFile: $0, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines) } ?? key
                     let judge: ClaudeTransport = env["SMITH_LIVE_CLASSIFIER_MODEL"].map { m in
-                        OpenAICompatibleTransport(provider: .openai, guard: AIGuard(), apiKey: { key }, model: { m }) } ?? transport
+                        OpenAICompatibleTransport(provider: .openai, guard: AIGuard(), apiKey: { judgeKey }, model: { m }) } ?? transport
                     let answer = try await ChatRunner(transport: judge, tools: []).complete(req)
                     let parsed = try? JSONValue.parse(Data(answer.utf8))
                     var category = parsed?["demonstration_category"]?.string ?? "none"
@@ -847,8 +851,10 @@ import Testing
                     if frozen {
                         let delivery = parsed?["explicit_delivery_preference"]?.bool ?? false
                         let emotional = parsed?["emotionally_significant_context"]?.bool ?? false
-                        observed = " delivery:\(delivery) emotional:\(emotional)"
-                        category = ExperimentalAssessment.eligible(category: category, explicitDelivery: delivery, emotional: emotional) ?? "none"
+                        let continuing = parsed?["requested_continuation_in_progress"]?.bool ?? false
+                        observed = " delivery:\(delivery) emotional:\(emotional)" + (continuity ? " continuing:\(continuing)" : "")
+                        category = (continuity ? ExperimentalAssessment.eligible(category: category, explicitDelivery: delivery, emotional: emotional, continuing: continuing)
+                                    : ExperimentalAssessment.eligible(category: category, explicitDelivery: delivery, emotional: emotional)) ?? "none"
                     }
                     approach = (plan == "selective" ? ExperimentalAssessment.selectiveDirections
                                 : plan == "selective-oracle" ? ExperimentalAssessment.selectiveOracleDirections

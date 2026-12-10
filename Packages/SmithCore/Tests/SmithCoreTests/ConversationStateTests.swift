@@ -287,7 +287,7 @@ final class SentenceBox: @unchecked Sendable {
         #expect(ExperimentalAssessment.classifierV5.contains("Asking a question establishes a desired subject") && ExperimentalAssessment.classifierV5.contains("does not exclude this classification") && !ExperimentalAssessment.classifierV5.contains("take precedence over inferred conversational needs"))
         // The prompts as the harness sends them, for classifier replays (SMITH_DUMP_CLASSIFIERS=<dir>)
         if let dir = ProcessInfo.processInfo.environment["SMITH_DUMP_CLASSIFIERS"] {
-            for (n, t) in [("v3", ExperimentalAssessment.classifierV3), ("v4", ExperimentalAssessment.classifierV4), ("v5", ExperimentalAssessment.classifierV5), ("v6", ExperimentalAssessment.classifierV6), ("v7", ExperimentalAssessment.classifierV7)] {
+            for (n, t) in [("v3", ExperimentalAssessment.classifierV3), ("v4", ExperimentalAssessment.classifierV4), ("v5", ExperimentalAssessment.classifierV5), ("v6", ExperimentalAssessment.classifierV6), ("v7", ExperimentalAssessment.classifierV7), ("v7-observed", ExperimentalAssessment.classifierV7Observed), ("v7-continuity", ExperimentalAssessment.classifierV7Continuity)] {
                 try? t.write(toFile: dir + "/classifier-\(n).txt", atomically: true, encoding: .utf8)
             }
         }
@@ -298,6 +298,10 @@ final class SentenceBox: @unchecked Sendable {
         #expect(ExperimentalAssessment.eligible(category: "low_energy_engagement", explicitDelivery: false, emotional: true) == nil)
         #expect(ExperimentalAssessment.eligible(category: "low_energy_engagement", explicitDelivery: false, emotional: false) == "low_energy_engagement")
         #expect(ExperimentalAssessment.eligible(category: "unreciprocated_humor", explicitDelivery: true, emotional: true) == "unreciprocated_humor")
+        #expect(ExperimentalAssessment.eligible(category: "ambiguous_acknowledgment", explicitDelivery: false, emotional: false, continuing: true) == nil)
+        #expect(ExperimentalAssessment.eligible(category: "explicit_disinterest", explicitDelivery: false, emotional: false, continuing: true) == "explicit_disinterest")
+        #expect(ExperimentalAssessment.eligible(category: "unreciprocated_humor", explicitDelivery: false, emotional: false, continuing: true) == "unreciprocated_humor")
+        #expect(ExperimentalAssessment.eligible(category: "low_energy_engagement", explicitDelivery: false, emotional: false, continuing: true) == "low_energy_engagement")
         #expect(ExperimentalAssessment.statedOnly(ConversationState.Reading(value: "low", source: .inferred)) == nil)
         #expect(ExperimentalAssessment.statedOnly(ConversationState.Reading(value: "low", source: .stated))?.value == "low")
         #expect(ExperimentalAssessment.classifierV7Observed.hasPrefix(ExperimentalAssessment.classifierV7))
