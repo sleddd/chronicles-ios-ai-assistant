@@ -783,7 +783,7 @@ final class SmithBrain {
             // Shown like subtitles: as its audio starts (at once when muted or if speech can't play)
             let show = { [weak self] in
                 guard let self, self.turns.last?.lineID == turnID, !state.withheld else { return }
-                if state.firstShown == nil { state.firstShown = Date() }
+                if state.firstShown == nil { state.firstShown = Date(); state.firstAudio = ContinuousClock.now }
                 if let id = reply.id, let i = self.lines.firstIndex(where: { $0.id == id }) { self.lines[i].text += " " + s }
                 else {
                     let line = ChatLine(who: .smith, text: s); reply.id = line.id; self.lines.append(line)
@@ -797,6 +797,7 @@ final class SmithBrain {
                     if let sent = reply.sent { self.lines[i].sent = sent }
                 }
             }
+            if state.speechRequested == nil { state.speechRequested = ContinuousClock.now }
             if speak && !muted { voice.speak(s, onStart: show) } else { show() }
         }
         let consumer = Task { @MainActor in
@@ -818,8 +819,22 @@ final class SmithBrain {
         do {
             // The gate on changing anything after reading the web lasts for the conversation:
             // it lifts when they themselves say yes
-            state.began = Date()
-            let result = try await runner.run(request, readTheWeb: webRead, personSaidYes: GoAhead.isYes(lastUser)) { sink.yield($0) }
+            state.began = Date(); state.started = ContinuousClock.now
+            if spoken { state.voiceEnded = voice.voiceLastHeard; state.transcriptReady = voice.transcriptReady }
+            let yes = GoAhead.isYes(lastUser)
+            let result: ChatTurnResult
+            // Attuned replies (experimental, OpenAI): the judgment runs beside a speculative reply
+            if store.settings.attunedReplies, let judge = APIKeys.judgmentTransport(store.settings) {
+                let recorded = AttunedTurn.Box()
+                result = try await AttunedTurn.run(runner: runner, request: request, judge: judge, energy: stateSent?.energy,
+                                                   readTheWeb: webRead, personSaidYes: yes, sink: sink) { recorded.value = $0 }
+                if let t = recorded.value {
+                    state.judgmentStarted = t.judgmentStarted; state.judgmentResolved = t.judgmentResolved
+                    state.selected = t.selected; state.judgment = t.judgment
+                }
+            } else {
+                result = try await runner.run(request, readTheWeb: webRead, personSaidYes: yes) { sink.yield($0) }
+            }
             webRead = result.readTheWeb
             sink.finish()
             await consumer.value
@@ -852,6 +867,7 @@ final class SmithBrain {
             if let shown = state.firstShown {
                 timing += "\nFirst words " + (speak && !muted ? "spoken" : "on screen") + ": \(Int(shown.timeIntervalSince(state.began) * 1000)) ms"
             }
+            timing += Self.timeline(state, spoken: speak && !muted)
             sent.parts.append(.init(title: "Timing", text: timing))
             reply.sent = sent
             if let id = reply.id, let i = lines.firstIndex(where: { $0.id == id }) { lines[i].sent = sent }
@@ -897,6 +913,29 @@ final class SmithBrain {
         var all: [String] = []; var withheld = false; var lookups: [(String, String)] = []
         /// When the request went out, and when the first words appeared (as their audio started, when spoken).
         var began = Date(); var firstShown: Date?
+        /// The turn's timeline on the monotonic clock: where the wait until Smith speaks goes.
+        var voiceEnded: ContinuousClock.Instant?, transcriptReady: ContinuousClock.Instant?
+        var started: ContinuousClock.Instant?, judgmentStarted: ContinuousClock.Instant?, judgmentResolved: ContinuousClock.Instant?
+        var selected: ContinuousClock.Instant?, speechRequested: ContinuousClock.Instant?, firstAudio: ContinuousClock.Instant?
+        var judgment: String?
+    }
+
+    /// Where the wait went, on the monotonic clock: from when they stopped speaking (or sent) to
+    /// Smith's first audio. Steps that didn't happen this turn are left out.
+    static func timeline(_ s: ReplyState, spoken: Bool) -> String {
+        guard let start = s.voiceEnded ?? s.started else { return "" }
+        func at(_ i: ContinuousClock.Instant?) -> String? {
+            i.map { let d = $0 - start; return "\(Int(d.components.seconds * 1000 + d.components.attoseconds / 1_000_000_000_000_000)) ms" }
+        }
+        var lines: [String] = ["", "Timeline (from " + (s.voiceEnded != nil ? "when you stopped speaking" : "sending") + "):"]
+        if s.voiceEnded != nil, let t = at(s.transcriptReady) { lines.append("Transcript ready: \(t)") }
+        if let t = at(s.started) { lines.append("Reply started: \(t)") }
+        if let t = at(s.judgmentStarted) { lines.append("Judgment started: \(t)") }
+        if let t = at(s.judgmentResolved) { lines.append("Judgment resolved: \(t)" + (s.judgment.map { " (\($0))" } ?? "")) }
+        if let t = at(s.selected) { lines.append("Reply chosen: \(t)") }
+        if let t = at(s.speechRequested) { lines.append((spoken ? "Speech requested" : "First sentence ready") + ": \(t)") }
+        if spoken, let t = at(s.firstAudio) { lines.append("First audio: \(t)") }
+        return lines.count > 2 ? lines.joined(separator: "\n") : ""
     }
 
     static func lookupTitle(_ tool: String) -> String {

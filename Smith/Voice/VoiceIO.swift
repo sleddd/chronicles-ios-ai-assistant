@@ -207,6 +207,10 @@ final class VoiceIO: NSObject {
     private var roomLevel: Float = 1
     /// When a voice (sound well above the room) last reached the microphone.
     private var lastVoice = Date.distantPast
+    /// When a voice was last heard, and when the transcript was handed over (monotonic clock):
+    /// the start of the wait until Smith speaks.
+    private(set) var voiceLastHeard: ContinuousClock.Instant?
+    private(set) var transcriptReady: ContinuousClock.Instant?
     /// When words last arrived from the recognizer (or listening began).
     private var lastWords = Date.distantPast
 
@@ -218,7 +222,7 @@ final class VoiceIO: NSObject {
         guard state == .listening else { return }
         if !hearing { hearing = true }
         roomLevel = min(lvl, roomLevel * 1.002 + 0.0001)
-        if lvl > max(0.1, roomLevel * 4) { lastVoice = Date() }
+        if lvl > max(0.1, roomLevel * 4) { lastVoice = Date(); voiceLastHeard = ContinuousClock.now }
     }
 
     /// A new recognition request, fed by the same microphone.
@@ -316,6 +320,7 @@ final class VoiceIO: NSObject {
         if let problem { permissionProblem = problem }
         let callback = onFinal
         onFinal = nil
+        transcriptReady = ContinuousClock.now
         callback?(text)
     }
 

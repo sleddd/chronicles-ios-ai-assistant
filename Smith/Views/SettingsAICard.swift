@@ -43,6 +43,12 @@ struct SettingsAICard: View {
                  size: 10, color: Theme.dim)
             if provider == .anthropic { claudeSettings }
             else if APIKeys.followed == nil { otherProviderSettings }
+            if provider == .openai {
+                Toggle("Attuned replies (experimental)", isOn: Binding(get: { s.attunedReplies }, set: { v in
+                    store.updateSettings { $0.attunedReplies = v } }))
+                Caption("A second model (\(Attunement.judgmentModel)) reads each moment beside the reply, and when \(s.name) is missing a cue (a joke that isn't landing, a subject that has run its course, you being tired), the reply is written again with a direction. It sees the last few exchanges only. Each reply's Timing shows where the time went.",
+                        size: 10, color: Theme.dim)
+            }
             Button(RequestLogStore.isOn ? "Request log (recording)" : "Request log") { showRequestLog = true }
                 .buttonStyle(.tap).foregroundStyle(Theme.violet)
             Caption("What \(s.name) sent to \(provider.name) and what came back, checked for your watch words.", size: 10, color: Theme.faint)

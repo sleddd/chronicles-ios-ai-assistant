@@ -15,6 +15,9 @@ struct SmithSettings: Codable, Equatable {
     /// Which AI writes Smith's replies; OpenAI and Gemini use the model chosen for each.
     var aiProvider: AIProvider = .anthropic
     var openAIModel = ""
+    /// Experimental, OpenAI only: a separate judgment model reads each moment beside the reply and,
+    /// when it calls for it, the reply is written with a direction (see `Attunement`). Off by default.
+    var attunedReplies = false
     var geminiModel = ""
     var smithVoiceID: String?
     var henryVoiceID: String?

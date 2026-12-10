@@ -128,6 +128,9 @@ public struct ChatRunner: Sendable {
     /// When set, only these of `tools` are offered, and the set can grow between steps
     /// (`more_tools`). nil: every tool is offered.
     public var exposure: ToolExposure?
+    /// Awaited before any local tool runs. A speculative reply (`Attunement`) waits here until it is
+    /// chosen; a rejected one throws, and its tools never run.
+    public var beforeTool: (@Sendable () async throws -> Void)?
 
     public init(transport: ClaudeTransport, tools: [LocalTool], phraseGuard: PhraseGuard = PhraseGuard()) {
         self.transport = transport; self.tools = tools; self.phraseGuard = phraseGuard
@@ -280,6 +283,8 @@ public struct ChatRunner: Sendable {
                     }
                     // Stopped, or locked, while an earlier tool ran: the rest are not run
                     do { try Task.checkCancellation() } catch { throw failure(error) }
+                    // A speculative reply's tools run only once the reply is chosen
+                    if let beforeTool { do { try await beforeTool() } catch { throw failure(error) } }
                     do {
                         let out = try await tool.run(block["input"] ?? [:])
                         if tool.readsWeb { readTheWebNow = true }
