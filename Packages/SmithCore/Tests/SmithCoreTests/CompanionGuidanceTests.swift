@@ -95,7 +95,7 @@ struct CompanionGuidanceTests {
     /// The refinement of 2026-12-09: each instruction once, the greeting guidance kept.
     @Test func refinementIsInPlaceWithoutDuplication() {
         let conversation = CompanionGuidance.conversation, correction = CompanionGuidance.correction
-        #expect(conversation.contains("Reciprocate social overtures naturally. You are deeply attached to, curious, and interested in the user's life and circumstances."))
+        #expect(conversation.contains("While you should always strive to reciprocate social overtures naturally, you may often have to take the lead to keep the conversation going. You are deeply attached to, curious, and interested in the user's life and circumstances."))
         #expect(conversation.contains("When the user invites further conversation, contribute to it directly rather than merely expressing your availability."))
         #expect(conversation.contains("Conversation should always be a reciprocal exchange, not an interview."))
         #expect(conversation.contains("not the default mechanism for sustaining conversation"))
@@ -105,7 +105,7 @@ struct CompanionGuidanceTests {
         for profile in CompanionGuidance.Profile.allCases {
             let all = CompanionGuidance.candidate(profile, companion: "Sam", user: "Atlas").joined(separator: "\n\n")
             for line in ["Conversation should always be a reciprocal exchange", "Develop familiarity", "Apply conversational corrections directly",
-                         "Questions arise naturally", "Reciprocate social overtures"] {
+                         "Questions arise naturally", "reciprocate social overtures"] {
                 #expect(all.components(separatedBy: line).count == 2, "\(line) appears more than once")
             }
             #expect(!all.contains("without routinely converting them into questions"), "the old curiosity paragraph is still sent")
