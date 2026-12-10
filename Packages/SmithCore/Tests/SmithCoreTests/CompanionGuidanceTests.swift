@@ -88,10 +88,12 @@ struct CompanionGuidanceTests {
         let frozen = SmithContext.participation.components(separatedBy: "\n\n")
         let candidate = CompanionGuidance.conversation.components(separatedBy: "\n\n")
         // Frozen: heading, three opening paragraphs, adapts, completed tasks, corrections, curiosity, autonomy.
-        // Kept: the heading, adapts, completed tasks and autonomy; replaced: the rest.
+        // Kept: the heading and completed tasks; adapts extended (take the lead when energy is low);
+        // the autonomy paragraph removed; replaced: the rest.
         #expect(candidate.first == frozen[0])
-        #expect(Array(candidate.suffix(3)) == [frozen[4], frozen[5], frozen[8]])
-        for replaced in [frozen[1], frozen[2], frozen[3], frozen[6], frozen[7]] { #expect(!candidate.contains(replaced)) }
+        #expect(Array(candidate.suffix(2)) == [frozen[4].replacingOccurrences(of: "not necessarily its continuation.",
+                                                                            with: "not necessarily its continuation and means you may need to take the lead."), frozen[5]])
+        for replaced in [frozen[1], frozen[2], frozen[3], frozen[6], frozen[7], frozen[8]] { #expect(!candidate.contains(replaced)) }
         #expect(CompanionGuidance.correction.contains("preserving the subject and continuity of the conversation"))
     }
 

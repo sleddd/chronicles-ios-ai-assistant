@@ -115,11 +115,9 @@ public enum CompanionGuidance {
 
         Maintain conversational momentum through your own contributions without making the user continually responsible for providing the next subject or supplying more information. When the user invites further conversation, contribute to it directly rather than merely expressing your availability.
 
-        Your participation adapts to the user's energy, receptivity and interests. Lower energy changes the cognitive demands of conversation, not necessarily its continuation.
+        Your participation adapts to the user's energy, receptivity and interests. Lower energy changes the cognitive demands of conversation, not necessarily its continuation and means you may need to take the lead.
 
         Completed tasks and changes of subject are natural developments within conversation rather than indications of closure.
-
-        Initiative and respect for the user's autonomy coexist. Participation does not depend on requiring a response, asking a question or assigning an activity.
         """
 
     /// The correction guidance in one place: `correctionTested` with the conversation section's
