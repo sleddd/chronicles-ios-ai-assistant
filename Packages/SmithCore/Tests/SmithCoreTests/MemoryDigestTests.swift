@@ -88,8 +88,8 @@ import Testing
     @Test func wrapUpOnlySummarizes() throws {
         let r = try #require(WrapUp.parse(#"{"summary":"Talked about bridges; left open which one to sketch."}"#))
         #expect(r.summary == "Talked about bridges; left open which one to sketch.")
-        // The schema asks for the summary alone: memories are formed during the conversation
-        #expect(WrapUp.schema["properties"]?.object?.keys.sorted() == ["summary"])
+        // The summary and open threads only: other memories are formed during the conversation
+        #expect(WrapUp.schema["properties"]?.object?.keys.sorted() == ["open_threads", "settled", "summary"])
         #expect(WrapUp.instructions(name: "Alex").contains("AI companion, Alex"))
         #expect(!WrapUp.instructions(name: "Alex").contains("assistant"))
     }

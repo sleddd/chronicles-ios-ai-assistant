@@ -240,3 +240,71 @@ import Testing
         #expect(!description.contains("no quota"))
     }
 }
+
+@Suite struct SessionAwarenessTests {
+    static let now = ISO8601DateFormatter().date(from: "2026-12-09T18:00:00Z")!
+    static let utc = TimeZone(identifier: "UTC")!
+
+    @Test func wrapUpResolvesDatesWhenWrittenAndAsksForThreads() {
+        let text = WrapUp.instructions(name: "Sam", today: "2026-12-08")
+        #expect(text.contains("took place on Tuesday 8 December 2026"))
+        #expect(text.contains("leave it undated rather than guess"))
+        #expect(text.contains("not a task for Sam"))
+        #expect(!WrapUp.instructions(name: "Sam").contains("took place on"))
+    }
+
+    @Test func wrapUpParsesThreadsKeepingOnlyRealDates() {
+        let json = #"{"summary":"Talked about the interview on 9 December.","open_threads":[{"text":"Interview at a design studio","date":"2026-12-09"},{"text":"Whether to repaint the spare room green","date":"next week"},{"text":" ","date":null}],"settled":[{"id":"[ab12cd34]","status":"resolved"},{"id":"x","status":"forgotten"}]}"#
+        let r = WrapUp.parse(json)
+        #expect(r?.openThreads == [.init(text: "Interview at a design studio", day: "2026-12-09"), .init(text: "Whether to repaint the spare room green", day: nil)])
+        #expect(r?.settled == [.init(ref: "[ab12cd34]", status: .resolved)])
+        // An older reply (summary only) still parses
+        #expect(WrapUp.parse(#"{"summary":"Hi."}"#) == WrapUpResult(summary: "Hi."))
+    }
+
+    @Test func threadsAreSavedOnceAndSettledByID() {
+        var store = AboutYouStore()
+        let first = WrapUpResult(summary: "s", openThreads: [.init(text: "Job interview at a design studio", day: "2026-12-09")])
+        let saved = ConversationThreads.record(first, in: &store, open: [], at: Self.now)
+        #expect(saved.count == 1)
+        let thread = store.facts[0]
+        #expect(thread.metadata?.state == .unresolved && thread.allTags.contains("thread"))
+        #expect(thread.metadata?.occurredAt == ISO8601DateFormatter().date(from: "2026-12-09T00:00:00Z"))
+        // Said again in other words: not added twice
+        ConversationThreads.record(WrapUpResult(summary: "s", openThreads: [.init(text: "The job interview at the design studio")]), in: &store, open: [], at: Self.now)
+        #expect(store.facts.count == 1)
+        // Settled by its short id, only when it was offered
+        let open = ConversationThreads.current(store, now: Self.now)
+        ConversationThreads.record(WrapUpResult(summary: "s", settled: [.init(ref: AboutYouStore.shortID(thread), status: .resolved)]), in: &store, open: open, at: Self.now)
+        #expect(store.facts[0].metadata?.state == .historical)
+        #expect(ConversationThreads.current(store, now: Self.now).isEmpty)
+    }
+
+    @Test func pausedLearningSavesNoThreads() {
+        var store = AboutYouStore()
+        store.paused = true
+        ConversationThreads.record(WrapUpResult(summary: "s", openThreads: [.init(text: "Paint colour for the spare room")]), in: &store, open: [], at: Self.now)
+        #expect(store.facts.isEmpty)
+    }
+
+    @Test func threadsGoDormantButStayInMemory() {
+        var store = AboutYouStore()
+        let old = Self.now.addingTimeInterval(-30 * 86400)
+        ConversationThreads.record(WrapUpResult(summary: "s", openThreads: [.init(text: "Whether to learn the cello")]), in: &store, open: [], at: old)
+        ConversationThreads.record(WrapUpResult(summary: "s", openThreads: [.init(text: "A trip to the coast", day: "2026-11-01")]), in: &store, open: [], at: Self.now)
+        ConversationThreads.record(WrapUpResult(summary: "s", openThreads: [.init(text: "Job interview at a design studio", day: "2026-12-09")]), in: &store, open: [], at: Self.now)
+        #expect(store.facts.count == 3)
+        #expect(ConversationThreads.current(store, now: Self.now).map(\.text) == ["Job interview at a design studio"])
+        let opening = MemoryDigest.opening(store: store, conversations: [], now: Self.now)?.text ?? ""
+        #expect(opening.contains("Job interview") && !opening.contains("cello") && !opening.contains("coast"))
+    }
+
+    @Test func theOpeningSaysWhenTheyLastTalkedAndThatItIsNotAnAgenda() {
+        let yesterday = ConversationSummary(day: "2026-12-08", text: "Talked about the interview on 9 December.", at: Self.now.addingTimeInterval(-86400))
+        let text = MemoryDigest.opening(store: AboutYouStore(), conversations: [yesterday], now: Self.now, timeZone: Self.utc)?.text ?? ""
+        #expect(text.contains("Last conversation: yesterday."))
+        #expect(text.contains("It provides awareness, not an agenda."))
+        #expect(MemoryDigest.lastTalked([yesterday], now: Self.now.addingTimeInterval(20 * 86400), timeZone: Self.utc) == "3 weeks ago")
+        #expect(MemoryDigest.lastTalked([], now: Self.now, timeZone: Self.utc) == nil)
+    }
+}

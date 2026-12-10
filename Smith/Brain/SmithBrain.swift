@@ -1116,10 +1116,16 @@ final class SmithBrain {
         guard store.settings.memoryEnabled, chronicles.isUnlocked else { return }
         // (The per-turn notes are Smith's own, not part of what was said)
         let transcript = transcript.filter { $0["role"]?.string != "system" }
-        var result = await OnDeviceWrapUp.run(transcript: WrapUp.transcript(transcript, name: name), name: name)
+        // The day it took place (relative words become dates now, while they're right), and the
+        // threads open when it began, so it can settle them
+        let day = Day.key(for: began)
+        let openThreads = ConversationThreads.current(store.aboutYou)
+        // (The on-device model reads the end of a long conversation; the open threads go in front of that)
+        var result = await OnDeviceWrapUp.run(transcript: WrapUp.input(transcript: String(WrapUp.transcript(transcript, name: name).suffix(7000)), openThreads: openThreads),
+                                              name: name, today: day)
         if result == nil {
             let r = ChatRunner(transport: APIKeys.transport(store.settings), tools: [])
-            var req = WrapUp.request(for: transcript, model: store.settings.model, name: name)
+            var req = WrapUp.request(for: transcript, model: store.settings.model, name: name, today: day, openThreads: openThreads)
             // Smith's own errand: a summary the AI declines is never counted against them
             req.countsRefusals = false
             if let text = try? await r.complete(req) {
@@ -1140,6 +1146,12 @@ final class SmithBrain {
                 store.addConversation(s)
                 if !messages.isEmpty { summaryID = s.id }
             }
+        }
+        // What it left open, in AI Memory for the start of the next conversation; what it settled, closed
+        if !result.openThreads.isEmpty || !result.settled.isEmpty {
+            var about = store.aboutYou
+            ConversationThreads.record(result, in: &about, open: openThreads)
+            store.aboutYou = about
         }
         await maintainMemory()
         await refreshMemorySummary()

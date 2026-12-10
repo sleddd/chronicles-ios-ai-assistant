@@ -58,19 +58,45 @@ nonisolated struct OnDeviceJournalSummarizer: JournalSummarizer {
 }
 
 @Generable
+struct GeneratedThread {
+    @Guide(description: "Something left open that could naturally come up again")
+    var text: String
+    @Guide(description: "The date it concerns as yyyy-MM-dd, only if the conversation established one; otherwise empty")
+    var date: String
+}
+
+@Generable
+struct GeneratedSettled {
+    @Guide(description: "The id of an earlier open thread, as listed")
+    var id: String
+    @Guide(description: "resolved or superseded")
+    var status: String
+}
+
+@Generable
 struct GeneratedWrapUp {
     @Guide(description: "Two to four plain sentences: what was talked about, anything decided, and what was left open")
     var summary: String
+    @Guide(description: "Open threads the conversation leaves")
+    var openThreads: [GeneratedThread]
+    @Guide(description: "Earlier open threads this conversation settled")
+    var settled: [GeneratedSettled]
 }
 
 nonisolated enum OnDeviceWrapUp {
-    static func run(transcript: String, name: String = CompanionName.fallback) async -> WrapUpResult? {
+    static func run(transcript: String, name: String = CompanionName.fallback, today: String? = nil) async -> WrapUpResult? {
         guard OnDevice.isAvailable else { return nil }
-        let session = LanguageModelSession(instructions: WrapUp.instructions(name: name))
+        let session = LanguageModelSession(instructions: WrapUp.instructions(name: name, today: today))
         do {
-            let r = try await session.respond(to: String(transcript.suffix(8000)), generating: GeneratedWrapUp.self).content
+            let r = try await session.respond(to: String(transcript.suffix(9000)), generating: GeneratedWrapUp.self).content
             let summary = r.summary.trimmingCharacters(in: .whitespacesAndNewlines)
-            return summary.isEmpty ? nil : WrapUpResult(summary: summary)
+            guard !summary.isEmpty else { return nil }
+            let threads = r.openThreads.compactMap { t -> WrapUpResult.Thread? in
+                let text = t.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                return text.isEmpty ? nil : .init(text: text, day: Day.isReal(t.date) ? t.date : nil)
+            }
+            let settled = r.settled.compactMap { s in WrapUpResult.Settled.Status(rawValue: s.status).map { WrapUpResult.Settled(ref: s.id, status: $0) } }
+            return WrapUpResult(summary: summary, openThreads: threads, settled: settled)
         } catch {
             return nil
         }
