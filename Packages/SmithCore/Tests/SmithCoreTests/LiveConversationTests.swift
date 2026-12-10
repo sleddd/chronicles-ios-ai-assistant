@@ -463,7 +463,9 @@ import Testing
             .split(separator: "\n").map(String.init).filter { !$0.isEmpty } } ?? (env["SMITH_LIVE_ROUND"] == "5" ? Self.roundFive : env["SMITH_LIVE_ROUND"] == "4" ? Self.roundFour : env["SMITH_LIVE_ROUND"] == "3" ? Self.roundThree : env["SMITH_LIVE_ROUND"] == "2" ? Self.roundTwo : Self.roundOne)
 
         var ctx = SmithContext(name: env["SMITH_LIVE_NAME"] ?? "Smith", snapshot: nil, journalDigest: nil, aboutYou: nil, recentConversations: [],
-                               concerns: [], freshnessNote: nil, privateBillIDs: [])
+                               concerns: [], freshnessNote: nil, privateBillIDs: [],
+                               // SMITH_LIVE_NOW=2026-12-09T08:10:00-08:00: the clock Sam sees
+                               now: env["SMITH_LIVE_NOW"].flatMap { ISO8601DateFormatter().date(from: $0) } ?? Date())
         ctx.memoryEnabled = true
         // SMITH_LIVE_NO_ASSESSMENT=1: the same prompt without the assessment, and no reading sent
         let assess = SmithContext.assessmentOn && env["SMITH_LIVE_NO_ASSESSMENT"] == nil
@@ -505,10 +507,23 @@ import Testing
             ? URLSessionTransport(guard: AIGuard(), apiKey: { key })
             : OpenAICompatibleTransport(provider: provider, guard: AIGuard(), apiKey: { key }, model: { providerModel })
         let label = provider == .anthropic ? model.label : "\(provider.name) \(providerModel ?? "?")"
+        // SMITH_LIVE_PAST=<file>: earlier conversations, one per line as "<days ago>|<summary>", found by
+        // a memory search through the app's own search (MemoryRecall), so results look as they do in the app
+        let past: [ConversationSummary] = try env["SMITH_LIVE_PAST"].map { try String(contentsOfFile: $0, encoding: .utf8) }?
+            .split(separator: "\n").compactMap { line in
+                let parts = line.split(separator: "|", maxSplits: 1).map(String.init)
+                guard parts.count == 2, let days = Double(parts[0]) else { return nil }
+                let at = ctx.now.addingTimeInterval(-days * 86400)
+                let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
+                return ConversationSummary(day: f.string(from: at), text: parts[1], at: at)
+            } ?? []
         let tools: [LocalTool] = [
             ReactTool { _ in true },
             ExpressTool { _ in },
-            MemoryTool { _ in "No memories found." },
+            MemoryTool { [past] action in
+                if case .search(let query) = action { return MemoryRecall.text(store: AboutYouStore(), conversations: past, query) }
+                return "No memories found."
+            },
         ]
 
         var messages: [JSONValue] = []
