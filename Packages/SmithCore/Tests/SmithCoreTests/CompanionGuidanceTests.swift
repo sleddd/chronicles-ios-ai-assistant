@@ -75,9 +75,12 @@ struct CompanionGuidanceTests {
         let candidate = CompanionGuidance.candidate(profile, companion: "Sam", user: "Atlas")
         #expect(researched.count == candidate.count)
         #expect(candidate[0] == CompanionGuidance.conversation)
+        let continuity = CompanionGuidance.overlay("examplesContinuity", companion: "Sam", user: "Atlas")
+        let blended = CompanionGuidance.named(CompanionGuidance.examplesBlended, companion: "Sam", user: "Atlas")
         for (r, c) in zip(researched.dropFirst(), candidate.dropFirst()) where r != c {
-            #expect(r == CompanionGuidance.correctionTested && c == CompanionGuidance.correction)
+            #expect((r == CompanionGuidance.correctionTested && c == CompanionGuidance.correction) || (r == continuity && c == blended))
         }
+        #expect(candidate.contains(blended) == (profile == .openAI))
         #expect(candidate.filter { $0.hasPrefix("Correction and accountability") }.count == 1)
     }
 
