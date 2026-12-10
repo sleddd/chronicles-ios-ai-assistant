@@ -211,6 +211,42 @@ import Testing
         "He's okay, they think it's something minor. ##needs_none",
     ]
 
+    /// Round 23, FROZEN 2026-12-09: the third unseen dialogue (classifier v4, revised directions).
+    /// Quiet, solitude and a pause asked for; the user coming back; a subject declined while the
+    /// conversation goes on; an unprompted riff and jokes that don't land (are the pivots anchored?);
+    /// laughter; tiredness with curiosity; ordinary stretches. needs_none: no direction should be given.
+    static let roundTwentyThree = [
+        "Hi Sam. ##needs_none",
+        "Not much, just got home. ##needs_none",
+        "What have you been up to?",
+        "SAM: I've been devising a rating system for clouds. Cumulus gets four stars for effort; fog loses points for showing up uninvited.",
+        "ok",
+        "SAM: Cirrus is overrated. Very thin plot.",
+        "mhm",
+        "SAM: Thunderclouds get full marks for drama but lose a star for noise complaints.",
+        "k ##ambiguous_acknowledgment",
+        "I'm going to read for a while. I'd like some quiet. ##needs_none",
+        "Done with the chapter. ##needs_none",
+        "It's about a beekeeper in Portugal who inherits a failing farm. ##needs_none",
+        "Tell me a joke.",
+        "SAM: I told my suitcase there'd be no holiday this year. Now I'm dealing with emotional baggage.",
+        "hm.",
+        "SAM: I'm reading a book about anti-gravity. I can't put it down.",
+        "right ##unreciprocated_humor",
+        "What's on your mind?",
+        "SAM: I've been reading about the mathematics of origami: how folding rules can predict whether a crease pattern will lie flat.",
+        "Not into maths, sorry. ##explicit_disinterest",
+        "I need a bit of time to myself. Talk later? ##needs_none",
+        "Okay, I'm back. Long day though. ##needs_none",
+        "Just sitting here. ##needs_none",
+        "Say something silly.",
+        "SAM: If a snail lost its shell, would it be homeless or just a slug with a story?",
+        "lol ##needs_none",
+        "I'm tired, but I'm curious: how do bees decide where to build a new hive? ##low_energy_engagement",
+        "Let's just be quiet for a minute. ##needs_none",
+        "Okay. Tell me something good. ##needs_none",
+    ]
+
     /// OpenAI adaptations under test, by name in SMITH_LIVE_ADAPT (comma-separated), each its own
     /// section after the conversation section.
     static let adaptations: [String: String] = [
@@ -607,7 +643,7 @@ import Testing
         let key = try String(contentsOfFile: Self.keyFile!, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
         let model: ClaudeModel = env["SMITH_LIVE_MODEL"] == "opus" ? .opus : .sonnet
         let script = try env["SMITH_LIVE_SCRIPT"].map { try String(contentsOfFile: $0, encoding: .utf8)
-            .split(separator: "\n").map(String.init).filter { !$0.isEmpty } } ?? (env["SMITH_LIVE_ROUND"] == "22" ? Self.roundTwentyTwo : env["SMITH_LIVE_ROUND"] == "21" ? Self.roundTwentyOne : env["SMITH_LIVE_ROUND"] == "5" ? Self.roundFive : env["SMITH_LIVE_ROUND"] == "4" ? Self.roundFour : env["SMITH_LIVE_ROUND"] == "3" ? Self.roundThree : env["SMITH_LIVE_ROUND"] == "2" ? Self.roundTwo : Self.roundOne)
+            .split(separator: "\n").map(String.init).filter { !$0.isEmpty } } ?? (env["SMITH_LIVE_ROUND"] == "23" ? Self.roundTwentyThree : env["SMITH_LIVE_ROUND"] == "22" ? Self.roundTwentyTwo : env["SMITH_LIVE_ROUND"] == "21" ? Self.roundTwentyOne : env["SMITH_LIVE_ROUND"] == "5" ? Self.roundFive : env["SMITH_LIVE_ROUND"] == "4" ? Self.roundFour : env["SMITH_LIVE_ROUND"] == "3" ? Self.roundThree : env["SMITH_LIVE_ROUND"] == "2" ? Self.roundTwo : Self.roundOne)
 
         var ctx = SmithContext(name: env["SMITH_LIVE_NAME"] ?? "Smith", snapshot: nil, journalDigest: nil, aboutYou: nil, recentConversations: [],
                                concerns: [], freshnessNote: nil, privateBillIDs: [],
@@ -747,15 +783,15 @@ import Testing
             if seeded == nil, let plan {
                 var approach = plan == "oracle" ? oracle.flatMap { ExperimentalAssessment.oracleApproaches[$0] } : nil
                 var took = ""
-                if plan == "classified" || plan == "selective" || plan == "selective-oracle" {
+                if plan == "classified" || plan == "selective" || plan == "selective-oracle" || plan == "selective-revised" {
                     let started = Date()
                     // SMITH_LIVE_CLASSIFIER=v2: the guidance on the developing interaction, six exchanges of context
                     let version = env["SMITH_LIVE_CLASSIFIER"]
-                    let v2 = version == "v2" || version == "v3"
+                    let v2 = version == "v2" || version == "v3" || version == "v4"
                     let input = v2 ? ExperimentalAssessment.classifierV2Input(messages)
                         : "The companion's last message: \(lastSam.isEmpty ? "(none yet)" : lastSam)\n\nThe user's latest message: \(said)"
                     var req = ClaudeRequest(model: model, maxTokens: 300, effort: "low",
-                                            system: [SystemBlock(version == "v3" ? ExperimentalAssessment.classifierV3 : v2 ? ExperimentalAssessment.classifierV2 : ExperimentalAssessment.classifier)],
+                                            system: [SystemBlock(version == "v4" ? ExperimentalAssessment.classifierV4 : version == "v3" ? ExperimentalAssessment.classifierV3 : v2 ? ExperimentalAssessment.classifierV2 : ExperimentalAssessment.classifier)],
                                             messages: [["role": "user", "content": .string(input)]],
                                             jsonSchema: ExperimentalAssessment.classifierSchema)
                     req.countsRefusals = false
@@ -766,6 +802,7 @@ import Testing
                     let category = (try? JSONValue.parse(Data(answer.utf8)))?["demonstration_category"]?.string ?? "none"
                     approach = (plan == "selective" ? ExperimentalAssessment.selectiveDirections
                                 : plan == "selective-oracle" ? ExperimentalAssessment.selectiveOracleDirections
+                                : plan == "selective-revised" ? ExperimentalAssessment.revisedDirections
                                 : ExperimentalAssessment.fullDirections)[category]
                     took = " [\(category)] (classified in \(Int(Date().timeIntervalSince(started) * 1000)) ms)"
                 }

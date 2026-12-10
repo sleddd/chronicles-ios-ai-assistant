@@ -171,6 +171,26 @@ enum ExperimentalAssessment {
         Select no intervention when the current conversational approach remains appropriate or when there is insufficient evidence that an adjustment is needed.
         """
 
+    /// Classifier v4 (round 23), FROZEN 2026-12-09: v3 with the user's precedence rule, and their
+    /// definitions of none and explicit_disinterest (quiet, space and closure belong to none).
+    static let classifierV4: String = {
+        var t = classifierV3
+            .replacingOccurrences(of: "explicit_disinterest: they say the subject doesn't interest them.",
+                                  with: "explicit_disinterest: The user explicitly declines the current subject or conversational approach without expressing a desire to discontinue the interaction itself. Distinguish declining a subject from requesting quiet, space or closure.")
+            .replacingOccurrences(of: "none: The existing conversational approach remains appropriate, the user has expressed a preference that should take precedence, or there is insufficient evidence to warrant intervention.",
+                                  with: "none: The existing conversational approach is appropriate, the user has explicitly communicated how they wish to participate, or there is insufficient evidence that an intervention would improve the interaction. Requests for quiet, space or cessation of conversation belong in this category.")
+        t = t.replacingOccurrences(of: "to pick an example of conversation. Reply with one category:",
+                                   with: "to pick an example of conversation.\n\nExplicit user requests concerning participation, continuation, quiet, space, closure, subject matter or level of detail take precedence over inferred conversational needs. The purpose of classification is to identify when the companion's current approach requires adjustment, not to override the user's expressed preferences.\n\nReply with one category:")
+        return t
+    }()
+
+    /// Revised directions (round 23): the two transition directions without example avenues; the
+    /// fatigue and disinterest directions as before.
+    static let revisedDirections: [String: String] = selectiveOracleDirections.merging([
+        "ambiguous_acknowledgment": "Introduce a distinct conversational contribution that opens another avenue of mutual engagement. Maintain natural participation without evaluating the previous exchange, attributing feelings to the user or withdrawing.",
+        "unreciprocated_humor": "Leave the current humorous thread and introduce a distinct conversational contribution. Preserve spontaneity and expressive character without extending or narrating the completion of the previous joke.",
+    ], uniquingKeysWith: { _, new in new })
+
     /// What v2 reads: the last six exchanges ("Them" is the user), the latest message last.
     static func classifierV2Input(_ messages: [JSONValue]) -> String {
         let said = messages.filter { $0["role"]?.string == "user" || $0["role"]?.string == "assistant" }

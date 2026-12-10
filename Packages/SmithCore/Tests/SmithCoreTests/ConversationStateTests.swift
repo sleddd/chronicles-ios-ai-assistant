@@ -282,6 +282,8 @@ final class SentenceBox: @unchecked Sendable {
         #expect(j.contains("The assessment describes what is happening; the approach is your judgment"))
         #expect(Set(ExperimentalAssessment.demonstrations.keys) == Set(ExperimentalAssessment.categories.filter { $0 != "none" }))
         #expect(ExperimentalAssessment.demonstrationNote("none") == nil)
+        #expect(ExperimentalAssessment.classifierV4.contains("take precedence over inferred conversational needs") && ExperimentalAssessment.classifierV4.contains("Requests for quiet, space or cessation of conversation belong in this category.") && ExperimentalAssessment.classifierV4.contains("Distinguish declining a subject from requesting quiet"))
+        #expect(ExperimentalAssessment.revisedDirections["ambiguous_acknowledgment"]?.contains("evening") == false && ExperimentalAssessment.revisedDirections["low_energy_engagement"] == ExperimentalAssessment.selectiveOracleDirections["low_energy_engagement"])
         #expect(ExperimentalAssessment.simple.contains("containing only energy and receptivity.") && !ExperimentalAssessment.simple.contains("_basis"))
     }
 }
