@@ -305,3 +305,16 @@ final class SentenceBox: @unchecked Sendable {
         #expect(ExperimentalAssessment.simple.contains("containing only energy and receptivity.") && !ExperimentalAssessment.simple.contains("_basis"))
     }
 }
+
+@Suite struct EffortTransportTests {
+    @Test func openAIChatCompletionsCarriesTheEffort() {
+        let low = ClaudeRequest(model: .sonnet, effort: "low", system: [], messages: [["role": "user", "content": "hi"]])
+        #expect(OpenAIFormat.body(low, model: "gpt-5.5", provider: .openai)["reasoning_effort"]?.string == "low")
+        // Asked for none when a model needs reasoning off: still none
+        #expect(OpenAIFormat.body(low, model: "gpt-5.5", provider: .openai, noReasoning: true)["reasoning_effort"]?.string == "none")
+        // Other providers: unchanged
+        #expect(OpenAIFormat.body(low, model: "gemini-x", provider: .gemini)["reasoning_effort"] == nil)
+        // The Responses API already carried it
+        #expect(OpenAIResponsesFormat.body(low, model: "gpt-5.5")["reasoning"]?["effort"]?.string == "low")
+    }
+}

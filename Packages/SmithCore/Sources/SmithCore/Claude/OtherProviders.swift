@@ -60,6 +60,11 @@ public enum OpenAIFormat {
         let functions = r.tools.compactMap(function(from:))
         if !functions.isEmpty { o["tools"] = .array(functions) }
         if noReasoning { o["reasoning_effort"] = "none" }
+        // How hard to think, as Smith asks for it. Left out, OpenAI uses the model's default: every request
+        // without tools (summaries, wrap-ups, memory upkeep) ran at the default instead of Smith's "low".
+        // With tools, a model that won't combine the two refuses, and the transport retries on the
+        // Responses API, which takes both.
+        else if provider == .openai, ["none", "low", "medium", "high"].contains(r.effort) { o["reasoning_effort"] = .string(r.effort) }
         if let schema = r.jsonSchema {
             o["response_format"] = ["type": "json_schema", "json_schema": ["name": "reply", "schema": schema]]
         }
