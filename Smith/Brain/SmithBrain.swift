@@ -95,6 +95,11 @@ final class SmithBrain {
         ctx.expressiveVoice = voice.smithVoice.performsEmotes
         ctx.memoryEnabled = s.memoryEnabled
         ctx.persona = s.selectedPersona
+        // The research-backed guidance for the provider answering (off until the candidate is approved)
+        if CompanionGuidance.integrated {
+            ctx.guidance = CompanionGuidance.candidate(.init(APIKeys.provider(s)), companion: CompanionName.resolved(s.name),
+                                                       user: SmithContext.userName(store.snapshot))
+        }
         return ctx
     }
 

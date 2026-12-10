@@ -24,6 +24,10 @@ public struct SmithContext: Sendable {
     /// Legacy setting retained for caller compatibility. Identity is invariant across profiles.
     public var bare: Bool = false
     public var persona: CompanionPersona = .playfulCandid
+    /// The conversation guidance sent in place of `participation`: the research-backed sections from
+    /// `CompanionGuidance` (the app sets them only when `CompanionGuidance.integrated`; the research
+    /// harness sets them to test). Nil: `participation` alone, as before.
+    public var guidance: [String]? = nil
 
     public init(name: String = CompanionName.fallback, snapshot: ChroniclesSnapshot?, journalDigest: String?, aboutYou: String?,
                 recentConversations: [ConversationSummary], concerns: [Concern], freshnessNote: String?,
@@ -56,7 +60,7 @@ public struct SmithContext: Sendable {
         let companionName = CompanionName.resolved(name)
         guard Self.personaSent else {
             var sections = [identity]
-            if Self.participationOn { sections.append(Self.participation) }
+            if Self.participationOn { sections.append(contentsOf: guidance ?? [Self.participation]) }
             sections.append(Self.toolAccess)
             if memoryEnabled { sections.append(Self.memoryFoundation) }
             // Last: how the app gets its reading of them, apart from how to take part

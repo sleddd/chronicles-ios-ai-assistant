@@ -339,12 +339,13 @@ nonisolated enum APIKeys {
     /// The judgment model for attuned replies: GPT-5.5 on the same OpenAI key the replies use.
     /// nil when replies aren't coming from OpenAI (the architecture is validated there only).
     static func judgmentTransport(_ settings: SmithSettings) -> ClaudeTransport? {
+        let model = Attunement.judgmentModel(settings.judgmentModel)
         if let ai = followed {
             guard ai.provider == .openai else { return nil }
-            return OpenAICompatibleTransport(provider: .openai, apiKey: { ai.apiKey }, model: { Attunement.judgmentModel })
+            return OpenAICompatibleTransport(provider: .openai, apiKey: { ai.apiKey }, model: { model })
         }
         guard settings.aiProvider == .openai, Keychain.openAIKey != nil else { return nil }
-        return OpenAICompatibleTransport(provider: .openai, apiKey: { Keychain.openAIKey }, model: { Attunement.judgmentModel })
+        return OpenAICompatibleTransport(provider: .openai, apiKey: { Keychain.openAIKey }, model: { model })
     }
 
     /// Where every request to the AI goes. Decided when each request is made, so Chronicles'

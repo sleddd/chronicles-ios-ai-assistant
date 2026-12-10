@@ -18,6 +18,8 @@ struct SmithSettings: Codable, Equatable {
     /// Experimental, OpenAI only: a separate judgment model reads each moment beside the reply and,
     /// when it calls for it, the reply is written with a direction (see `Attunement`). Off by default.
     var attunedReplies = false
+    /// The OpenAI model that makes that judgment; empty: `Attunement.defaultJudgmentModel`.
+    var judgmentModel = ""
     var geminiModel = ""
     var smithVoiceID: String?
     var henryVoiceID: String?

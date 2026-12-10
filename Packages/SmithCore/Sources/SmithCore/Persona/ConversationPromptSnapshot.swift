@@ -10,6 +10,8 @@ public struct ConversationPromptSnapshot: Sendable {
     private let name: String
     private let spoken: Bool
     private let expressiveVoice: Bool
+    /// The provider's conversation guidance: a change of provider rebuilds the instructions.
+    private let guidance: [String]?
 
     public init(context: SmithContext, spoken: Bool) {
         blocks = context.stableBlocks(spoken: spoken)
@@ -19,6 +21,7 @@ public struct ConversationPromptSnapshot: Sendable {
         name = context.name
         self.spoken = spoken
         expressiveVoice = context.expressiveVoice
+        guidance = context.guidance
     }
 
     public static func resolve(previous: Self?, context: SmithContext, spoken: Bool) -> Self {
@@ -29,6 +32,6 @@ public struct ConversationPromptSnapshot: Sendable {
     public func matches(context: SmithContext, spoken: Bool) -> Bool {
         persona == context.persona && promptVersion == PersonaPrompt.version
             && profileVersion == context.persona.definition.version && name == context.name
-            && self.spoken == spoken && expressiveVoice == context.expressiveVoice
+            && self.spoken == spoken && expressiveVoice == context.expressiveVoice && guidance == context.guidance
     }
 }

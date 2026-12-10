@@ -12,7 +12,13 @@ import Foundation
 ///   A late judgment is discarded.
 /// Nothing here holds anything about the person beyond the recent exchange it is given.
 public enum Attunement {
-    public static let judgmentModel = "gpt-5.5"
+    /// The judgment model when Settings names none: the one the research validated (rounds 31-37).
+    public static let defaultJudgmentModel = "gpt-6-luna"
+    /// The model to use: the one chosen in Settings, else the default.
+    public static func judgmentModel(_ chosen: String) -> String {
+        let name = chosen.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? defaultJudgmentModel : name
+    }
     public static let effort = "low"
     /// How long a reply may wait for the judgment before it goes out as it is.
     public static let deadline: Duration = .seconds(2)

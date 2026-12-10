@@ -46,7 +46,13 @@ struct SettingsAICard: View {
             if provider == .openai {
                 Toggle("Attuned replies (experimental)", isOn: Binding(get: { s.attunedReplies }, set: { v in
                     store.updateSettings { $0.attunedReplies = v } }))
-                Caption("A second model (\(Attunement.judgmentModel)) reads each moment beside the reply, and when \(s.name) is missing a cue (a joke that isn't landing, a subject that has run its course, you being tired), the reply is written again with a direction. It sees the last few exchanges only. Each reply's Timing shows where the time went.",
+                if s.attunedReplies {
+                    // Saved when they finish typing; empty means the default
+                    CommitField(title: "Judgment model", value: s.judgmentModel, prompt: Attunement.defaultJudgmentModel) { name in
+                        store.updateSettings { $0.judgmentModel = name.trimmingCharacters(in: .whitespacesAndNewlines) } }
+                        .textFieldStyle(.plain).fieldBox()
+                }
+                Caption("A second model (\(Attunement.judgmentModel(s.judgmentModel))) reads each moment beside the reply, and when \(s.name) is missing a cue (a joke that isn't landing, a subject that has run its course, you being tired), the reply is written again with a direction. It sees the last few exchanges only. Each reply's Timing shows where the time went.",
                         size: 10, color: Theme.dim)
             }
             Button(RequestLogStore.isOn ? "Request log (recording)" : "Request log") { showRequestLog = true }
