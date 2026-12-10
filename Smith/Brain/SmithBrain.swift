@@ -724,6 +724,7 @@ final class SmithBrain {
             if messages.last?["role"]?.string == "user" {
                 var note = dayText
                 if let stateNote { note += "\n\n" + stateNote }
+                if SmithContext.assessmentOn { note += "\n\n" + ConversationState.reminder }
                 if let turnInstruction { note += "\n\n" + turnInstruction }
                 if let remembered = memoryForTurn(message: turns.last?.text ?? "", openingOnly: true) {
                     note += "\n\n" + remembered
@@ -745,6 +746,7 @@ final class SmithBrain {
             }
             for rule in safety.extraRules { note += "\n\n" + rule.text }
             if let stateNote { note += "\n\n" + stateNote }
+            if SmithContext.assessmentOn { note += "\n\n" + ConversationState.reminder }
             if let turnInstruction { note += "\n\n" + turnInstruction }
             if let remembered = memoryForTurn(message: turns.last?.text ?? "") {
                 note += "\n\n" + remembered

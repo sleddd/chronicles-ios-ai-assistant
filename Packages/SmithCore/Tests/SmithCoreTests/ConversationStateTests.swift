@@ -42,8 +42,24 @@ import Testing
         #expect(shown.all == ["That sounds like a long day."])
         #expect(r.text == "That sounds like a long day.")
         #expect(r.conversationState == #"{"energy":"low","energy_basis":"stated"}"#)
+        // The history keeps the reading, tagged, in front of the reply (never shown)
         let echoed = r.messages.last?["content"]?.array?.compactMap { $0["text"]?.string }
-        #expect(echoed == ["That sounds like a long day."])
+        #expect(echoed == [#"<conversation_state>{"energy":"low","energy_basis":"stated"}</conversation_state>"#, "That sounds like a long day."])
+    }
+
+    @Test func anUntaggedReadingGoesBackTaggedAndOnlyOnce() async throws {
+        let bare = #"{"energy":"low","energy_basis":"stated","receptivity":"open","receptivity_basis":"inferred"}"#
+        let transport = RecordingTransport(replies: [SSE.textReply(bare + "Fair enough.", chunks: 5)])
+        let r = try await ChatRunner(transport: transport, tools: []).run(ClaudeRequest(model: .opus, system: [], messages: [["role": "user", "content": "hi"]])) { _ in }
+        let echoed = r.messages.last?["content"]?.array?.compactMap { $0["text"]?.string }
+        #expect(echoed == ["<conversation_state>" + bare + "</conversation_state>", "Fair enough."])
+    }
+
+    @Test func theWrapUpNeverSeesTheReading() {
+        let messages: [JSONValue] = [["role": "user", "content": "hi"],
+                                     ["role": "assistant", "content": .array([["type": "text", "text": #"<conversation_state>{"energy":"low"}</conversation_state>"#], ["type": "text", "text": "Hello."]])]]
+        #expect(WrapUp.transcript(messages, name: "Sam") == "Them: hi\nSam: Hello.")
+        #expect(ConversationState.reminder.contains("<conversation_state>"))
     }
 
     static func reading(_ energy: String, _ eb: String, _ rec: String = "unknown", _ rb: String = "carried") -> String {
@@ -266,5 +282,6 @@ final class SentenceBox: @unchecked Sendable {
         #expect(j.contains("The assessment describes what is happening; the approach is your judgment"))
         #expect(Set(ExperimentalAssessment.demonstrations.keys) == Set(ExperimentalAssessment.categories.filter { $0 != "none" }))
         #expect(ExperimentalAssessment.demonstrationNote("none") == nil)
+        #expect(ExperimentalAssessment.simple.contains("containing only energy and receptivity.") && !ExperimentalAssessment.simple.contains("_basis"))
     }
 }

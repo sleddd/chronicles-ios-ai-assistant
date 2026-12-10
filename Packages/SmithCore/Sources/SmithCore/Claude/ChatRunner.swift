@@ -166,6 +166,8 @@ public struct ChatRunner: Sendable {
         var splitter = SentenceSplitter()
         // The hidden assessment the reply begins with comes out before anything else sees the text
         var stateFilter = StateBlockFilter()
+        // The reading goes back into the history once, with the round that wrote it
+        var readingEchoed = false
         let clock = ContinuousClock()
         let began = clock.now
         var timing = ReplyTiming()
@@ -241,7 +243,11 @@ public struct ChatRunner: Sendable {
             if timing.assessmentDone == nil, stateFilter.captured != nil { timing.assessmentDone = clock.now - began }
             splitter.feed(rest).forEach(emit)
             splitter.flush().forEach(emit)
-            request.messages.append(["role": "assistant", "content": .array(Self.echo(Self.withoutStateBlock(acc.contentForEcho)))])
+            // The reply goes back with its reading, tagged, so its own past replies show the model the
+            // reading it writes each time (Luna drops it otherwise; the display never shows it)
+            let reading = readingEchoed ? nil : stateFilter.captured
+            if reading != nil { readingEchoed = true }
+            request.messages.append(["role": "assistant", "content": .array(Self.echo(Self.withStateBlock(acc.contentForEcho, reading: reading)))])
 
             // Web searches: what was searched for (the results go to Claude from the search itself)
             if acc.content.contains(where: { ($0["type"]?.string ?? "").hasPrefix("server_tool_use") || ($0["type"]?.string ?? "").hasSuffix("_tool_result") }) {
@@ -356,8 +362,17 @@ public struct ChatRunner: Sendable {
         return hasSomething ? content : [["type": "text", "text": "(No answer.)"]]
     }
 
-    /// The assistant turn with the hidden assessment taken out of its text (the next message
-    /// carries the state itself). A text block left empty goes: the API refuses empty ones.
+    /// The assistant turn for the history: any reading taken out of its text, however it was
+    /// written, and the reading of this round put back in front, tagged.
+    static func withStateBlock(_ content: [JSONValue], reading: String?) -> [JSONValue] {
+        let rest = withoutStateBlock(content)
+        guard let reading else { return rest }
+        let block: JSONValue = ["type": "text", "text": .string(StateBlockFilter.open + reading + StateBlockFilter.close)]
+        return [block] + rest
+    }
+
+    /// The assistant turn with the hidden assessment taken out of its text. A text block left
+    /// empty goes: the API refuses empty ones.
     static func withoutStateBlock(_ content: [JSONValue]) -> [JSONValue] {
         content.compactMap { block in
             guard block["type"]?.string == "text", let text = block["text"]?.string, text.contains(StateBlockFilter.open) || StateBlockFilter.startsWithAssessment(text) else { return block }

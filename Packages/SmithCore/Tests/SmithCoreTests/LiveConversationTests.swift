@@ -538,11 +538,21 @@ import Testing
         let assessUncertainty = env["SMITH_LIVE_ASSESS_UNCERTAINTY"] != nil
         // SMITH_LIVE_JUDGMENT=1: an explicit "approach" in the assessment, before the reply
         let judgment = env["SMITH_LIVE_JUDGMENT"] != nil
+        // Assessment reliability (round 18; adopted in the app): the reminder with each message, as the
+        // app sends it (SMITH_LIVE_NO_REMINDER=1 leaves it out), and the reading kept in the history,
+        // which the runner now does itself. SMITH_LIVE_ASSESS_SIMPLE=1: energy and receptivity only.
+        // Luna, missing readings of 40: none 16, reminder 6, history 9, both 0 (Sonnet 0 throughout).
+        let assessReminder = env["SMITH_LIVE_NO_REMINDER"] == nil
+        let assessSimple = env["SMITH_LIVE_ASSESS_SIMPLE"] != nil
         let assessDimensions = (env["SMITH_LIVE_ASSESS_DIMENSIONS"] ?? "").split(separator: ",").map(String.init)
         // SMITH_LIVE_OWN_MEMORY=<file>: Sam's own remembered perspectives, sent with the first message
         let ownMemory = try env["SMITH_LIVE_OWN_MEMORY"].map { try String(contentsOfFile: $0, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines) }
         let system = try ctx.stableBlocks(spoken: false).map { block in
             var text = assess ? block.text : block.text.replacingOccurrences(of: "\n\n" + ConversationState.instructions, with: "")
+            if assessSimple {
+                try #require(text.contains(ConversationState.instructions), "the assessment section has changed")
+                text = text.replacingOccurrences(of: ConversationState.instructions, with: ExperimentalAssessment.simple)
+            }
             if assessUncertainty || !assessDimensions.isEmpty || judgment {
                 try #require(text.contains(ConversationState.instructions), "the assessment section has changed")
                 let variant = ExperimentalAssessment.instructions(uncertainty: assessUncertainty, dimensions: assessDimensions)
@@ -641,6 +651,7 @@ import Testing
             if withContext, n == 0 { note += "\n\n" + Self.userContext }
             if let sessionNote, n == 0 { note += "\n\n" + sessionNote }
             if let ownMemory, n == 0 { note += "\n\n" + Self.ownMemoryHeading + "\n" + ownMemory }
+            if seeded == nil, assess, assessReminder { note += "\n\n" + ConversationState.reminder }
             if seeded == nil, let select {
                 var category = oracle ?? "none"
                 var took = ""

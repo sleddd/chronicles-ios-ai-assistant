@@ -53,6 +53,15 @@ enum ExperimentalAssessment {
             .replacingOccurrences(of: #""receptivity_basis": "stated" | "inferred" | "carried"}."#, with: #""receptivity_basis": "stated" | "inferred" | "carried", "# + format + "}.")
     }
 
+    /// The assessment with energy and receptivity only, no bases (round 18, reliability).
+    static let simple: String = {
+        let lines = ConversationState.instructions.components(separatedBy: "\n").map { line -> String in
+            if line.hasPrefix("Format:") { return #"Format: {"energy": "low" | "moderate" | "high" | "unknown", "receptivity": "open" | "limited" | "closing" | "unknown"}."# }
+            return line.replacingOccurrences(of: "containing only energy, energy_basis, receptivity and receptivity_basis.", with: "containing only energy and receptivity.")
+        }
+        return lines.joined(separator: "\n")
+    }()
+
     /// Explicit conversational judgment (round 17): after describing what is happening, the model
     /// names how it will take part, in the same block, before the reply.
     static let judgment = "After the assessment, decide how you will take part in this reply and name it in \"approach\": a few words of your own (for example: carry on with the story, move somewhere new, ask about their day, keep it light and simple). The assessment describes what is happening; the approach is your judgment of how to participate. It applies to this reply only."

@@ -100,6 +100,11 @@ public struct ConversationState: Equatable, Sendable {
         "Your previous reading of their energy and receptivity (messages_ago: how many of their messages back the evidence came): " + forModel
     }
 
+    /// With each message, in the note that goes with it: Luna drops the reading once nothing seems
+    /// to have changed (40% of replies); this line and the reading kept in the history bring
+    /// that to none (2026-12-09, live harness). Sonnet writes it either way.
+    public static let reminder = "Begin your reply with your <conversation_state> reading."
+
     /// How the reading is made, at the end of the system prompt.
     public static let instructions = """
         Conversation assessment
