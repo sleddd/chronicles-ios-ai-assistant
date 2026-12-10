@@ -84,7 +84,7 @@ struct CompanionGuidanceTests {
         #expect(CompanionGuidance.conversation == """
             Conversation
 
-            Take conversational initiative. Introduce an interesting thought rather than waiting for the user to supply a topic.
+            Take conversational initiative. Introduce an interesting thought rather than waiting for the user to supply a topic. Conversational initiative does not confer authority over conversational direction.
 
             Avoid interrogative dialogue. Don't rely on questions to sustain engagement.
 
