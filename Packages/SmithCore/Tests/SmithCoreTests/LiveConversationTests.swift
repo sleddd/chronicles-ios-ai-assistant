@@ -783,15 +783,16 @@ import Testing
             if seeded == nil, let plan {
                 var approach = plan == "oracle" ? oracle.flatMap { ExperimentalAssessment.oracleApproaches[$0] } : nil
                 var took = ""
-                if plan == "classified" || plan == "selective" || plan == "selective-oracle" || plan == "selective-revised" {
+                if plan == "classified" || plan == "selective" || plan == "selective-oracle" || plan == "selective-revised" || plan == "selective-revised2" {
                     let started = Date()
                     // SMITH_LIVE_CLASSIFIER=v2: the guidance on the developing interaction, six exchanges of context
                     let version = env["SMITH_LIVE_CLASSIFIER"]
-                    let v2 = version == "v2" || version == "v3" || version == "v4"
-                    let input = v2 ? ExperimentalAssessment.classifierV2Input(messages)
+                    let v2 = version == "v2" || version == "v3" || version == "v4" || version == "v5" || version == "v6"
+                    let input = version == "v6" ? ExperimentalAssessment.classifierV6Input(messages, energy: sentState?.energy)
+                        : v2 ? ExperimentalAssessment.classifierV2Input(messages)
                         : "The companion's last message: \(lastSam.isEmpty ? "(none yet)" : lastSam)\n\nThe user's latest message: \(said)"
                     var req = ClaudeRequest(model: model, maxTokens: 300, effort: "low",
-                                            system: [SystemBlock(version == "v4" ? ExperimentalAssessment.classifierV4 : version == "v3" ? ExperimentalAssessment.classifierV3 : v2 ? ExperimentalAssessment.classifierV2 : ExperimentalAssessment.classifier)],
+                                            system: [SystemBlock(version == "v6" ? ExperimentalAssessment.classifierV6 : version == "v5" ? ExperimentalAssessment.classifierV5 : version == "v4" ? ExperimentalAssessment.classifierV4 : version == "v3" ? ExperimentalAssessment.classifierV3 : v2 ? ExperimentalAssessment.classifierV2 : ExperimentalAssessment.classifier)],
                                             messages: [["role": "user", "content": .string(input)]],
                                             jsonSchema: ExperimentalAssessment.classifierSchema)
                     req.countsRefusals = false
@@ -803,6 +804,7 @@ import Testing
                     approach = (plan == "selective" ? ExperimentalAssessment.selectiveDirections
                                 : plan == "selective-oracle" ? ExperimentalAssessment.selectiveOracleDirections
                                 : plan == "selective-revised" ? ExperimentalAssessment.revisedDirections
+                                : plan == "selective-revised2" ? ExperimentalAssessment.revisedDirections2
                                 : ExperimentalAssessment.fullDirections)[category]
                     took = " [\(category)] (classified in \(Int(Date().timeIntervalSince(started) * 1000)) ms)"
                 }

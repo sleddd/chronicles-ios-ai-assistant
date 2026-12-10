@@ -192,6 +192,29 @@ enum ExperimentalAssessment {
         .replacingOccurrences(of: "low_energy_engagement: The user explicitly indicates reduced energy while expressing interest in continuing the subject, without requesting a particular level of complexity or detail. When the user explicitly requests depth, technical detail or comprehensive treatment, preserve that request and select no intervention.",
                               with: "low_energy_engagement: The user explicitly indicates reduced energy while expressing interest in continuing, exploring or asking about a subject, without requesting a level of detail or complexity that conflicts with reduced cognitive demand. A question or request to continue establishes interest in the subject and does not exclude this classification. When the user explicitly requests technical depth, detailed explanation or comprehensive treatment, preserve that preference.")
 
+    /// Classifier v6 (round 25), FROZEN 2026-12-09: v5 with the user's low_energy_engagement (energy
+    /// can persist; intervention only when the turn invites a substantive contribution). It also reads
+    /// the app's energy reading as it stands before the message (`classifierV6Input`), so persistence
+    /// and expiry follow the app's existing ageing instead of a second policy in the classifier.
+    static let classifierV6: String = classifierV5
+        .replacingOccurrences(of: "low_energy_engagement: The user explicitly indicates reduced energy while expressing interest in continuing, exploring or asking about a subject, without requesting a level of detail or complexity that conflicts with reduced cognitive demand. A question or request to continue establishes interest in the subject and does not exclude this classification. When the user explicitly requests technical depth, detailed explanation or comprehensive treatment, preserve that preference.",
+                              with: "low_energy_engagement: The user has indicated reduced energy, either in the current message or through recent conversational context that remains applicable, and the current interaction invites a substantive conversational contribution. Reduced energy may persist across messages without requiring repeated disclosure. New evidence may supersede an earlier assessment. Select this category when adapting delivery would support continued engagement and the user has not already specified their desired manner of delivery. Reduced energy alone does not warrant intervention. Greetings, acknowledgments, disclosures and ordinary social exchanges do not inherently require a low-energy direction. Explicit requests for brevity, simplicity, depth, technical detail or another manner of delivery take precedence.")
+
+    /// v6's input: v2's six exchanges, then the app's energy reading from before this message.
+    static func classifierV6Input(_ messages: [JSONValue], energy: ConversationState.Reading?) -> String {
+        classifierV2Input(messages) + "\n\n" + energyLine(energy)
+    }
+    static func energyLine(_ r: ConversationState.Reading?) -> String {
+        guard let r else { return "Their energy from earlier in the conversation (the app's reading, already aged): unknown." }
+        let how = r.source == .stated ? "they said so" : "inferred"
+        return "Their energy from earlier in the conversation (the app's reading, already aged): \(r.value) (\(how), \(r.age) message\(r.age == 1 ? "" : "s") ago)."
+    }
+
+    /// Revised directions, second version (round 25): the low-energy direction no longer assumes a subject.
+    static let revisedDirections2: [String: String] = revisedDirections.merging([
+        "low_energy_engagement": "Develop your conversational contribution through one accessible observation or idea. Reduce unnecessary technical detail and cognitive demands while preserving substance, curiosity and enjoyment.",
+    ], uniquingKeysWith: { _, new in new })
+
     /// Revised directions (round 23): the two transition directions without example avenues; the
     /// fatigue and disinterest directions as before.
     static let revisedDirections: [String: String] = selectiveOracleDirections.merging([

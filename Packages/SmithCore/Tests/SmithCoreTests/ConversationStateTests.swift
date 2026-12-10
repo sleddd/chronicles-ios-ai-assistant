@@ -287,10 +287,12 @@ final class SentenceBox: @unchecked Sendable {
         #expect(ExperimentalAssessment.classifierV5.contains("Asking a question establishes a desired subject") && ExperimentalAssessment.classifierV5.contains("does not exclude this classification") && !ExperimentalAssessment.classifierV5.contains("take precedence over inferred conversational needs"))
         // The prompts as the harness sends them, for classifier replays (SMITH_DUMP_CLASSIFIERS=<dir>)
         if let dir = ProcessInfo.processInfo.environment["SMITH_DUMP_CLASSIFIERS"] {
-            for (n, t) in [("v3", ExperimentalAssessment.classifierV3), ("v4", ExperimentalAssessment.classifierV4), ("v5", ExperimentalAssessment.classifierV5)] {
+            for (n, t) in [("v3", ExperimentalAssessment.classifierV3), ("v4", ExperimentalAssessment.classifierV4), ("v5", ExperimentalAssessment.classifierV5), ("v6", ExperimentalAssessment.classifierV6)] {
                 try? t.write(toFile: dir + "/classifier-\(n).txt", atomically: true, encoding: .utf8)
             }
         }
+        #expect(ExperimentalAssessment.classifierV6.contains("Reduced energy alone does not warrant intervention.") && !ExperimentalAssessment.classifierV6.contains("does not exclude this classification") && ExperimentalAssessment.classifierV6.contains("Asking a question establishes a desired subject"))
+        #expect(ExperimentalAssessment.energyLine(ConversationState.Reading(value: "low", source: .stated, age: 2)).hasSuffix("low (they said so, 2 messages ago)."))
         #expect(ExperimentalAssessment.simple.contains("containing only energy and receptivity.") && !ExperimentalAssessment.simple.contains("_basis"))
     }
 }
