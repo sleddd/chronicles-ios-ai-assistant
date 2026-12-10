@@ -96,8 +96,8 @@ public struct SmithContext: Sendable {
     public static let personaSent = false
 
     /// Whether the selected persona card (its Prompt section) goes into the current prompt, first, before
-    /// the identity line. Off again 2026-12-09 (it was on briefly); the old persona prompt stays off too.
-    public static let personaCardSent = false
+    /// the identity line. On again 2026-12-09; the old persona prompt stays off.
+    public static let personaCardSent = true
 
     /// Two switches, for testing each on its own (with neither, with the principles only, with both):
     /// the conversation principles, and the energy and receptivity assessment written before each
