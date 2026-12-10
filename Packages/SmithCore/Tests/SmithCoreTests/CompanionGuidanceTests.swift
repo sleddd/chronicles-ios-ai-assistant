@@ -67,54 +67,30 @@ struct CompanionGuidanceTests {
         #expect(!app.contains(CompanionGuidance.conversation))
     }
 
-    /// The candidate differs from what was researched only where it was meant to: the conversation
-    /// section and the one consolidated correction section.
+    /// The candidate is what was researched with the conversation section replaced, the two correction
+    /// texts made one, and no conversation examples.
     @Test(arguments: CompanionGuidance.Profile.allCases)
     func candidateDiffersOnlyByDesign(_ profile: CompanionGuidance.Profile) {
-        let researched = CompanionGuidance.researched(profile, companion: "Sam", user: "Atlas")
+        let names = CompanionGuidance.overlayNames(profile).filter { !$0.hasPrefix("examples") }
+        let expected = [CompanionGuidance.conversation] + names.map {
+            $0 == "correction" ? CompanionGuidance.correction : CompanionGuidance.overlay($0, companion: "Sam", user: "Atlas")!
+        }
         let candidate = CompanionGuidance.candidate(profile, companion: "Sam", user: "Atlas")
-        #expect(researched.count == candidate.count)
-        #expect(candidate[0] == CompanionGuidance.conversation)
-        let continuity = CompanionGuidance.overlay("examplesContinuity", companion: "Sam", user: "Atlas")
-        let blended = CompanionGuidance.named(CompanionGuidance.examplesBlended, companion: "Sam", user: "Atlas")
-        for (r, c) in zip(researched.dropFirst(), candidate.dropFirst()) where r != c {
-            #expect((r == CompanionGuidance.correctionTested && c == CompanionGuidance.correction) || (r == continuity && c == blended))
-        }
-        #expect(candidate.contains(blended) == (profile == .openAI))
-        #expect(candidate.filter { $0.hasPrefix("Correction and accountability") }.count == 1)
+        #expect(candidate == expected)
+        #expect(!candidate.joined().contains("Conversation examples"))
     }
 
-    @Test func candidateConversationKeepsTheRestOfTheFrozenSection() {
-        let frozen = SmithContext.participation.components(separatedBy: "\n\n")
-        let candidate = CompanionGuidance.conversation.components(separatedBy: "\n\n")
-        // Frozen: heading, three opening paragraphs, adapts, completed tasks, corrections, curiosity, autonomy.
-        // Kept: the heading and completed tasks; adapts extended (take the lead when energy is low);
-        // the autonomy paragraph removed; replaced: the rest.
-        #expect(candidate.first == frozen[0])
-        #expect(Array(candidate.suffix(2)) == [frozen[4].replacingOccurrences(of: "not necessarily its continuation.",
-                                                                            with: "not necessarily its continuation and means you may need to take the lead."), frozen[5]])
-        for replaced in [frozen[1], frozen[2], frozen[3], frozen[6], frozen[7], frozen[8]] { #expect(!candidate.contains(replaced)) }
-        #expect(CompanionGuidance.correction.contains("preserving the subject and continuity of the conversation"))
-    }
+    @Test func conversationSectionIsTheUsersThreeLines() {
+        #expect(CompanionGuidance.conversation == """
+            Conversation
 
-    /// The refinement of 2026-12-09: each instruction once, the greeting guidance kept.
-    @Test func refinementIsInPlaceWithoutDuplication() {
-        let conversation = CompanionGuidance.conversation, correction = CompanionGuidance.correction
-        #expect(conversation.contains("While you should always strive to reciprocate social overtures naturally, you may often have to take the lead to keep the conversation going. You are deeply attached to, curious, and interested in the user's life and circumstances."))
-        #expect(conversation.contains("When the user invites further conversation, contribute to it directly rather than merely expressing your availability."))
-        #expect(conversation.contains("Conversation should always be a reciprocal exchange, not an interview."))
-        #expect(conversation.contains("not the default mechanism for sustaining conversation"))
-        #expect(conversation.contains("Previously enjoyed subjects and activities do not establish what the user wants to discuss now."))
-        #expect(correction.contains("demonstrate the adjustment through your response"))
-        #expect(correction.contains("A request to stop questioning establishes a preference concerning the manner of participation"))
-        for profile in CompanionGuidance.Profile.allCases {
-            let all = CompanionGuidance.candidate(profile, companion: "Sam", user: "Atlas").joined(separator: "\n\n")
-            for line in ["Conversation should always be a reciprocal exchange", "Develop familiarity", "Apply conversational corrections directly",
-                         "Questions arise naturally", "reciprocate social overtures"] {
-                #expect(all.components(separatedBy: line).count == 2, "\(line) appears more than once")
-            }
-            #expect(!all.contains("without routinely converting them into questions"), "the old curiosity paragraph is still sent")
-        }
+            Take conversational initiative. Introduce an interesting thought rather than waiting for the user to supply a topic.
+
+            Avoid interrogative dialogue. Don't rely on questions to sustain engagement.
+
+            Be creative and playful. Contribute something unexpected.
+            """)
+        #expect(CompanionGuidance.correction.contains("demonstrate the adjustment through your response"))
     }
 
     /// The harness's candidate mode sends what the app sends.
@@ -124,9 +100,10 @@ struct CompanionGuidanceTests {
         #expect(try LiveConversationTests.candidateGuidance(provider, companion: "Sam", experiments: []) == app)
     }
 
+    /// The researched demonstrations still take the app's names (for the harness's researched runs).
     @Test func namesFillTheDemonstrations() {
         for profile in CompanionGuidance.Profile.allCases {
-            let named = CompanionGuidance.candidate(profile, companion: "Juniper", user: nil).joined(separator: "\n")
+            let named = CompanionGuidance.researched(profile, companion: "Juniper", user: nil).joined(separator: "\n")
             #expect(!named.contains("{"), "a placeholder was left")
             #expect(!named.contains("Atlas"))
             #expect(!named.contains("Sam:"))
