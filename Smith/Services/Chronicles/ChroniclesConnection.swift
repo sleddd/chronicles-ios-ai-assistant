@@ -153,6 +153,8 @@ final class ChroniclesConnection {
     }
 
     private func opened(_ newSession: ChroniclesSession, client newClient: ChroniclesClient) async {
+        // Another account than last time: the Face ID / Touch ID copy was the other person's
+        if let previous = store.settings.chroniclesEmail, !Self.sameAccount(previous, newSession.email) { Self.forgetQuickUnlock() }
         session = newSession
         client = newClient
         let sameAccount = store.settings.chroniclesPrivacyAccount == newSession.email
@@ -274,8 +276,15 @@ final class ChroniclesConnection {
         if enabled, let session { saveQuickUnlock(session) } else if !enabled { Self.forgetQuickUnlock() }
     }
 
+    /// Two emails name the same account (as Chronicles compares them: case and spaces aside).
+    static func sameAccount(_ first: String, _ second: String) -> Bool {
+        first.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == second.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
     /// Face ID / Touch ID opens the sealed copy; the session is checked with Chronicles before use.
-    func quickUnlock() async {
+    /// `account`: the email typed on the lock screen. The copy opens only that account: Face ID /
+    /// Touch ID never signs someone into an account other than the one they asked for.
+    func quickUnlock(for account: String) async {
         guard Self.hasQuickUnlock, state == .locked else { return }
         lastError = nil
         state = .unlocking
@@ -305,6 +314,11 @@ final class ChroniclesConnection {
         }
         guard let data = opened, let saved = try? JSONValue.parse(data), let email = saved["email"]?.string, let token = saved["token"]?.string,
               let keyText = saved["key"]?.string, let keyData = Data(base64Encoded: keyText) else {
+            state = .locked
+            return
+        }
+        guard Self.sameAccount(email, account) else {
+            lastError = "\(Self.biometryName) is set up for another account. Sign in with your password."
             state = .locked
             return
         }
@@ -574,6 +588,36 @@ final class ChroniclesConnection {
         }
     }
 
+    /// Takes a priority off today's list (found by its id, else its words).
+    func removePriority(_ item: PriorityList.Item) async -> Bool {
+        await changePriorities { items in
+            guard items.contains(where: { $0.same(item) }) else { return nil }
+            return items.filter { !$0.same(item) }
+        }
+    }
+
+    /// Takes a win off today's list.
+    func removeWin(_ winID: String) async -> Bool {
+        guard let writer = liveWriter, let entry = store.snapshot?.wins.flatMap({ Int($0.entryID) }) else { return false }
+        return await save {
+            let changed = try await writer.updateWins(entryID: entry) { items in
+                items.contains(where: { $0.id == winID }) ? items.filter { $0.id != winID } : nil
+            }
+            if !changed { throw ChroniclesError.notFound("That win isn’t on the list any more.") }
+        }
+    }
+
+    /// Takes an item off one shopping list.
+    func removeShoppingItem(_ itemID: String, fromList listID: String) async -> Bool {
+        guard let writer = liveWriter, let entry = Int(listID) else { return false }
+        return await save {
+            let changed = try await writer.updateShopping(entryID: entry) { items in
+                items.contains(where: { $0.id == itemID }) ? items.filter { $0.id != itemID } : nil
+            }
+            if !changed { throw ChroniclesError.notFound("That item isn’t on the list any more.") }
+        }
+    }
+
     /// Adds a priority at the end of the list (a new list when there isn't one).
     func addPriority(_ text: String) async -> Bool {
         let words = text.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
@@ -642,16 +686,30 @@ final class ChroniclesConnection {
     func entryTopics() async -> [(id: Int, name: String)] {
         let names = await sync?.topicNameList() ?? [:]
         return names.map { (id: $0.key, name: $0.value) }
+            // Smith's own topics (AI Memory) are written by Smith, not from the quick entry
+            .filter { SmithTopics.which($0.name) == nil }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
-    /// A new entry, written by them, in a topic: its text and its tags. False when it couldn't be saved.
-    func saveEntry(topic: Int, text: String, tags: [String]) async -> Bool {
-        let cleanedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanedText.isEmpty, let writer = liveWriter else { return false }
-        var metadata: [String: JSONValue] = ["_taxonomyId": .number(Double(topic))]
-        if !tags.isEmpty { metadata["_customFields"] = .object(["tags": .array(tags.map { .string($0) })]) }
-        return await save { _ = try await writer.createEntry(content: ChroniclesShapes.html(cleanedText), metadata: .object(metadata)) }
+    /// Bill and Spending can be added: Budget & bills isn't kept from AI.
+    var financeShared: Bool { isUnlocked && !hiddenFeatures.contains("bills") }
+
+    /// Budget & bills' categories (none when it can't be read).
+    func budgetCategories() async -> [QuickFinance.Category] {
+        guard financeShared, let writer = liveWriter else { return [] }
+        return (try? await writer.budgetCategories()) ?? []
+    }
+
+    /// A new bill or spending line from the quick entry. False when it couldn't be saved.
+    func saveFinance(_ finance: QuickFinance, record: JSONValue) async -> Bool {
+        guard financeShared, let writer = liveWriter else { return false }
+        return await save { _ = try await writer.addFinanceRecord(finance, record: record) }
+    }
+
+    /// A new entry, written by them, as the quick entry composed it. False when it couldn't be saved.
+    func saveEntry(_ composed: EntryComposer.Composed) async -> Bool {
+        guard let writer = liveWriter else { return false }
+        return await save { _ = try await writer.createEntry(content: composed.content, metadata: composed.metadata) }
     }
 
     /// A scheduled dose ticked taken (with its Meals row, as Chronicles adds one), or back to not taken.

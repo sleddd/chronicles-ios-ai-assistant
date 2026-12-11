@@ -1,134 +1,132 @@
 import SwiftUI
 import SmithCore
 
-/// What is typed in the entry editor and not saved yet.
+/// What is typed in the quick entry and not saved yet: it stays until it is saved.
 struct EntryDraft: Equatable {
     var text = ""
     var tags: [String] = []
     var topicID: Int?
+    /// The topic's own fields' values, by field id.
+    var fieldValues: [String: JSONValue] = [:]
+    /// A built-in kind's fields (priority, start date, severity…), by Chronicles' names.
+    var kindFields: [String: JSONValue] = [:]
 }
 
-/// The entry editor: its own view, opened by the + on every screen. A topic, the words,
-/// and tags; saved to Chronicles. What was typed stays until it is saved.
+/// The quick entry, opened by the + on every screen: Chronicles' quick entry card, for any
+/// topic and the fields its topic has, saved to Chronicles.
 struct EntryEditorView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
-    @State private var topics: [(id: Int, name: String)] = []
-    @State private var newTag = ""
+    @State private var topics: [EntryTopic] = []
+    @State private var categories: [QuickFinance.Category] = []
     @State private var isSaving = false
     @State private var problem: String?
-    @FocusState private var isWriting: Bool
 
     var body: some View {
         @Bindable var model = app
         ZStack {
             ScreenBackground()
-            VStack(spacing: 0) {
-                HStack {
-                    Button("Close") { dismiss() }.buttonStyle(.tap).font(Theme.openSans(16)).foregroundStyle(Theme.soft)
-                    Spacer()
-                    SmithText("New entry", .sectionTitle).accessibilityAddTraits(.isHeader)
-                    Spacer()
-                    Button { save() } label: {
-                        if isSaving { ProgressView().controlSize(.small) } else { Text("Save").font(Theme.openSans(16, .medium)) }
+            ScrollView {
+                VStack(alignment: .leading, spacing: Theme.Space.large) {
+                    if !app.chronicles.isUnlocked {
+                        Text(verbatim: "Unlock Smith to save entries to Chronicles. What you write here is kept until then.")
+                            .font(Theme.openSans(14)).foregroundStyle(Theme.amber)
                     }
-                    .buttonStyle(.tap).foregroundStyle(canSave ? Theme.accent : Theme.faint).disabled(!canSave)
-                }
-                .padding(.horizontal, Theme.Space.extraLarge).padding(.vertical, Theme.Space.large)
-                Hairline()
-                ScrollView {
-                    VStack(alignment: .leading, spacing: Theme.Space.extraLarge) {
-                        if !app.chronicles.isUnlocked {
-                            SurfaceCard { SmithText("Unlock Smith to save entries to Chronicles. What you write here is kept until then.", .detail, color: Theme.amber) }
+                    QuickEntryCard(topics: topics, fields: fields, categories: categories,
+                                   context: KindForms.Context(recipes: app.store.snapshot?.recipes ?? [], trainingCategories: app.store.snapshot?.trainingCategories ?? []),
+                                   draft: $model.entryDraft,
+                                   canSave: canSave, isSaving: isSaving, problem: problem, onSave: save) {
+                        Button { dismiss() } label: {
+                            Image(systemName: "xmark").font(.system(size: 15, weight: .regular)).foregroundStyle(EntryStyle.textSecondary)
+                                .frame(width: 32, height: 32).contentShape(Rectangle())
                         }
-                        LabeledField(label: "Topic") {
-                            Menu {
-                                ForEach(topics, id: \.id) { topic in
-                                    Button(topic.name) { model.entryDraft.topicID = topic.id }
-                                }
-                            } label: {
-                                HStack {
-                                    SmithText(topicName ?? "Choose a topic", .body, color: topicName == nil ? Theme.dim : Theme.text)
-                                    Spacer()
-                                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 12)).foregroundStyle(Theme.dim)
-                                }
-                                .fieldSurface()
-                            }
-                            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
-                        }
-                        LabeledField(label: "Entry") {
-                            TextEditor(text: $model.entryDraft.text)
-                                .scrollContentBackground(.hidden)
-                                .font(Theme.openSans(16)).foregroundStyle(Theme.text).lineSpacing(5)
-                                .focused($isWriting)
-                                .frame(minHeight: 260)
-                                .padding(Theme.Space.small)
-                                .fieldSurface()
-                        }
-                        LabeledField(label: "Tags") {
-                            if !app.entryDraft.tags.isEmpty {
-                                FlowLayout(spacing: Theme.Space.small) {
-                                    ForEach(app.entryDraft.tags, id: \.self) { tag in
-                                        Button { model.entryDraft.tags.removeAll { $0 == tag } } label: {
-                                            HStack(spacing: 6) { Text(verbatim: tag); Image(systemName: "xmark").font(.system(size: 10)) }
-                                                .font(Theme.openSans(13, .medium)).foregroundStyle(Theme.accent)
-                                                .padding(.horizontal, 12).frame(height: 32)
-                                                .background(Theme.accentWash, in: Capsule())
-                                        }
-                                        .buttonStyle(.tap).accessibilityLabel("Remove tag \(tag)")
-                                    }
-                                }
-                            }
-                            HStack {
-                                TextField("", text: $newTag, prompt: Text("Add a tag").foregroundStyle(Theme.dim))
-                                    .textFieldStyle(.plain).font(Theme.openSans(16)).focusEffectDisabled().onSubmit(addTag)
-                                Button("Add", action: addTag).buttonStyle(.tap).foregroundStyle(Theme.accent).font(Theme.openSans(15, .medium))
-                                    .disabled(newTag.trimmingCharacters(in: .whitespaces).isEmpty)
-                            }
-                            .fieldSurface()
-                        }
-                        if let problem { SmithText(problem, .detail, color: Theme.rose) }
+                        .buttonStyle(.plain).accessibilityLabel("Close")
+                        .keyboardShortcut(.cancelAction)
                     }
-                    .padding(Theme.Space.extraLarge)
-                    .frame(maxWidth: Theme.contentColumn).frame(maxWidth: .infinity)
                 }
+                .padding(Theme.Space.extraLarge)
+                .frame(maxWidth: .infinity)
             }
+            .scrollIndicators(.hidden)
         }
-        .foregroundStyle(Theme.text)
+        .foregroundStyle(EntryStyle.textPrimary)
         .preferredColorScheme(.dark)
         #if os(macOS)
-        .frame(minWidth: 520, minHeight: 640)
+        .frame(minWidth: 480, idealWidth: 860, minHeight: 520, idealHeight: 680)
         #endif
+        .task(id: topic?.finance) {
+            // A bill or spending is filed under one of Budget & bills' categories
+            if topic?.finance != nil, categories.isEmpty { categories = await app.chronicles.budgetCategories() }
+        }
         .task {
-            topics = await app.chronicles.entryTopics()
-            if model.entryDraft.topicID == nil { model.entryDraft.topicID = topics.first?.id }
+            let icons = app.store.snapshot?.topicIcons ?? [:]
+            topics = await app.chronicles.entryTopics().map { EntryTopic(id: $0.id, name: $0.name, icon: icons[String($0.id)]) }
+            // Budget & bills' forms, unless it is kept from AI
+            if app.chronicles.financeShared { topics += QuickFinance.allCases.map(EntryTopic.of) }
+            // Nothing picked yet: Journal, as in Chronicles
+            if model.entryDraft.topicID == nil || !topics.contains(where: { $0.id == model.entryDraft.topicID }) {
+                model.entryDraft.topicID = (topics.first(where: TopicPicker.isJournal) ?? topics.first)?.id
+            }
         }
     }
 
-    private var topicName: String? { topics.first { $0.id == app.entryDraft.topicID }?.name }
+    private var topic: EntryTopic? { topics.first { $0.id == app.entryDraft.topicID } }
 
-    private var canSave: Bool {
-        app.chronicles.isUnlocked && app.entryDraft.topicID != nil && !isSaving
-            && !app.entryDraft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    /// The chosen topic's own fields.
+    private var fields: [TopicField] {
+        guard let topicID = app.entryDraft.topicID else { return [] }
+        return app.store.snapshot?.topicFields?[String(topicID)] ?? []
     }
 
-    private func addTag() {
-        let tag = EntryTags.clean(newTag)
-        newTag = ""
-        app.entryDraft.tags = EntryTags.adding(tag, to: app.entryDraft.tags)
+    private var input: EntryInput? {
+        guard let topic else { return nil }
+        let draft = app.entryDraft
+        return EntryInput(topicID: topic.id, topicName: topic.name, text: draft.text, tags: draft.tags, fieldValues: draft.fieldValues, kindFields: draft.kindFields)
+    }
+
+    /// A bill or spending as it would be saved, or why not yet.
+    private var financeRecord: Result<JSONValue, QuickFinance.Problem>? {
+        topic?.finance.map { $0.record(app.entryDraft.kindFields, today: Day.key()) }
+    }
+
+    private var canSave: Bool {
+        guard app.chronicles.isUnlocked, !isSaving else { return false }
+        if let financeRecord { return (try? financeRecord.get()) != nil }
+        guard let input else { return false }
+        if let kind = EntryKind.of(topicName: input.topicName), !QuickEntryKinds.isReady(kind) { return false }
+        return EntryComposer.canSave(input, fields: fields)
     }
 
     private func save() {
-        guard let topicID = app.entryDraft.topicID else { return }
+        if let finance = topic?.finance, case .success(let record)? = financeRecord, canSave {
+            saveFinance(finance, record: record)
+            return
+        }
+        guard canSave, let input, let composed = EntryComposer.compose(input, fields: fields) else { return }
         isSaving = true; problem = nil
         Task {
-            let saved = await app.chronicles.saveEntry(topic: topicID, text: app.entryDraft.text, tags: app.entryDraft.tags)
+            let saved = await app.chronicles.saveEntry(composed)
+            isSaving = false
+            if saved {
+                app.entryDraft = EntryDraft(topicID: input.topicID)
+                dismiss()
+            } else {
+                problem = app.chronicles.lastError ?? "Save failed. What you wrote is still here."
+            }
+        }
+    }
+
+    private func saveFinance(_ finance: QuickFinance, record: JSONValue) {
+        isSaving = true; problem = nil
+        let topicID = app.entryDraft.topicID
+        Task {
+            let saved = await app.chronicles.saveFinance(finance, record: record)
             isSaving = false
             if saved {
                 app.entryDraft = EntryDraft(topicID: topicID)
                 dismiss()
             } else {
-                problem = app.chronicles.lastError ?? "That didn’t save. What you wrote is still here."
+                problem = app.chronicles.lastError ?? "Save failed. What you filled in is still here."
             }
         }
     }

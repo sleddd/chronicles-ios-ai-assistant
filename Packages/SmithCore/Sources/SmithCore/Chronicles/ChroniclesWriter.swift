@@ -454,8 +454,39 @@ public struct ChroniclesWriter: Sendable {
     }
 
     func putBill(_ id: String, _ record: JSONValue) async throws {
-        let sealed = try ChroniclesCrypto.sealRecord(kind: "bills", id: id, record: record, key: session.key)
-        try await client.call("PUT", "/api/finance/bills/\(id)", ["payload": .string(sealed.payload), "iv": .string(sealed.iv)], session)
+        try await putFinanceRecord(kind: "bills", id: id, record: record)
+    }
+
+    /// One finance record, sealed to its kind and id as Chronicles seals them.
+    func putFinanceRecord(kind: String, id: String, record: JSONValue) async throws {
+        let sealed = try ChroniclesCrypto.sealRecord(kind: kind, id: id, record: record, key: session.key)
+        try await client.call("PUT", "/api/finance/\(kind)/\(id)", ["payload": .string(sealed.payload), "iv": .string(sealed.iv)], session)
+    }
+
+    /// A new bill or spending line from the quick entry, under a new id. Returns its id.
+    public func addFinanceRecord(_ finance: QuickFinance, record: JSONValue) async throws -> String {
+        let id = UUID().uuidString.lowercased()
+        try await putFinanceRecord(kind: finance.recordKind, id: id, record: record)
+        return id
+    }
+
+    /// Budget & bills' categories, to file a new bill or spending under.
+    public func budgetCategories() async throws -> [QuickFinance.Category] {
+        var records: [(id: String, record: JSONValue)] = []
+        var offset = 0, pages = 0
+        while pages < ChroniclesClient.maxPages {
+            pages += 1
+            let response = try await client.call("GET", "/api/finance/budget?v=2&offset=\(offset)", nil, session)
+            let rows = response.body["records"]?.array ?? []
+            for row in rows {
+                guard let id = row["id"]?.string, let payload = row["payload"]?.string, let iv = row["iv"]?.string,
+                      let opened = try? ChroniclesCrypto.openRecord(kind: "budget", id: id, payload: payload, iv: iv, keys: session.keys) else { continue }
+                records.append((id, opened))
+            }
+            offset += rows.count
+            if response.body["more"]?.bool != true || rows.isEmpty { break }
+        }
+        return QuickFinance.categories(records)
     }
 
     // MARK: undo

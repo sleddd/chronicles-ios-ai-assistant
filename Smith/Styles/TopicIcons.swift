@@ -9,7 +9,7 @@ enum TopicIcons {
     }
 
     private static let symbols: [String: String] = [
-        "check": "checkmark", "circle-check": "checkmark.circle", "clipboard-list": "list.clipboard", "calendar-check": "calendar.badge.checkmark",
+        "receipt": "doc.plaintext", "wallet": "wallet.bifold", "check": "checkmark", "circle-check": "checkmark.circle", "clipboard-list": "list.clipboard", "calendar-check": "calendar.badge.checkmark",
         "calendar": "calendar", "bullseye": "target", "flag": "flag", "book": "book.closed", "book-open": "book", "pen": "pencil",
         "magnifying-glass": "magnifyingglass", "heart": "heart", "star": "star", "lightbulb": "lightbulb", "bolt": "bolt",
         "quote-left": "quote.opening", "briefcase": "briefcase", "graduation-cap": "graduationcap",

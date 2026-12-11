@@ -110,7 +110,11 @@ struct DashboardScreen: View {
         // The first item is always the highlighted card: what is under way, else what comes next
         let lead = current ?? later.first ?? items.first { $0.start == nil }
         let leadLabel = current != nil ? "Now • \(DayPlan.clock(DayPlan.nowText()))" : "Next • \(lead?.timeText ?? "")"
-        let upcoming = later.filter { $0 != lead }.prefix(2)
+        // Under it, up to four more: what comes later today first, then what has no time, then
+        // what was earlier (so the highlighted item is never shown alone when there is more)
+        let untimed = items.filter { $0.start == nil }
+        let earlier = items.filter { !later.contains($0) && !untimed.contains($0) }
+        let upcoming = (later + untimed + earlier).filter { $0 != lead }.prefix(4)
         var markDone: (() -> Void)?
         if let task = lead?.task, app.ticker.canTick, !app.ticker.isDone(task) { markDone = { app.ticker.setTask(task, done: true) } }
         return TodaysPlanWidget(leadTitle: lead?.title, leadLabel: leadLabel, leadTaskID: lead?.task?.id,
@@ -128,7 +132,8 @@ struct DashboardScreen: View {
     private func focusPanel(_ overview: DayOverview) -> some View {
         TodaysFocusWidget(priorities: overview.priorityItems, isDone: { app.ticker.isDone($0) }, canTick: app.ticker.canTick,
                           onToggle: { priority in app.ticker.setPriority(priority, done: !app.ticker.isDone(priority)) },
-                          onAdd: { text in await app.chronicles.addPriority(text) })
+                          onAdd: { text in await app.chronicles.addPriority(text) },
+                          onRemove: { priority in Task { await app.chronicles.removePriority(priority) } })
     }
 
     /// Home's widgets. Today's Plan with Priorities at the top, then Wellness with Meds (each pair two
@@ -220,8 +225,9 @@ struct DashboardScreen: View {
     }()
 
     private func winsWidget(_ overview: DayOverview) -> some View {
-        WinsWidget(wins: overview.wins.map(\.text),
-                   onAdd: { text in await app.chronicles.addWin(text) ? nil : (app.chronicles.lastError ?? "That didn’t save.") })
+        WinsWidget(wins: overview.wins.map { (id: $0.id, text: $0.text) },
+                   onAdd: { text in await app.chronicles.addWin(text) ? nil : (app.chronicles.lastError ?? "That didn’t save.") },
+                   onRemove: { winID in Task { await app.chronicles.removeWin(winID) } })
     }
 
     private func habitsWidget(_ overview: DayOverview) -> some View {
@@ -265,7 +271,8 @@ struct DashboardScreen: View {
                               },
                               onAdd: list.map { list in
                                   { name in await app.chronicles.addShoppingItem(name, toList: list.entryID) ? nil : (app.chronicles.lastError ?? "That didn’t save.") }
-                              })
+                              },
+                              onRemove: { itemID in if let list { Task { await app.chronicles.removeShoppingItem(itemID, fromList: list.entryID) } } })
     }
 
     // MARK: recent memories

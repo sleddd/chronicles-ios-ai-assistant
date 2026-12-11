@@ -62,12 +62,19 @@ public enum ExportParser {
             }
         }
 
+        // Each topic's own fields: only for topics that came through (none kept from AI)
+        let fieldsByTopic = TopicFields.parse(settings["topicCustomFields"]).filter { topicID, _ in
+            snapshot.topics[topicID] != nil && !(Int(topicID).map(keptFromAI.topics.contains) ?? true)
+        }
+        snapshot.topicFields = fieldsByTopic.isEmpty ? nil : fieldsByTopic
+
         let habitLog = settings["habitLog"]?.object ?? [:]
         var journal: [TransientJournalEntry] = []
         var newestPriorities: (created: String, list: PriorityList)?
         var newestWins: (created: String, list: WinsList)?
         var openShopping: [(created: String, list: ShoppingList)] = []
         var menuDays: [String: [PlannedMeal]] = [:]
+        var trainingCategories: [String] = []
 
         for entry in root["entries"]?.array ?? [] {
             guard let id = idString(entry["id"]) else { continue }
@@ -223,8 +230,16 @@ public enum ExportParser {
                 if content == "[Decryption failed]" { continue }
                 journal.append(TransientJournalEntry(id: id, day: createdDay ?? "", topicIDs: topicID.map { [$0] } ?? [], text: text,
                                                      tags: EntryTags.of(customFields)))
+            case "training_plan":
+                // Its categories' names, each once (Chronicles' categoryNames)
+                for category in customFields["categories"]?.array ?? [] {
+                    let name = (category["name"]?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !name.isEmpty, !trainingCategories.contains(where: { $0.lowercased() == name.lowercased() }) {
+                        trainingCategories.append(String(name.prefix(maxName)))
+                    }
+                }
             default:
-                continue // meals, symptoms, recipes, wins… not used
+                continue // meals, symptoms, wins… not used
             }
         }
         snapshot.priorities = newestPriorities?.list
@@ -232,6 +247,7 @@ public enum ExportParser {
         let openLists = openShopping.sorted { $0.created > $1.created }.map(\.list)
         snapshot.shoppingLists = openLists.isEmpty ? nil : openLists
         snapshot.menuDays = menuDays.isEmpty ? nil : menuDays
+        snapshot.trainingCategories = trainingCategories.isEmpty ? nil : Array(trainingCategories.prefix(50))
 
         // Dose logs from the last 60 days.
         let cutoff = Day.addDays(Day.key(for: now), -60)

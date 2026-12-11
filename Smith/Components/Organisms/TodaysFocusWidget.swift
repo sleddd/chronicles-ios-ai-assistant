@@ -10,6 +10,8 @@ struct TodaysFocusWidget: View {
     let onToggle: (PriorityList.Item) -> Void
     /// Adds a priority from the field at the foot; nil when saved, else why not.
     var onAdd: (String) async -> String? = { _ in nil }
+    /// Takes a priority off the list.
+    var onRemove: ((PriorityList.Item) -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -20,7 +22,8 @@ struct TodaysFocusWidget: View {
             }
             DividedRows {
                 ForEach(priorities, id: \.key) { priority in
-                    PriorityRow(title: priority.text, isDone: isDone(priority), isEnabled: canTick) { onToggle(priority) }
+                    PriorityRow(title: priority.text, isDone: isDone(priority), isEnabled: canTick, toggle: { onToggle(priority) },
+                                onRemove: onRemove.map { remove in { remove(priority) } })
                 }
                 AddLineField(placeholder: "Add a priority", onAdd: onAdd)
             }

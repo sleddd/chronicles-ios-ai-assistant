@@ -59,8 +59,9 @@ struct LockView: View {
                                 SecureField("", text: $password, prompt: Text("Chronicles password").foregroundStyle(Theme.planSecondary))
                                     .textContentType(.password).focused($focus, equals: .password).onSubmit(submit)
                             }
-                            if app.store.settings.quickUnlock && ChroniclesConnection.hasQuickUnlock {
-                                Button { Task { await chronicles.quickUnlock() } } label: {
+                            // Face ID / Touch ID opens the account it was set up for, and only while that's the email here
+                            if app.store.settings.quickUnlock && ChroniclesConnection.hasQuickUnlock && isQuickUnlockAccount {
+                                Button { Task { await chronicles.quickUnlock(for: email) } } label: {
                                     HStack(spacing: 14) {
                                         Image(systemName: ChroniclesConnection.biometryName == "Face ID" ? "faceid" : "touchid").font(.system(size: 24, weight: .light))
                                         Text(verbatim: "Unlock with \(ChroniclesConnection.biometryName)").font(Theme.workSans(19, .thin))
@@ -96,7 +97,8 @@ struct LockView: View {
         }
         .environment(\.colorScheme, .dark)
         .onAppear {
-            email = app.store.settings.chroniclesEmail ?? ""
+            // The account last used, unless something is already typed
+            if email.isEmpty { email = app.store.settings.chroniclesEmail ?? "" }
             offerQuickUnlock()
             // The keyboard only when there is no Face ID / Touch ID to wait for: the two
             // asking at once leaves the fields without the keyboard
@@ -114,9 +116,15 @@ struct LockView: View {
     private func offerQuickUnlock() {
         let chronicles = app.chronicles
         guard !offeredQuickUnlock, scenePhase == .active, chronicles.state == .locked,
-              app.store.settings.quickUnlock, ChroniclesConnection.hasQuickUnlock else { return }
+              app.store.settings.quickUnlock, ChroniclesConnection.hasQuickUnlock, isQuickUnlockAccount else { return }
         offeredQuickUnlock = true
-        Task { await chronicles.quickUnlock() }
+        Task { await chronicles.quickUnlock(for: email) }
+    }
+
+    /// The email typed is the account Face ID / Touch ID was set up for.
+    private var isQuickUnlockAccount: Bool {
+        guard let account = app.store.settings.chroniclesEmail else { return false }
+        return ChroniclesConnection.sameAccount(email, account)
     }
 
     private func submit() {

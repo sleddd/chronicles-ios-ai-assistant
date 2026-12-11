@@ -2,8 +2,10 @@ import SwiftUI
 
 /// Wins on Home: today's wins, each ticked, and a line to add another.
 struct WinsWidget: View {
-    let wins: [String]
+    let wins: [(id: String, text: String)]
     let onAdd: (String) async -> String?
+    /// Takes a win off the list, by its id.
+    var onRemove: ((String) -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -11,12 +13,13 @@ struct WinsWidget: View {
                 SmithText("\(wins.count) today", .widgetNote).lineLimit(1).fixedSize()
             }
             DividedRows(rowPadding: 14) {
-                ForEach(Array(wins.enumerated()), id: \.offset) { _, win in
+                ForEach(wins, id: \.id) { win in
                     HStack(spacing: 24) {
                         TickCircle(isDone: true).frame(width: 32)
-                        SmithText(win, .focusTitle).lineSpacing(5).fixedSize(horizontal: false, vertical: true)
+                        SmithText(win.text, .focusTitle).lineSpacing(5).fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    .removable("Remove \(win.text)", remove: onRemove.map { remove in { remove(win.id) } })
                 }
                 AddLineField(placeholder: "Add a win", onAdd: onAdd)
             }
@@ -74,6 +77,8 @@ struct ShoppingWidget: View {
     let onToggle: (String) -> Void
     /// Adds an item to the list showing; nil when there's no list to add to.
     var onAdd: ((String) async -> String?)? = nil
+    /// Takes an item off the list showing, by its id.
+    var onRemove: ((String) -> Void)? = nil
     @State private var showsAll = false
     /// How many show before "N more" (which opens the rest in place).
     private let shown = 6
@@ -97,6 +102,7 @@ struct ShoppingWidget: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.tap).disabled(!canTick)
+                    .removable("Remove \(item.name)", enabled: canTick, remove: onRemove.map { remove in { remove(item.id) } })
                 }
                 if items.count > shown {
                     Button { withAnimation(.easeInOut(duration: 0.25)) { showsAll.toggle() } } label: {

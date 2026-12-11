@@ -127,6 +127,7 @@ struct DesignPreview: View {
         write(ImageRenderer(content: UnlockPreview()), to: path.replacingOccurrences(of: ".png", with: "-unlock.png"), scale: 2)
         write(ImageRenderer(content: MenuPreview()), to: path.replacingOccurrences(of: ".png", with: "-menu.png"), scale: 2)
         write(ImageRenderer(content: SettingsCardPreview()), to: path.replacingOccurrences(of: ".png", with: "-settings.png"), scale: 2)
+        write(ImageRenderer(content: QuickEntryPreview()), to: path.replacingOccurrences(of: ".png", with: "-entry.png"), scale: 2)
         AccentPalette.shared.saved = "#a34f3d"
         write(ImageRenderer(content: ListWidgetsPreview()), to: path.replacingOccurrences(of: ".png", with: "-lists.png"), scale: 2)
         AccentPalette.shared.saved = nil
@@ -271,7 +272,7 @@ struct ListWidgetsPreview: View {
                                                       PlannedMeal(slot: "lunch", name: "Lentil soup"), PlannedMeal(slot: "dinner", name: "Roast vegetables")])
             }
             WidgetPanel { QuoteWidget(quote: DailyThought.quote(offset: 4)) { _ in } }
-            WidgetPanel { WinsWidget(wins: ["Finished the first draft"], onAdd: { _ in nil }) }
+            WidgetPanel { WinsWidget(wins: [(id: "w1", text: "Finished the first draft")], onAdd: { _ in nil }, onRemove: { _ in }) }
             WidgetPanel {
                 HabitsWidget(habits: [
                     HabitRowModel(id: "a", name: "Drink water", isDoneToday: true, recentDays: [true, true, true, true]),
@@ -423,6 +424,42 @@ struct DayPreview: View {
             Spacer(minLength: 0)
         }
         .padding(24)
+    }
+}
+
+/// The quick entry with made-up topics: an event and a symptom wide, a task narrow.
+struct QuickEntryPreview: View {
+    static let topics = [EntryTopic(id: 1, name: "Event", icon: nil), EntryTopic(id: 2, name: "Task", icon: nil), EntryTopic(id: 3, name: "Symptom", icon: nil),
+                         EntryTopic.of(.bill), EntryTopic.of(.spending), EntryTopic(id: 4, name: "Media", icon: nil),
+                         EntryTopic(id: 5, name: "Training plan", icon: nil), EntryTopic(id: 6, name: "Routines", icon: nil), EntryTopic(id: 7, name: "Menu plan", icon: nil)]
+    static let categories = [QuickFinance.Category(id: "a", name: "Housing", order: 0), QuickFinance.Category(id: "b", name: "Groceries", order: 1)]
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 24) {
+            VStack(spacing: 24) {
+                card(topicID: 4, kindFields: ["mediaType": "movie", "shelf": "current", "progress": 40, "rating": 3.5, "tags": ["comfort watch"]])
+                card(topicID: 5, kindFields: ["categories": [["id": "c1", "name": "Aerobic", "exerciseTypes": ["walking", "running"]]],
+                                              "phases": [["id": "p1", "name": "Phase 1", "weeks": "6", "targets": ["c1": "12"]]]])
+            }
+            .frame(width: 900)
+            VStack(spacing: 24) {
+                card(topicID: 6, kindFields: ["days": [1, 3, 5], "items": [["id": "i1", "name": "Pigeon pose", "amount": "2 min"]]])
+                card(topicID: 7, kindFields: [:])
+            }
+            .frame(width: 390)
+        }
+        .padding(24)
+        .background { ScreenBackground() }
+        .environment(AppModel.shared)
+        .environment(\.colorScheme, .dark)
+    }
+
+    private func card(topicID: Int, kindFields: [String: JSONValue]) -> some View {
+        QuickEntryCard(topics: Self.topics, fields: [], categories: Self.categories,
+                       draft: .constant(EntryDraft(topicID: topicID, kindFields: kindFields)),
+                       canSave: true, isSaving: false, problem: nil, onSave: {}) {
+            Image(systemName: "xmark").foregroundStyle(EntryStyle.textSecondary)
+        }
     }
 }
 #endif

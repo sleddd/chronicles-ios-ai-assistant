@@ -442,6 +442,10 @@ public struct ChroniclesSnapshot: Codable, Equatable, Sendable {
     public var topics: [String: String] = [:]
     /// Each topic's icon as Chronicles names it ("brain", "book"…), when it has one.
     public var topicIcons: [String: String]? = nil
+    /// Each topic's own fields (Chronicles: Topics → a topic → Fields), by topic id, for the quick entry.
+    public var topicFields: [String: [TopicField]]? = nil
+    /// The categories across the training plans, for a routine's or exercise's Training row.
+    public var trainingCategories: [String]? = nil
     /// Wellness check-ins from the last week: the numbers and choices only (never the notes).
     public var wellness: [WellnessDay] = []
     /// From the Allergy topic: what they're allergic to, as they wrote it ("Eggs", "Coffee").

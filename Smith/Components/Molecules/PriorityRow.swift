@@ -6,6 +6,8 @@ struct PriorityRow: View {
     let isDone: Bool
     var isEnabled = true
     let toggle: () -> Void
+    /// Takes it off the list (none: it can't be removed here).
+    var onRemove: (() -> Void)? = nil
 
     var body: some View {
         HStack(alignment: .center, spacing: 24) {
@@ -22,5 +24,6 @@ struct PriorityRow: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .removable("Remove \(title)", enabled: isEnabled, remove: onRemove)
     }
 }
