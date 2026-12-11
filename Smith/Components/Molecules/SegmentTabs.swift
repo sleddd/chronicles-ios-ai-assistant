@@ -7,8 +7,23 @@ struct SegmentTabs<Tab: Hashable>: View {
     @Binding var selection: Tab
     let title: (Tab) -> String
     let icon: (Tab) -> String
+    /// Many tabs (Health's): each as wide as its name, the row scrolling sideways when they don't fit.
+    var scrolls = false
 
     var body: some View {
+        if scrolls {
+            ScrollView(.horizontal) { row.fixedSize(horizontal: true, vertical: false) }
+                .scrollIndicators(.hidden)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            row
+                // A phone's width at most, at the start of the line on anything wider
+                .frame(maxWidth: Self.widest)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var row: some View {
         HStack(spacing: 6) {
             ForEach(tabs, id: \.self) { tab in
                 let isChosen = selection == tab
@@ -19,7 +34,8 @@ struct SegmentTabs<Tab: Hashable>: View {
                         Text(verbatim: title(tab)).font(Theme.openSans(15, weightValue: 500)).lineLimit(1)
                     }
                     .foregroundStyle(isChosen ? Theme.planText : Theme.planSecondary)
-                    .frame(maxWidth: .infinity).frame(height: 44)
+                    .padding(.horizontal, scrolls ? 16 : 0)
+                    .frame(maxWidth: scrolls ? nil : .infinity).frame(height: 44)
                     .background(isChosen ? Theme.planAccent.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(isChosen ? Theme.planAccent.opacity(0.7) : .clear, lineWidth: 1))
                     .contentShape(Rectangle())
@@ -31,9 +47,6 @@ struct SegmentTabs<Tab: Hashable>: View {
         .padding(6)
         .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.white.opacity(0.07), lineWidth: 1))
-        // A phone's width at most, at the start of the line on anything wider
-        .frame(maxWidth: Self.widest)
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// The widest the tabs get: about a phone's width.

@@ -64,7 +64,7 @@ struct AppShell: View {
         switch app.tab {
         case .home: NavigationStack(path: $model.navigationPath) { DashboardScreen().routes() }
         case .journal: NavigationStack(path: $model.navigationPath) { JournalScreen().routes() }
-        case .health: NavigationStack(path: $model.navigationPath) { ComingSoonScreen(tab: .health).routes() }
+        case .health: NavigationStack(path: $model.navigationPath) { HealthScreen().routes() }
         case .more: NavigationStack(path: $model.navigationPath) { SettingsScreen(showsBack: false).routes() }
         }
     }

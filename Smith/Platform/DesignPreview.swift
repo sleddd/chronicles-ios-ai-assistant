@@ -130,6 +130,7 @@ struct DesignPreview: View {
         write(ImageRenderer(content: QuickEntryPreview()), to: path.replacingOccurrences(of: ".png", with: "-entry.png"), scale: 2)
         write(ImageRenderer(content: JournalPreview()), to: path.replacingOccurrences(of: ".png", with: "-journal.png"), scale: 2)
         write(ImageRenderer(content: LettersPreview()), to: path.replacingOccurrences(of: ".png", with: "-letters.png"), scale: 2)
+        write(ImageRenderer(content: HealthPreview()), to: path.replacingOccurrences(of: ".png", with: "-health.png"), scale: 1)
         write(ImageRenderer(content: CharactersLayoutPreview()), to: path.replacingOccurrences(of: ".png", with: "-characters.png"), scale: 1)
         AccentPalette.shared.saved = "#a34f3d"
         write(ImageRenderer(content: ListWidgetsPreview()), to: path.replacingOccurrences(of: ".png", with: "-lists.png"), scale: 2)
@@ -548,6 +549,39 @@ struct CharactersLayoutPreview: View {
         }
         .padding(24)
         .frame(width: 1300)
+        .background { ScreenBackground() }
+        .environment(AppModel.shared)
+        .environment(\.colorScheme, .dark)
+    }
+}
+/// Health's parts with made-up numbers: daily totals, the macro ring, a meals table, the segments.
+struct HealthPreview: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            UnderlineTabs(tabs: HealthScreen.Tab.allCases, selection: .constant(.meals), title: { $0.title })
+            HStack(alignment: .top, spacing: 24) {
+                VStack(spacing: 0) {
+                    NutrientTotalRow(label: "Calories", value: "1517", goal: "kcal", fill: 0, met: false)
+                    Rectangle().fill(EntryStyle.borderSubtle).frame(height: 1)
+                    NutrientTotalRow(label: "Vitamin B12", value: "1.7", goal: "/ 2.4 mcg", fill: 0.7, met: false)
+                    Rectangle().fill(EntryStyle.borderSubtle).frame(height: 1)
+                    NutrientTotalRow(label: "Vitamin C", value: "80", goal: "/ 75 mg", fill: 1, met: true)
+                }
+                .chroniclesCard(padding: 22).frame(maxWidth: .infinity)
+                MacroDonut(shares: HealthLibrary.macroShares(["protein": 32, "carbs": 129, "fat": 98])!).chroniclesCard(padding: 28).frame(maxWidth: .infinity)
+            }
+            HealthTable(columns: ["Item", "Calories", "Protein g", "Fat g"],
+                        rows: [[.init(text: "Porridge with berries", detail: "Breakfast"), .init(text: "320", italic: true), .init(text: "9", italic: true), .init(text: "6")],
+                               [.init(text: "Day total", bold: true), .init(text: "320", accent: true, bold: true), .init(text: "9", bold: true), .init(text: "6", bold: true)]])
+                .chroniclesCard(padding: 20)
+            HStack {
+                JoinedSegments(choices: HealthScreen.ExerciseView.allCases, selection: .constant(.schedule)) { $0.title }
+                Spacer()
+                OutlinePillButton(title: "Add exercise") {}
+            }
+        }
+        .padding(24)
+        .frame(width: 1100)
         .background { ScreenBackground() }
         .environment(AppModel.shared)
         .environment(\.colorScheme, .dark)
