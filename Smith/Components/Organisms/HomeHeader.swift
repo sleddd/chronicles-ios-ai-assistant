@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The top of Home: the greeting at the left and the orb (when there is an AI to talk to) at the right.
-struct HomeHeader<Orb: View>: View {
+struct HomeHeader<Orb: View, BesideOrb: View>: View {
     let greeting: String
     /// The line under it: today's date, then the weather and the city when known.
     var date: String = ""
@@ -9,6 +9,8 @@ struct HomeHeader<Orb: View>: View {
     var weather: String? = nil
     var city: String? = nil
     @ViewBuilder var orb: Orb
+    /// Shown just before the orb (the mute button), when there is anything.
+    @ViewBuilder var besideOrb: BesideOrb
 
     var body: some View {
         HStack(alignment: .center, spacing: 0) {
@@ -21,9 +23,19 @@ struct HomeHeader<Orb: View>: View {
                 dayLine
             }
             Spacer(minLength: HomeHeaderMetrics.orbToText)
+            besideOrb
             // Laid out at the orb's own size; its glow spills past it
             orb.frame(width: HomeHeaderMetrics.orbSize, height: HomeHeaderMetrics.orbSize)
         }
+    }
+}
+
+extension HomeHeader where BesideOrb == EmptyView {
+    /// A header with nothing beside the orb.
+    init(greeting: String, date: String = "", weatherIcon: String? = nil, weather: String? = nil, city: String? = nil,
+         @ViewBuilder orb: () -> Orb) {
+        self.init(greeting: greeting, date: date, weatherIcon: weatherIcon, weather: weather, city: city,
+                  orb: orb, besideOrb: { EmptyView() })
     }
 }
 

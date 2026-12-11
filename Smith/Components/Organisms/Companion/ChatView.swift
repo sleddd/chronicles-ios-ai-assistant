@@ -210,8 +210,8 @@ struct ChatView: View {
                     } else {
                         Color.clear.frame(width: ChatBubbleStyle.orbGutter, height: 1)
                     }
-                    Text(EmoteText.styled(lineID: line.id, text: line.text))
-                        .font(Theme.rounded(17)).foregroundStyle(Theme.soft).lineSpacing(7).textSelection(.enabled)
+                    ReplyText(blocks: EmoteText.formatted(lineID: line.id, text: line.text))
+                        .font(Theme.rounded(17)).foregroundStyle(Theme.soft)
                         .saturation(ChatBubbleStyle.emojiSaturation)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 22).padding(.vertical, 20)

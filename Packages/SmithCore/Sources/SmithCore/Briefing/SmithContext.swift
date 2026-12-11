@@ -62,8 +62,9 @@ public struct SmithContext: Sendable {
             // First: who to be, the persona card chosen in Settings
             var sections = Self.personaCardSent ? [persona.card.prompt(companionName: companionName)] : []
             sections.append(identity)
+            if Self.principlesOn { sections.append(CompanionPrinciples.text) }
             if Self.participationOn { sections.append(contentsOf: guidance ?? [Self.participation]) }
-            sections.append(Self.toolAccess)
+            if Self.toolAccessOn { sections.append(Self.toolAccess) }
             if memoryEnabled { sections.append(Self.memoryFoundation) }
             // What the voice can do, for replies read aloud
             if spoken { sections.append(expressiveVoice ? PersonaPrompt.voiceCues : PersonaPrompt.plainSpeech) }
@@ -97,13 +98,23 @@ public struct SmithContext: Sendable {
 
     /// Whether the selected persona card (its Prompt section) goes into the current prompt, first, before
     /// the identity line. On again 2026-12-09; the old persona prompt stays off.
-    public static let personaCardSent = true
+    /// Off since 2026-12-11, at the owner's request: no persona for the moment.
+    public static let personaCardSent = false
+
+    /// Whether the owner's principles (`CompanionPrinciples`, 2026-12-11) follow the identity line.
+    /// Off again the same day, at the owner's request (the text stays in `CompanionPrinciples`).
+    public static let principlesOn = false
 
     /// Two switches, for testing each on its own (with neither, with the principles only, with both):
     /// the conversation principles, and the energy and receptivity assessment written before each
     /// reply (`ConversationState`; off, nothing is asked for and no reading goes with messages).
-    public static let participationOn = true
-    public static let assessmentOn = true
+    /// Off since 2026-12-11, at the owner's request (all of it: `CompanionGuidance` too).
+    public static let participationOn = false
+    /// Whether the paragraph on using capabilities (`toolAccess`) is sent. Off since 2026-12-11,
+    /// at the owner's request; each tool still carries its own description.
+    public static let toolAccessOn = false
+    /// Off since 2026-12-11, at the owner's request.
+    public static let assessmentOn = false
 
     /// How to take part in a conversation.
     public static let participation = """

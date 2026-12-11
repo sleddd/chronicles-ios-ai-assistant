@@ -52,6 +52,10 @@ extension VoiceIO {
         var spoken = reply.replacingOccurrences(of: "**", with: "")
         // A voice cue is left out; emphasis keeps its words
         spoken = Asterisks.map(spoken, cue: { _ in "" }, emphasis: { $0 })
+        // A link is read as its words, never its address; list marks and dividers aren't read
+        spoken = spoken.replacingOccurrences(of: #"\[([^\]]+)\]\([^)]*\)"#, with: "$1", options: .regularExpression)
+        spoken = spoken.replacingOccurrences(of: #"(?m)^\s*(?:[-+•]|\d{1,4}[.)])\s+"#, with: "", options: .regularExpression)
+        spoken = spoken.replacingOccurrences(of: #"(?m)^\s*(?:-{3,}|\*{3,}|_{3,})\s*$"#, with: "", options: .regularExpression)
         spoken = spoken.replacingOccurrences(of: #"[#*_`>]"#, with: "", options: .regularExpression)
         spoken = spoken.unicodeScalars.filter { !$0.properties.isEmojiPresentation }.map(String.init).joined()
         return spoken.trimmingCharacters(in: .whitespacesAndNewlines)

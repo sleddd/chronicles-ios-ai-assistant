@@ -15,6 +15,7 @@ struct ConversationScreen: View {
                 HStack(spacing: Theme.Space.small) {
                     SmithText(CompanionName.resolved(app.store.settings.name), .sectionTitle)
                     Spacer()
+                    MuteButton()
                     IconButton(systemName: "arrow.clockwise", label: "Start over", tint: Theme.soft) { app.startOver() }
                     IconButton(systemName: "xmark", label: "Done", tint: Theme.soft) { app.endConversation() }
                 }

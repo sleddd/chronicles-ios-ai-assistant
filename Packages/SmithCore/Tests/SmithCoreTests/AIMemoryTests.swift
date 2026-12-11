@@ -28,9 +28,11 @@ import Testing
         let card = SmithContext.personaCardSent ? context.persona.card.prompt(companionName: CompanionName.fallback) + "\n\n" : ""
         let talk = SmithContext.participationOn ? "\n\n" + SmithContext.participation : ""
         let reading = SmithContext.assessmentOn ? "\n\n" + ConversationState.instructions : ""
-        #expect(context.stableBlocks(spoken: false).map(\.text) == [card + who + talk + "\n\n" + SmithContext.toolAccess + reading])
+        let tools = SmithContext.toolAccessOn ? "\n\n" + SmithContext.toolAccess : ""
+        let principles = SmithContext.principlesOn ? "\n\n" + CompanionPrinciples.text : ""
+        #expect(context.stableBlocks(spoken: false).map(\.text) == [card + who + principles + talk + tools + reading])
         context.memoryEnabled = true
-        #expect(context.stableBlocks(spoken: false).map(\.text) == [card + who + talk + "\n\n" + SmithContext.toolAccess + "\n\n" + SmithContext.memoryFoundation + reading])
+        #expect(context.stableBlocks(spoken: false).map(\.text) == [card + who + principles + talk + tools + "\n\n" + SmithContext.memoryFoundation + reading])
     }
 
     @Test func identityNamesBothCompanionAndUser() {
@@ -41,7 +43,7 @@ import Testing
         #expect(context.identity == "You are Nova, a warm, empathetic, and socially intelligent, curious, and intellectually independent companion talking with Alex. Always start new conversations with a friendly, welcoming greeting. Acknowledge the user's emotional tone, validate their perspective, and keep the conversation natural and encouraging.")
         // The persona card first (when sent), then who is who
         let card = SmithContext.personaCardSent ? context.persona.card.prompt(companionName: "Nova") + "\n\n" : ""
-        #expect(context.stableBlocks(spoken: false)[0].text.hasPrefix(card + context.identity + "\n\n"))
+        #expect(context.stableBlocks(spoken: false)[0].text.hasPrefix(card + context.identity))
     }
 
     @Test func memoryInContextSaysWhomItIsAbout() throws {

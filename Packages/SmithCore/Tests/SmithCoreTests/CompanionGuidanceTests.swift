@@ -62,7 +62,7 @@ struct CompanionGuidanceTests {
     @Test func previousConfigurationIsPreservedForRollback() {
         #expect(CompanionGuidance.integrated)
         let app = Self.system(Self.context())
-        #expect(app.contains(SmithContext.participation))
+        #expect(app.contains(SmithContext.participation) == SmithContext.participationOn)
         #expect(!app.contains(CompanionGuidance.independence))
         #expect(!app.contains(CompanionGuidance.conversation))
     }
@@ -171,7 +171,9 @@ struct CompanionGuidanceTests {
         let text = Self.system(smithContext)
         let card = persona.card.prompt(companionName: "Sam")
         #expect(SmithContext.personaCardSent && !card.isEmpty)
-        #expect(text.hasPrefix(card + "\n\n" + smithContext.identity + "\n\nConversation"))
+        // The conversation guidance follows the identity line only while it is sent
+        #expect(text.hasPrefix(card + "\n\n" + smithContext.identity + (SmithContext.participationOn ? "\n\nConversation" : "")))
+        #expect(text.contains("\n\nConversation\n") == SmithContext.participationOn)
         #expect(!text.contains(PersonaPrompt.plainSpeech))
         smithContext.expressiveVoice = false
         #expect(smithContext.stableBlocks(spoken: true).map(\.text).joined().contains(PersonaPrompt.plainSpeech))
@@ -183,7 +185,8 @@ struct CompanionGuidanceTests {
             var smithContext = Self.context(CompanionGuidance.candidate(.openAI, companion: "Sam", user: "Atlas"))
             smithContext.persona = persona
             let text = Self.system(smithContext)
-            #expect(text.hasPrefix(smithContext.identity + "\n\nConversation"))
+            // The identity line leads; the owner's principles follow it while they're sent
+            #expect(text.hasPrefix(smithContext.identity + (SmithContext.principlesOn ? "\n\n" + CompanionPrinciples.text : "")))
             #expect(!text.contains(persona.card.prompt(companionName: "Sam")))
         }
     }

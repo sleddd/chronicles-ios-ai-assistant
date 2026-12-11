@@ -11,6 +11,7 @@ struct DesignPreview: View {
             panel { home }
             panel { listScreen }
             panel { formScreen }
+            panel { replyFormatting }
         }
         .padding(24)
         .background(Color(red: 0.2, green: 0.2, blue: 0.24))
@@ -24,6 +25,32 @@ struct DesignPreview: View {
             .clipShape(RoundedRectangle(cornerRadius: 36, style: .continuous))
             .foregroundStyle(Theme.text)
     }
+
+    /// A reply bubble laid out from Markdown (made-up text), with the mute button beside the orb.
+    private var replyFormatting: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            ScreenTitleBar(title: "Sam")
+            ReplyText(blocks: EmoteText.formatted(Self.sampleReply))
+                .font(Theme.rounded(17)).foregroundStyle(Theme.soft)
+                .padding(.horizontal, 22).padding(.vertical, 20)
+                .glassBubble(dark: true)
+            Spacer(minLength: 0)
+        }
+        .padding(24)
+    }
+
+    static let sampleReply = """
+        ## Weekend ideas
+        *smiles* A few that fit the **forecast**:
+        - A walk by the river
+          - bring a thermos
+        - The new exhibit at the *museum*
+        1. Saturday: market
+        2. Sunday: rest
+        > Small plans hold up best.
+        ---
+        See [the schedule](https://example.org) or try `open late`.
+        """
 
     private var home: some View {
         VStack(spacing: 0) {

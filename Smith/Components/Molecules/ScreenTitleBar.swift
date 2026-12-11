@@ -17,7 +17,10 @@ struct ScreenTitleBar: View {
             SmithText(title, .screenTitle).lineLimit(1).minimumScaleFactor(0.7).accessibilityAddTraits(.isHeader)
             Spacer(minLength: Theme.Space.small)
             // As on Home: the orb at the right, tap to talk
-            if app.hasAI { TalkOrb(size: Self.orbSize).frame(width: Self.orbSize, height: Self.orbSize) }
+            if app.hasAI {
+                MuteButton()
+                TalkOrb(size: Self.orbSize).frame(width: Self.orbSize, height: Self.orbSize)
+            }
         }
     }
 }
