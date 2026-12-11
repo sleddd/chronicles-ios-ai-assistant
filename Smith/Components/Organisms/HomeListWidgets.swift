@@ -170,6 +170,9 @@ struct EntryThumbnail: View {
         .accessibilityHidden(true)
     }
 
+    /// A picture from its bytes, for anything that shows an entry's.
+    static func imageFrom(_ data: Data) -> Image? { image(data) }
+
     private static func image(_ data: Data) -> Image? {
         #if os(macOS)
         NSImage(data: data).map { Image(nsImage: $0) }

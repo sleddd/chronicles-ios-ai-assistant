@@ -30,6 +30,8 @@ final class AppModel {
     var tab: AppTab = .home
     /// The screens opened on top of the current tab's own (one stack: only one tab shows at a time).
     var navigationPath = NavigationPath()
+    /// A screen with its own writing (Letters) is showing: the companion's message box steps aside.
+    var hidesMessageBar = false
     /// The list of every screen, opened from More in the bar.
     var showMore = false
     /// The stopwatch on tasks (time tracked per task, today).

@@ -17,14 +17,16 @@ struct AppShell: View {
             } else {
                 VStack(spacing: 0) {
                     tabScreen
-                    if app.hasAI {
+                    if app.hasAI, !app.hidesMessageBar {
+                        // The whole width, with the page's side margins
                         CompanionMessageBar()
-                            .frame(maxWidth: Theme.contentColumn).frame(maxWidth: .infinity)
+                            .frame(maxWidth: .infinity)
                             .background { BarGlass() }
                     }
                     BottomTabBar(selection: app.tab, onSelect: { app.go(to: $0) },
                                  onAdd: { app.showEntryEditor = true }, onMore: { app.showMore = true })
-                        .frame(maxWidth: Theme.contentColumn).frame(maxWidth: .infinity)
+                                                // Its buttons kept together in the middle; its glass the whole width
+                        .frame(maxWidth: BottomTabBar.buttonsWidth).frame(maxWidth: .infinity)
                         .background { BarGlass().ignoresSafeArea(edges: .bottom) }
                 }
             }
@@ -61,7 +63,7 @@ struct AppShell: View {
         // One path for whichever tab shows, so More can open any screen within one
         switch app.tab {
         case .home: NavigationStack(path: $model.navigationPath) { DashboardScreen().routes() }
-        case .journal: NavigationStack(path: $model.navigationPath) { ComingSoonScreen(tab: .journal).routes() }
+        case .journal: NavigationStack(path: $model.navigationPath) { JournalScreen().routes() }
         case .health: NavigationStack(path: $model.navigationPath) { ComingSoonScreen(tab: .health).routes() }
         case .more: NavigationStack(path: $model.navigationPath) { SettingsScreen(showsBack: false).routes() }
         }

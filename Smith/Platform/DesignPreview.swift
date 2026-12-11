@@ -128,6 +128,9 @@ struct DesignPreview: View {
         write(ImageRenderer(content: MenuPreview()), to: path.replacingOccurrences(of: ".png", with: "-menu.png"), scale: 2)
         write(ImageRenderer(content: SettingsCardPreview()), to: path.replacingOccurrences(of: ".png", with: "-settings.png"), scale: 2)
         write(ImageRenderer(content: QuickEntryPreview()), to: path.replacingOccurrences(of: ".png", with: "-entry.png"), scale: 2)
+        write(ImageRenderer(content: JournalPreview()), to: path.replacingOccurrences(of: ".png", with: "-journal.png"), scale: 2)
+        write(ImageRenderer(content: LettersPreview()), to: path.replacingOccurrences(of: ".png", with: "-letters.png"), scale: 2)
+        write(ImageRenderer(content: CharactersLayoutPreview()), to: path.replacingOccurrences(of: ".png", with: "-characters.png"), scale: 1)
         AccentPalette.shared.saved = "#a34f3d"
         write(ImageRenderer(content: ListWidgetsPreview()), to: path.replacingOccurrences(of: ".png", with: "-lists.png"), scale: 2)
         AccentPalette.shared.saved = nil
@@ -460,6 +463,94 @@ struct QuickEntryPreview: View {
                        canSave: true, isSaving: false, problem: nil, onSave: {}) {
             Image(systemName: "xmark").foregroundStyle(EntryStyle.textSecondary)
         }
+    }
+}
+/// The Journal's parts at a phone's width, with made-up items: the tabs, media cards, a list, journal rows.
+struct JournalPreview: View {
+    static func card(_ id: Int, _ title: String, _ type: String, _ genre: String, rating: Double, progress: Int) -> JournalLibrary.MediaCard {
+        .init(id: id, title: title, type: type, genre: genre, creator: "", rating: rating, progress: progress, shelf: "current", coverDataURL: nil, created: Date())
+    }
+    let cards = [card(1, "A Quiet Harbour", "movie", "Drama", rating: 4.5, progress: 30), card(2, "The Long Field", "book", "Fantasy", rating: 4, progress: 0),
+                 card(3, "Lantern Street", "tv", "Mystery", rating: 5, progress: 55), card(4, "Morning Songs", "music", "Folk", rating: 3.5, progress: 0)]
+    let items = [JournalLibrary.Item(id: 9, topicID: 1, topicName: "Journal", title: "A slow morning", excerpt: "Tea on the step, the light coming over the roofs.",
+                                     created: Date(), tags: ["mornings"], isFavorite: true),
+                 JournalLibrary.Item(id: 8, topicID: 2, topicName: "Task", title: "Return the library books", excerpt: "", created: Date(), tags: [], isFavorite: false)]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            TabStrip(tabs: JournalScreen.Tab.allCases, selection: .constant(.media), title: { $0.title }, markOnTop: true)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 16, alignment: .top)], spacing: 16) {
+                ForEach(cards) { MediaCardView(card: $0) }
+            }
+            DividedRows(rowPadding: 12) { ForEach(cards.prefix(2)) { MediaRowView(card: $0) } }
+            SegmentTabs(tabs: JournalScreen.Tab.allCases, selection: .constant(.entries), title: { $0.title }, icon: { $0.icon })
+            VStack(spacing: 12) {
+                ForEach(items) { JournalEntryCard(item: $0, icon: "book.closed", excerptLines: 2, onOpen: {}, onFavorite: {}, onDelete: {}) }
+            }
+            JournalEntryTile(item: items[0], icon: "book.closed", onOpen: {}, onFavorite: {}).frame(width: 220)
+            JournalTopicsCard(topics: [(id: 1, name: "Journal", count: 37, icon: "book.closed"), (id: 2, name: "Exercise", count: 12, icon: "figure.run"),
+                                       (id: 3, name: "Goal", count: 4, icon: "target")], onTopic: { _ in }, onViewAll: {})
+        }
+        .padding(24)
+        .frame(width: 430)
+        .background { ScreenBackground() }
+        .environment(AppModel.shared)
+        .environment(\.colorScheme, .dark)
+    }
+}
+/// Letters' parts, wide, with made-up letters and characters.
+struct LettersPreview: View {
+    static let first = LetterWriter(id: LetterWriter.firstID, persona: { var p = HenryPersona(); p.name = "Rowan"; p.description = "Steady and warm, with a dry sense of humour."; return p }())
+    static let second = LetterWriter(persona: { var p = HenryPersona(); p.name = "Iris"; p.romance = 0.2; p.poetry = 0.9; return p }())
+    static let letters = [
+        Letter(date: Date(), yourMessage: nil, text: "The morning was slow today, and I thought of you on the step with your tea.\nKeep going.\n\nRowan", favorite: true, title: "A Slow Morning"),
+        Letter(date: Date().addingTimeInterval(-90000), yourMessage: nil, text: "Rest is part of the work, not a pause in it.", writerID: second.id, title: "On Rest"),
+    ]
+
+    var body: some View {
+        let writers = [(writer: Self.first, name: "Rowan"), (writer: Self.second, name: "Iris")]
+        HStack(alignment: .top, spacing: 20) {
+            VStack(spacing: 20) {
+                WidgetPanel { InboxSidebar(letters: Self.letters, writers: writers, filter: .constant(.all)) }
+                WidgetPanel { CharacterList(writers: writers, selected: .constant(Self.first.id), onAdd: {}, onRemove: { _ in }) }
+            }
+            .frame(width: 250)
+            VStack(spacing: 20) {
+                WidgetPanel {
+                    DividedRows(rowPadding: 4) {
+                        LetterRow(letter: Self.letters[0], writer: Self.first, writerName: "Rowan", isSelected: true, onFavorite: {})
+                        LetterRow(letter: Self.letters[1], writer: Self.second, writerName: "Iris", isSelected: false, onFavorite: {})
+                    }
+                }
+                CharacterProfile(writer: Self.first, name: "Rowan")
+            }
+            .frame(width: 420)
+            LetterReader(letter: Self.letters[0], writer: Self.first, writerName: "Rowan", isHearing: false,
+                         onFavorite: {}, onHear: {}, onCopy: {}, onDelete: {})
+                .frame(width: 420)
+        }
+        .padding(24)
+        .background { ScreenBackground() }
+        .environment(AppModel.shared)
+        .environment(\.colorScheme, .dark)
+    }
+}
+/// Characters' three columns as on a wide screen, the settings column tall (as with a long
+/// description), to check the profile stays at the top.
+struct CharactersLayoutPreview: View {
+    var body: some View {
+        let writers = [(writer: LettersPreview.first, name: "Rowan"), (writer: LettersPreview.second, name: "Iris")]
+        HStack(alignment: .top, spacing: 20) {
+            WidgetPanel { CharacterList(writers: writers, selected: .constant(LettersPreview.first.id), onAdd: {}, onRemove: { _ in }) }
+                .fixedSize(horizontal: false, vertical: true).frame(width: 260)
+            CharacterProfile(writer: LettersPreview.first, name: "Rowan").fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity)
+            WidgetPanel { Color.white.opacity(0.04).frame(height: 1100) }.fixedSize(horizontal: false, vertical: true).frame(width: 360)
+        }
+        .padding(24)
+        .frame(width: 1300)
+        .background { ScreenBackground() }
+        .environment(AppModel.shared)
+        .environment(\.colorScheme, .dark)
     }
 }
 #endif

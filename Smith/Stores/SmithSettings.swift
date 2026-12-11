@@ -78,10 +78,33 @@ struct SmithSettings: Codable, Equatable {
     var goalMentionInBriefing = true
 
     var henry = HenryPersona()
+    /// The first writer's picture (one of Chronicles' wallpapers). Optional, so settings saved before it still open.
+    var firstWriterWallpaper: String?
+    /// The other letter writers, after the first (`henry`). Optional, so settings saved before them still open.
+    var letterWriters: [LetterWriter]?
     /// Letters were first signed "Henry"; that default moved to the assistant's own name.
     var lettersRenamed = false
     /// The leftover "Henry" was cleared a second time (some devices kept it).
     var lettersNameReset = false
+
+    /// Every letter writer, the first (the one there always was) first.
+    var writers: [LetterWriter] {
+        get { [LetterWriter(id: LetterWriter.firstID, persona: henry, wallpaperID: firstWriterWallpaper)] + (letterWriters ?? []) }
+        set {
+            if let first = newValue.first(where: { $0.id == LetterWriter.firstID }) { henry = first.persona; firstWriterWallpaper = first.wallpaperID }
+            let others = newValue.filter { $0.id != LetterWriter.firstID }
+            letterWriters = others.isEmpty ? nil : others
+        }
+    }
+
+    /// A writer by id (the first when it's unknown, so a letter from a writer since removed still has one).
+    func writer(_ id: UUID?) -> LetterWriter { writers.first { $0.id == id } ?? writers[0] }
+
+    /// Who signs a writer's letters: their chosen name, or the assistant's own.
+    func signature(of writer: LetterWriter) -> String {
+        let chosenName = writer.persona.name.trimmingCharacters(in: .whitespaces)
+        return chosenName.isEmpty ? name : chosenName
+    }
 
     /// Who signs the letters: the name chosen for them, or the assistant's own name.
     var letterName: String {

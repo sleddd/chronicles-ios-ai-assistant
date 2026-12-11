@@ -13,10 +13,16 @@ struct EntryDraft: Equatable {
 }
 
 /// The quick entry, opened by the + on every screen: Chronicles' quick entry card, for any
-/// topic and the fields its topic has, saved to Chronicles.
+/// topic and the fields its topic has, saved to Chronicles. Given an entry, the same card edits it
+/// (opened from the Journal), with Delete beside Close.
 struct EntryEditorView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
+    /// The entry being edited; nil for a new one.
+    var editing: LiveEntry? = nil
+    /// The edited entry's form (a new entry's is the app's draft, kept until it's saved).
+    @State private var editDraft = EntryDraft()
+    @State private var confirmDelete = false
     @State private var topics: [EntryTopic] = []
     @State private var categories: [QuickFinance.Category] = []
     @State private var isSaving = false
@@ -34,8 +40,15 @@ struct EntryEditorView: View {
                     }
                     QuickEntryCard(topics: topics, fields: fields, categories: categories,
                                    context: KindForms.Context(recipes: app.store.snapshot?.recipes ?? [], trainingCategories: app.store.snapshot?.trainingCategories ?? []),
-                                   draft: $model.entryDraft,
+                                   draft: editing == nil ? $model.entryDraft : $editDraft,
                                    canSave: canSave, isSaving: isSaving, problem: problem, onSave: save) {
+                        if editing != nil {
+                            Button { confirmDelete = true } label: {
+                                Image(systemName: "trash").font(.system(size: 15, weight: .light)).foregroundStyle(EntryStyle.textSecondary)
+                                    .frame(width: 32, height: 32).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain).accessibilityLabel("Delete this entry").disabled(isSaving)
+                        }
                         Button { dismiss() } label: {
                             Image(systemName: "xmark").font(.system(size: 15, weight: .regular)).foregroundStyle(EntryStyle.textSecondary)
                                 .frame(width: 32, height: 32).contentShape(Rectangle())
@@ -61,32 +74,47 @@ struct EntryEditorView: View {
         .task {
             let icons = app.store.snapshot?.topicIcons ?? [:]
             topics = await app.chronicles.entryTopics().map { EntryTopic(id: $0.id, name: $0.name, icon: icons[String($0.id)]) }
-            // Budget & bills' forms, unless it is kept from AI
+            if let editing {
+                // The entry as it is, in the form
+                let topicID = ExportParser.topicNumber(editing.metadata)
+                let form = JournalLibrary.formValues(editing, topicName: topics.first { $0.id == topicID }?.name ?? "")
+                editDraft = EntryDraft(text: form.text, tags: form.tags, topicID: topicID ?? topics.first(where: TopicPicker.isJournal)?.id,
+                                       fieldValues: form.fieldValues, kindFields: form.kindFields)
+                return
+            }
+            // Budget & bills' forms, unless it is kept from AI (new ones only: they aren't entries)
             if app.chronicles.financeShared { topics += QuickFinance.allCases.map(EntryTopic.of) }
             // Nothing picked yet: Journal, as in Chronicles
             if model.entryDraft.topicID == nil || !topics.contains(where: { $0.id == model.entryDraft.topicID }) {
                 model.entryDraft.topicID = (topics.first(where: TopicPicker.isJournal) ?? topics.first)?.id
             }
         }
+        .alert("Delete this entry?", isPresented: $confirmDelete) {
+            Button("Delete", role: .destructive) { deleteEntry() }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("It goes from Chronicles. A copy is kept in Chronicles’ list of the AI app’s changes, to put back.") }
     }
 
-    private var topic: EntryTopic? { topics.first { $0.id == app.entryDraft.topicID } }
+    /// The form showing: the edited entry's, or the new entry's draft.
+    private var draft: EntryDraft { editing == nil ? app.entryDraft : editDraft }
+
+    private var topic: EntryTopic? { topics.first { $0.id == draft.topicID } }
 
     /// The chosen topic's own fields.
     private var fields: [TopicField] {
-        guard let topicID = app.entryDraft.topicID else { return [] }
+        guard let topicID = draft.topicID else { return [] }
         return app.store.snapshot?.topicFields?[String(topicID)] ?? []
     }
 
     private var input: EntryInput? {
         guard let topic else { return nil }
-        let draft = app.entryDraft
+        let draft = self.draft
         return EntryInput(topicID: topic.id, topicName: topic.name, text: draft.text, tags: draft.tags, fieldValues: draft.fieldValues, kindFields: draft.kindFields)
     }
 
     /// A bill or spending as it would be saved, or why not yet.
     private var financeRecord: Result<JSONValue, QuickFinance.Problem>? {
-        topic?.finance.map { $0.record(app.entryDraft.kindFields, today: Day.key()) }
+        topic?.finance.map { $0.record(draft.kindFields, today: Day.key()) }
     }
 
     private var canSave: Bool {
@@ -100,6 +128,15 @@ struct EntryEditorView: View {
     private func save() {
         if let finance = topic?.finance, case .success(let record)? = financeRecord, canSave {
             saveFinance(finance, record: record)
+            return
+        }
+        if let editing, canSave, let input {
+            isSaving = true; problem = nil
+            Task {
+                let saved = await app.chronicles.saveEdit(entryID: editing.id, input: input, fields: fields)
+                isSaving = false
+                if saved { dismiss() } else { problem = app.chronicles.lastError ?? "Save failed. Your changes are still here." }
+            }
             return
         }
         guard canSave, let input, let composed = EntryComposer.compose(input, fields: fields) else { return }
@@ -128,6 +165,16 @@ struct EntryEditorView: View {
             } else {
                 problem = app.chronicles.lastError ?? "Save failed. What you filled in is still here."
             }
+        }
+    }
+
+    private func deleteEntry() {
+        guard let editing else { return }
+        isSaving = true; problem = nil
+        Task {
+            let deleted = await app.chronicles.deleteEntry(editing.id)
+            isSaving = false
+            if deleted { dismiss() } else { problem = app.chronicles.lastError ?? "That didn’t delete." }
         }
     }
 }

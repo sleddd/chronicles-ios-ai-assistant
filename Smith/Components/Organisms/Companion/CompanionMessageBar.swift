@@ -5,6 +5,7 @@ import SmithCore
 /// in reach: type to them, or tap the waveform to talk. Only when there is an AI to talk to.
 struct CompanionMessageBar: View {
     @Environment(AppModel.self) private var app
+    @State private var pageWidth: CGFloat = 0
 
     var body: some View {
         @Bindable var model = app
@@ -15,6 +16,9 @@ struct CompanionMessageBar: View {
             }
             MessageBar(prompt: "Message \(companion) or capture…", text: $model.draft, onVoice: { app.orbTapped() }, onSend: { app.sendDraft() })
         }
-        .padding(.horizontal, Theme.Space.extraLarge).padding(.vertical, Theme.Space.medium)
+        .padding(.horizontal, Theme.pageMargin(forWidth: pageWidth)).padding(.vertical, Theme.Space.medium)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { newWidth in
+            if abs(newWidth - pageWidth) >= 1 { pageWidth = newWidth }
+        }
     }
 }

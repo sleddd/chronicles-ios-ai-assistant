@@ -35,6 +35,20 @@ public struct HenryPersona: Codable, Equatable, Sendable {
     public static let noTriviaRule = "No fun facts, trivia, history or stories about other people. Never open with a date, a year, an event or what someone else once did or said."
 }
 
+/// One of the people who write the letters (a "character"): their name, voice, tone, length,
+/// samples and rules, and the Chronicles wallpaper that is their picture.
+public struct LetterWriter: Codable, Equatable, Sendable, Identifiable {
+    public var id: UUID
+    public var persona: HenryPersona
+    /// One of Chronicles' wallpapers (ChroniclesWallpapers.ids), or nil for none.
+    public var wallpaperID: String?
+    public init(id: UUID = UUID(), persona: HenryPersona = HenryPersona(), wallpaperID: String? = nil) {
+        self.id = id; self.persona = persona; self.wallpaperID = wallpaperID
+    }
+    /// The first writer: the one there always was. A letter that names no writer is theirs.
+    public static let firstID = UUID(uuidString: "00000000-0000-0000-0000-00000000F157")!
+}
+
 public struct Letter: Codable, Equatable, Sendable, Identifiable {
     public var id: UUID
     public var date: Date
@@ -43,11 +57,18 @@ public struct Letter: Codable, Equatable, Sendable, Identifiable {
     public var updatedAt: Date
     /// Marked with a heart. Optional so letters saved before this still open.
     public var favorite: Bool?
-    public init(id: UUID = UUID(), date: Date = Date(), yourMessage: String?, text: String, favorite: Bool = false) {
+    /// Who wrote it (LetterWriter.id); nil for the first writer (and letters from before there were several).
+    public var writerID: UUID?
+    /// Its short title, given when it was written; nil for letters from before titles.
+    public var title: String?
+    public init(id: UUID = UUID(), date: Date = Date(), yourMessage: String?, text: String, favorite: Bool = false,
+                writerID: UUID? = nil, title: String? = nil) {
         self.id = id; self.date = date; self.yourMessage = yourMessage; self.text = text; self.updatedAt = date
-        self.favorite = favorite
+        self.favorite = favorite; self.writerID = writerID; self.title = title
     }
     public var isFavorite: Bool { favorite == true }
+    /// Who wrote it, the first writer when it names none.
+    public var writer: UUID { writerID ?? LetterWriter.firstID }
 }
 
 public enum HenryPrompt {

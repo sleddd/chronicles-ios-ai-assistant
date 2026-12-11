@@ -82,7 +82,7 @@ struct DashboardScreen: View {
     /// An iPad or a wide window: two columns and wider margins.
     private var isWide: Bool { pageWidth >= Self.twoColumnWidth }
     /// Room at the sides of the page: wider on an iPad.
-    private var pageMargin: CGFloat { isWide ? 56 : Theme.Space.extraLarge }
+    private var pageMargin: CGFloat { Theme.pageMargin(forWidth: pageWidth) }
     /// The greeting and orb sit further in than the cards: in line with what's inside them on an
     /// iPad, a little in on a phone.
     private var headerMargin: CGFloat { pageMargin + (isWide ? WidgetPanelMetrics.sideInset + 16 : 20) }

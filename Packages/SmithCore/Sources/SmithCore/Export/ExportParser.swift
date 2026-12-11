@@ -336,7 +336,7 @@ public enum ExportParser {
 
     /// The topic an entry is in, from its metadata. Chronicles saves the id as a number;
     /// a string is read too, so every reader agrees on which topic an entry belongs to.
-    static func topicNumber(_ metadata: JSONValue) -> Int? {
+    public static func topicNumber(_ metadata: JSONValue) -> Int? {
         metadata["_taxonomyId"]?.int ?? metadata["_taxonomyId"]?.string.flatMap(Int.init)
     }
 

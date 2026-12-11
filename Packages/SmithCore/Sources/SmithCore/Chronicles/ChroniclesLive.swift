@@ -221,6 +221,9 @@ public struct LiveEntry: Sendable, Equatable {
     public var metadata: JSONValue
     public var createdAt: String
     public var updatedAt: String
+    public init(id: Int, content: String, metadata: JSONValue, createdAt: String, updatedAt: String) {
+        self.id = id; self.content = content; self.metadata = metadata; self.createdAt = createdAt; self.updatedAt = updatedAt
+    }
 }
 
 extension ChroniclesClient {

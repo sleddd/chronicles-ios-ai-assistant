@@ -169,7 +169,7 @@ public enum SmithRecord: Equatable, Sendable {
     /// entries is saved again these are replaced; any other field on the entry stays.
     static let fieldKeys: Set<String> = ["smithKind", "smithId", "category", "section", "source", "confirmed", "createdAt", "lastSeen",
                                          "date", "yourMessage", "favorite", "day", "time", "done", "memoryMetadata", "memoryRevisions", "noteIds",
-                                         "tags"]
+                                         "tags", "writerId", "title"]
 
     /// Everything but the text, kept in the entry's custom fields.
     func entryFields() -> [String: JSONValue] {
@@ -196,6 +196,8 @@ public enum SmithRecord: Equatable, Sendable {
             customFields["date"] = .string(Self.iso.string(from: savedLetter.date))
             if let yourMessage = savedLetter.yourMessage { customFields["yourMessage"] = .string(yourMessage) }
             customFields["favorite"] = .bool(savedLetter.isFavorite)
+            if let writerID = savedLetter.writerID { customFields["writerId"] = .string(writerID.uuidString) }
+            if let title = savedLetter.title { customFields["title"] = .string(title) }
         case .conversation(let summary):
             customFields["day"] = .string(summary.day)
             if let ids = summary.noteIDs { customFields["noteIds"] = .array(ids.map { .string($0.uuidString) }) }
@@ -260,7 +262,9 @@ public enum SmithRecord: Equatable, Sendable {
             return .dontLearn(DontLearn(id: id, marker: text, at: created))
         case "letter":
             var savedLetter = Letter(id: id, date: date(customFields["date"]) ?? created, yourMessage: customFields["yourMessage"]?.string, text: text,
-                           favorite: customFields["favorite"]?.bool ?? false)
+                           favorite: customFields["favorite"]?.bool ?? false,
+                           writerID: customFields["writerId"]?.string.flatMap(UUID.init(uuidString:)),
+                           title: customFields["title"]?.string.map { String($0.prefix(LetterTitles.maxLength)) })
             savedLetter.updatedAt = updatedAt
             return .letter(savedLetter)
         case "conversation":

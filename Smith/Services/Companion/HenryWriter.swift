@@ -4,12 +4,12 @@ import SmithCore
 /// Letters, signed with the name chosen in Settings (the assistant's own name by default).
 @MainActor
 enum HenryWriter {
-    struct Written { var text: String; var risk: RiskResult }
+    struct Written { var text: String; var risk: RiskResult; var title: String? = nil }
 
     /// The letter request exactly as it is sent: the system blocks, the message, and what
     /// earlier letters already covered. The one place it is built.
-    static func request(store: SmithStore, message: String?, risk: RiskResult) -> (system: [SystemBlock], ask: String, review: LetterMemory.Review) {
-        let persona = store.settings.henry
+    static func request(store: SmithStore, message: String?, risk: RiskResult, writer: LetterWriter? = nil) -> (system: [SystemBlock], ask: String, review: LetterMemory.Review) {
+        let persona = (writer ?? store.settings.writer(nil)).persona
         let theirs = message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         var day: String?
         if persona.drawOnMyDay, let snapshot = store.snapshot {
@@ -70,7 +70,8 @@ enum HenryWriter {
         return "SYSTEM\n\n" + built.system.map(\.text).joined(separator: "\n\n") + "\n\nMESSAGE\n\n" + built.ask
     }
 
-    static func write(store: SmithStore, message: String?) async throws -> Written {
+    static func write(store: SmithStore, message: String?, writer: LetterWriter? = nil) async throws -> Written {
+        let writer = writer ?? store.settings.writer(nil)
         let safety = AppModel.shared.safety
         AppModel.shared.chronicles.checkAutoLock()
         guard AppModel.shared.chronicles.isUnlocked else { throw ClaudeError.unavailable("Open Smith and sign in to Chronicles first.") }
@@ -89,7 +90,7 @@ enum HenryWriter {
                 throw ClaudeError.unavailable("Letters are for adults 18 and older.")
             }
         }
-        let (system, ask, review) = request(store: store, message: message, risk: risk)
+        let (system, ask, review) = request(store: store, message: message, risk: risk, writer: writer)
         let runner = ChatRunner(transport: APIKeys.transport(store.settings), tools: [])
         func draft(_ extra: String) async throws -> String {
             let draftRequest = ClaudeRequest(model: store.settings.model, maxTokens: 4000, effort: "medium", system: system,
@@ -107,7 +108,7 @@ enum HenryWriter {
         let guardrail = PhraseGuard(phrases: store.settings.bannedPhrases)
         // Their letter rules, read against each draft (a rule in their own words needs a reader,
         // not a word list). A failed or unreadable check counts as nothing broken.
-        let rules = store.settings.henry.letterRules
+        let rules = writer.persona.letterRules
         let model = store.settings.model
         func brokenRules(_ text: String) async -> [String] {
             guard !rules.isEmpty else { return [] }
@@ -163,9 +164,11 @@ enum HenryWriter {
             text = parts.closing.isEmpty ? body : body + "\n" + parts.closing
         }
         // The letter itself is screened before it's shown or read aloud
+        var safetyNote = false
         if let kind = await safety.harmfulKind(reply: text, lastUser: theirs) {
             risk = risk.max(RiskResult(rating: .elevated, kind: kind))
-            let name = store.settings.letterName
+            safetyNote = true
+            let name = store.settings.signature(of: writer)
             text = """
                 Some of what you're carrying tonight is bigger than a letter can hold, and I care about you too much to \
                 pretend otherwise. Please reach out to someone who can be with you in it: call or text 988 any time, or \
@@ -176,6 +179,13 @@ enum HenryWriter {
                 \(name)
                 """
         }
-        return Written(text: text, risk: risk)
+        // Its short title, last (a failed or empty answer leaves it without one: its first words show)
+        var title: String?
+        if !safetyNote {
+            var titleRequest = LetterTitles.request(letter: text, model: store.settings.model)
+            titleRequest.countsRefusals = false
+            title = (try? await runner.complete(titleRequest)).flatMap(LetterTitles.clean)
+        }
+        return Written(text: text, risk: risk, title: title)
     }
 }

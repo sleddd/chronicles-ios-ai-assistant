@@ -3,6 +3,8 @@ import SwiftUI
 /// The bar along the bottom: Home, Journal, + in the middle (a new entry), Health and More
 /// (the list of every screen).
 struct BottomTabBar: View {
+    /// The most room its five buttons take: on a wide screen they stay together in the middle.
+    static let buttonsWidth: CGFloat = 460
     let selection: AppTab
     let onSelect: (AppTab) -> Void
     let onAdd: () -> Void
@@ -53,7 +55,12 @@ struct BottomTabBar: View {
 
     private func label(_ title: String, icon: String, isSelected: Bool) -> some View {
         VStack(spacing: 5) {
-            Image(systemName: icon).font(.system(size: 22, weight: .light)).frame(height: 26)
+            // Health is a spa mark (three petals); the rest are symbols
+            if icon == AppTab.health.icon {
+                SpaOutlineIcon(color: isSelected ? Theme.accent : Theme.soft, size: 26, lineWidth: 1.4)
+            } else {
+                Image(systemName: icon).font(.system(size: 22, weight: .light)).frame(height: 26)
+            }
             Text(verbatim: title).font(Theme.openSans(11, .medium))
         }
         .foregroundStyle(isSelected ? Theme.accent : Theme.soft)

@@ -71,8 +71,13 @@ extension Theme {
         static let field: CGFloat = 12
     }
 
-    /// The widest the content gets (iPad, Mac): a phone-shaped column, centred.
+    /// The widest the content gets in a sheet (a new task, a task's details, More): a phone-shaped column, centred.
     static let contentColumn: CGFloat = 640
+
+    /// From this width on (an iPad, a wide window) pages have wider side margins.
+    static let wideWidth: CGFloat = 700
+    /// The room at the sides of a page: wider on an iPad, as Home has it.
+    static func pageMargin(forWidth width: CGFloat) -> CGFloat { width >= wideWidth ? 56 : Space.extraLarge }
 
     // MARK: type
 

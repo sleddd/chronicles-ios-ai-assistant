@@ -107,6 +107,24 @@ public struct ChroniclesWriter: Sendable {
         return (current.content, current.metadata)
     }
 
+    /// An entry edited in the quick entry's form: read fresh, the form put over it
+    /// (JournalLibrary.edited keeps what the form doesn't show), saved.
+    public func editEntry(id: Int, input: EntryInput, fields: [TopicField]) async throws {
+        _ = try await updateEntry(id: id) { content, metadata in
+            let fresh = LiveEntry(id: id, content: content, metadata: .object(metadata), createdAt: "", updatedAt: "")
+            guard let edited = JournalLibrary.edited(fresh, input: input, fields: fields) else { return }
+            content = edited.content
+            metadata = edited.metadata.object ?? metadata
+        }
+    }
+
+    /// An entry starred or not (Chronicles' favourite, `_isFavorite`): read fresh, only that changed.
+    public func setEntryFavorite(id: Int, _ isFavorite: Bool) async throws {
+        _ = try await updateEntry(id: id) { _, metadata in
+            if isFavorite { metadata["_isFavorite"] = true } else { metadata["_isFavorite"] = nil }
+        }
+    }
+
     /// Creates one of Smith's topics, sealed the way Chronicles seals topics
     /// (reserve an id, seal {name, icon} to it, then create). Returns its id.
     /// `taken`: topic ids already in use. The name is sealed to whatever id the server

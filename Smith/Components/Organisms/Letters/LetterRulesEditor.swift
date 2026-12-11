@@ -6,6 +6,8 @@ import SmithCore
 /// kept with the settings (and so on every device). Every draft is checked against them.
 struct LetterRulesEditor: View {
     @Environment(AppModel.self) private var app
+    /// Whose rules (the first writer's unless another is given).
+    var writerID: UUID = LetterWriter.firstID
     @State private var newRule = ""
     static let maxRules = 30
     static let maxLength = 300
@@ -13,7 +15,7 @@ struct LetterRulesEditor: View {
     static let lineSpacing: CGFloat = 9
 
     var body: some View {
-        let henry = app.store.settings.henry
+        let henry = app.store.settings.writer(writerID).persona
         let rules = henry.rules ?? HenryPersona.builtInRules
         VStack(alignment: .leading, spacing: 16) {
             Text("Every letter follows these, and each draft is read against them before you see it; one that breaks a rule is written again. Write them in your own words, like \u{201C}Never mention ships\u{201D} or \u{201C}Always end with how much you miss me.\u{201D}")
@@ -67,9 +69,12 @@ struct LetterRulesEditor: View {
     /// The first change turns the built-in rules into their own list.
     private func edit(_ change: (inout [String]) -> Void) {
         app.store.updateSettings { settings in
-            var rules = settings.henry.rules ?? HenryPersona.builtInRules
+            var writers = settings.writers
+            guard let index = writers.firstIndex(where: { $0.id == writerID }) else { return }
+            var rules = writers[index].persona.rules ?? HenryPersona.builtInRules
             change(&rules)
-            settings.henry.rules = rules
+            writers[index].persona.rules = rules
+            settings.writers = writers
         }
     }
 }

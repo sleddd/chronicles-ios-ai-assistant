@@ -12,7 +12,7 @@ enum AppTab: String, CaseIterable, Hashable {
         switch self {
         case .home: "house"
         case .journal: "book"
-        case .health: "heart"
+        case .health: "spa"
         case .more: "ellipsis"
         }
     }

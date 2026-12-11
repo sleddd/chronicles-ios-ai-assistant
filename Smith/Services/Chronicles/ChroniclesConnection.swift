@@ -706,6 +706,44 @@ final class ChroniclesConnection {
         return await save { _ = try await writer.addFinanceRecord(finance, record: record) }
     }
 
+    /// Every entry Smith holds (only what Chronicles lets it see), with the topics' names: the Journal tab's.
+    func journal() async -> (entries: [LiveEntry], topics: [Int: String]) {
+        guard isUnlocked, let sync else { return ([], [:]) }
+        return (await sync.visibleEntries(), await sync.topicNameList())
+    }
+
+    /// An entry edited in the quick entry's form: read fresh, the form's text and fields put over
+    /// it (everything the form doesn't show kept), saved. False when it couldn't be saved.
+    func saveEdit(entryID: Int, input: EntryInput, fields: [TopicField]) async -> Bool {
+        guard let writer = liveWriter else { return false }
+        return await save { try await writer.editEntry(id: entryID, input: input, fields: fields) }
+    }
+
+    /// A new topic in Chronicles, by name. Nil when it was made, else why not (Chronicles lets the
+    /// AI app make a few a day).
+    func createTopic(named name: String) async -> String? {
+        let words = name.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        guard !words.isEmpty else { return "Give the topic a name." }
+        guard let writer = liveWriter else { return "Unlock Smith first." }
+        if let existing = await sync?.topicNameList().values, existing.contains(where: { $0.lowercased() == words.lowercased() }) {
+            return "There's already a topic called \(words)."
+        }
+        let taken = await sync?.knownTopicIDs() ?? []
+        return await save { _ = try await writer.createTopic(named: String(words.prefix(80)), taken: taken) } ? nil : (lastError ?? "That topic wasn't made.")
+    }
+
+    /// Stars an entry, or takes its star off (Chronicles' favourite).
+    func setEntryFavorite(_ entryID: Int, _ isFavorite: Bool) async -> Bool {
+        guard let writer = liveWriter else { return false }
+        return await save { try await writer.setEntryFavorite(id: entryID, isFavorite) }
+    }
+
+    /// Deletes an entry. Chronicles keeps a copy in its list of the AI app's changes, to put back.
+    func deleteEntry(_ entryID: Int) async -> Bool {
+        guard let writer = liveWriter else { return false }
+        return await save { _ = try await writer.deleteEntry(id: entryID) }
+    }
+
     /// A new entry, written by them, as the quick entry composed it. False when it couldn't be saved.
     func saveEntry(_ composed: EntryComposer.Composed) async -> Bool {
         guard let writer = liveWriter else { return false }
