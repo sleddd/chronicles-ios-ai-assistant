@@ -1,0 +1,20 @@
+import SwiftUI
+import SmithCore
+
+/// The message box that sits just above the tab bar on every screen, so the companion is always
+/// in reach: type to them, or tap the waveform to talk. Only when there is an AI to talk to.
+struct CompanionMessageBar: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        @Bindable var model = app
+        let companion = CompanionName.resolved(app.store.settings.name)
+        VStack(spacing: Theme.Space.small) {
+            if app.voice.state == .listening {
+                HStack(spacing: 8) { StatusDot(isOn: true); SmithText("Listening", .detail, color: Theme.text) }
+            }
+            MessageBar(prompt: "Message \(companion) or capture…", text: $model.draft, onVoice: { app.orbTapped() }, onSend: { app.sendDraft() })
+        }
+        .padding(.horizontal, Theme.Space.extraLarge).padding(.vertical, Theme.Space.medium)
+    }
+}

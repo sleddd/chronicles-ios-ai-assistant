@@ -8,7 +8,7 @@ struct ConsentView: View {
 
     var body: some View {
         ZStack {
-            GlowBackground()
+            NightBackground()
             VStack(alignment: .leading, spacing: 16) {
                 Caption("Before we start", size: 12, color: Theme.text)
                 Text("Smith is for adults").font(Theme.rounded(26)).foregroundStyle(Theme.text)
@@ -24,8 +24,8 @@ struct ConsentView: View {
                     Task { await app.safety.confirmAdult(); working = false }
                 } label: {
                     HStack { if working { ProgressView().controlSize(.small) }; Text("I’m 18 or older") }
-                        .font(Theme.rounded(16, .medium)).padding(.horizontal, 28).padding(.vertical, 11)
-                        .background(LinearGradient(colors: [Theme.violet, Theme.magenta.opacity(0.8)], startPoint: .leading, endPoint: .trailing), in: Capsule())
+                        .font(Theme.rounded(16, .medium)).foregroundStyle(Theme.glowButtonText).padding(.horizontal, 28).padding(.vertical, 11)
+                        .background(LinearGradient(colors: [Theme.glowCyanLight, Theme.glowCyan], startPoint: .top, endPoint: .bottom), in: Capsule())
                 }
                 .buttonStyle(.tap).disabled(working).padding(.top, 6)
             }
@@ -38,7 +38,7 @@ struct ConsentView: View {
 
     private func bullet(_ text: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Circle().fill(Theme.violet).frame(width: 5, height: 5)
+            Circle().fill(Theme.planAccent).frame(width: 5, height: 5)
             Text(text).font(Theme.rounded(14)).foregroundStyle(Theme.soft).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
         }
     }

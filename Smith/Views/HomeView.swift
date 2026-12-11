@@ -14,7 +14,7 @@ struct HomeView: View {
     var body: some View {
         let brain = app.brain
         ZStack {
-            GlowBackground()
+            NightBackground()
             VStack(spacing: 0) {
                 topBar
                 if app.page != .home {

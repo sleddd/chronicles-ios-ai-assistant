@@ -24,7 +24,7 @@ struct GoalsView: View {
                             Caption(goal.status.replacingOccurrences(of: "_", with: " "), size: 8.5)
                         }
                         if !tasks.isEmpty {
-                            ProgressView(value: Double(done), total: Double(tasks.count)).tint(Theme.violet)
+                            ProgressView(value: Double(done), total: Double(tasks.count)).tint(Theme.planAccent)
                             Text("\(done) of \(tasks.count) tasks done").font(Theme.rounded(12)).foregroundStyle(Theme.dim)
                         }
                         ForEach(snapshot.milestones.filter { $0.goalID == goal.id }) { milestone in

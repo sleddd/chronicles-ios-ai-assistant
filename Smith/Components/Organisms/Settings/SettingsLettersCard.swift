@@ -35,9 +35,9 @@ struct SettingsLettersCard: View {
                 CommitSlider(value: henry.poetry) { poetry in store.updateSettings { $0.henry.poetry = poetry } }.accessibilityLabel("Plain to poetic")
                 Text("Poetic").font(Theme.rounded(12))
             }
-            Picker("Length", selection: store.setting(\.henry.length)) {
+            SettingRow("Length") { Picker("Length", selection: store.setting(\.henry.length)) {
                 Text("A note").tag(HenryPersona.Length.note); Text("A letter").tag(HenryPersona.Length.letter); Text("A long letter").tag(HenryPersona.Length.longLetter)
-            }.pickerStyle(.segmented)
+            }.pickerStyle(.segmented).labelsHidden() }
             Text("Sample letters").font(Theme.rounded(13, .medium))
             ForEach(Array(henry.samples.enumerated()), id: \.offset) { sampleIndex, sample in
                 HStack(alignment: .top) {
@@ -54,7 +54,7 @@ struct SettingsLettersCard: View {
                 HStack {
                     TextField("", text: $newSample, prompt: Text("Paste a sample letter").foregroundStyle(Theme.faint), axis: .vertical).textFieldStyle(.plain)
                         .lineLimit(1...8).accessibilityLabel("Sample letter").fieldBox()
-                    Button("Add", action: addSample).buttonStyle(.tap).foregroundStyle(Theme.violet)
+                    Button("Add", action: addSample).buttonStyle(.tap).foregroundStyle(Theme.planAccent)
                         .disabled(newSample.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             } else {

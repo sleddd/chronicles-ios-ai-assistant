@@ -11,8 +11,6 @@ struct TalkOrb: View {
     @State private var rubTravel: CGFloat = 0
     @State private var rubPoint: CGPoint?
     @State private var rubbedAt: Date = .distantPast
-    /// This rub has already had him bring up a subject (one per rub, however many giggles).
-    @State private var rubSpoke = false
 
     var body: some View {
         OrbView(mode: mode, size: size, expression: app.brain.expression?.kind, expressionAt: app.brain.expression?.since ?? .distantPast,
@@ -23,7 +21,7 @@ struct TalkOrb: View {
             .simultaneousGesture(rub)
             // A rub that lifts off is not a tap
             .onTapGesture { if Date.now.timeIntervalSince(rubbedAt) > 0.35 { app.orbTapped() } }
-            .accessibilityAction(named: "Tickle") { giggle(); app.orbRubbed() }
+            .accessibilityAction(named: "Tickle") { giggle() }
             // A button to VoiceOver and the keyboard too: Space or Return talks
             .accessibilityAddTraits(.isButton)
             .accessibilityLabel("Talk to \(app.store.settings.name)")
@@ -46,10 +44,9 @@ struct TalkOrb: View {
                 // Rubbing on: another giggle as each one winds down
                 if rubTravel > max(size * 0.35, 24), Date.now.timeIntervalSince(giggleAt) > OrbGiggle.duration * 0.7 {
                     giggle()
-                    if !rubSpoke { rubSpoke = true; app.orbRubbed() }
                 }
             }
-            .onEnded { _ in rubPoint = nil; rubTravel = 0; rubSpoke = false }
+            .onEnded { _ in rubPoint = nil; rubTravel = 0 }
     }
 
     private func giggle() {

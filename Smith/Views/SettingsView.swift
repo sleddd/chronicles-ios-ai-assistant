@@ -57,7 +57,7 @@ struct SettingsView: View {
         GlassCard(title: "Memory and concerns") {
             Toggle("Memory", isOn: store.setting(\.memoryEnabled))
             Button("See what \(settings.name) remembers") { app.page = .aboutMe }
-                .buttonStyle(.tap).foregroundStyle(Theme.violet).font(Theme.rounded(13, .medium))
+                .buttonStyle(.tap).foregroundStyle(Theme.planAccent).font(Theme.rounded(13, .medium))
             Text("\(settings.name) may mention a concern at most once a week:").font(Theme.rounded(13)).foregroundStyle(Theme.dim)
             ForEach(Concern.Area.allCases, id: \.self) { area in
                 Toggle(area.label, isOn: Binding(get: { !settings.concerns.disabledAreas.contains(area) },
@@ -70,9 +70,9 @@ struct SettingsView: View {
     @ViewBuilder private var updates: some View {
         let store = app.store
         GlassCard(title: "Updates") {
-            Picker("Tell me when data is behind", selection: store.setting(\.freshness.threshold)) {
+            SettingRow("Tell me when data is behind") { Picker("Tell me when data is behind", selection: store.setting(\.freshness.threshold)) {
                 ForEach(Freshness.Threshold.allCases, id: \.self) { Text($0.label).tag($0) }
-            }
+            }.labelsHidden() }
             Toggle("Export reminders", isOn: store.setting(\.freshness.exportReminders))
             Toggle("Sync reminders", isOn: store.setting(\.freshness.syncReminders))
             Toggle("iPad install reminders", isOn: store.setting(\.freshness.installReminders))
@@ -87,7 +87,7 @@ struct SettingsView: View {
             Text("Use Vocal Shortcuts so \"Hey \(name)\" works even when \(name) is closed:").font(Theme.rounded(13))
             Text("1. Open Accessibility → Vocal Shortcuts.\n2. Add Action → choose the shortcut \"Talk to Smith\".\n3. Type \"Hey \(name)\" and say it three times.")
                 .font(Theme.rounded(13)).foregroundStyle(Theme.dim)
-            Button("Open Accessibility settings") { openVocalShortcuts() }.buttonStyle(.tap).foregroundStyle(Theme.violet)
+            Button("Open Accessibility settings") { openVocalShortcuts() }.buttonStyle(.tap).foregroundStyle(Theme.planAccent)
             Caption("\(name) then listens, and after each reply listens again, so you can simply answer. Silence or \"that's all\" ends it.", size: 10, color: Theme.faint)
             Caption("You can also say \"Hey Siri, ask Smith …\" in one go (Siri knows the app as Smith).", size: 10, color: Theme.faint)
         }

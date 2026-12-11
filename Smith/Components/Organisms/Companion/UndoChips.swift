@@ -22,7 +22,7 @@ struct UndoChips: View {
                         Text(item.summary).font(Theme.rounded(13, .regular)).foregroundStyle(Theme.soft)
                             .lineSpacing(5).fixedSize(horizontal: false, vertical: true)
                         Button("Undo") { Task { undoError = await app.chronicles.undo(item) } }
-                            .buttonStyle(.tap).font(Theme.rounded(12, .medium)).foregroundStyle(Theme.violet)
+                            .buttonStyle(.tap).font(Theme.rounded(12, .medium)).foregroundStyle(Theme.planAccent)
                             .disabled(app.chronicles.undoing.contains(item.id))
                     }
                     .padding(.horizontal, 16).padding(.vertical, 11)

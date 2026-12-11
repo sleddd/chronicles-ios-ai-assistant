@@ -1,0 +1,35 @@
+import SwiftUI
+import SmithCore
+
+/// Today's Priorities on Home, drawn like Today's Plan: the day's priorities to tick, a line
+/// between each, with how many are done.
+struct TodaysFocusWidget: View {
+    let priorities: [PriorityList.Item]
+    let isDone: (PriorityList.Item) -> Bool
+    var canTick = true
+    let onToggle: (PriorityList.Item) -> Void
+    /// Adds a priority from the field at the foot; nil when saved, else why not.
+    var onAdd: (String) async -> String? = { _ in nil }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            WidgetHeader(title: "Today’s Priorities") {
+                TargetOutlineIcon(color: Theme.planAccent)
+            } trailing: {
+                SmithText("\(priorities.filter(isDone).count)/\(priorities.count)", .widgetNote).lineLimit(1).fixedSize()
+            }
+            DividedRows {
+                ForEach(priorities, id: \.key) { priority in
+                    PriorityRow(title: priority.text, isDone: isDone(priority), isEnabled: canTick) { onToggle(priority) }
+                }
+                AddLineField(placeholder: "Add a priority", onAdd: onAdd)
+            }
+            .padding(.top, Metrics.dividerToRows)
+        }
+    }
+
+    /// The widget's spacing, in points, measured from its design.
+    enum Metrics {
+        static let dividerToRows: CGFloat = 4
+    }
+}

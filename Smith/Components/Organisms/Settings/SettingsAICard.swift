@@ -31,11 +31,11 @@ struct SettingsAICard: View {
                      ? "Chronicles has no AI set up (or \(settings.name) is locked), so \(settings.name) uses its own choice below."
                      : "\(settings.name) uses its own choice below.",
                      size: 10, color: Theme.dim)
-                Picker("Provider", selection: Binding(get: { settings.aiProvider }, set: { chosenProvider in
+                SettingRow("Provider") { Picker("Provider", selection: Binding(get: { settings.aiProvider }, set: { chosenProvider in
                     store.updateSettings { $0.aiProvider = chosenProvider }
                     otherKey = ""; models = []; modelStatus = nil
                     app.brain.refreshHeadline()
-                })) { ForEach(AIProvider.ownChoices, id: \.self) { Text($0.name).tag($0) } }
+                })) { ForEach(AIProvider.ownChoices, id: \.self) { Text($0.name).tag($0) } }.labelsHidden() }
             }
             // What leaves the device, and to whom: plain to read
             Caption("What you say to \(settings.name), and what \(settings.name) sends with it, goes to \(provider.company) under its own terms."
@@ -56,7 +56,7 @@ struct SettingsAICard: View {
                         size: 10, color: Theme.dim)
             }
             Button(RequestLogStore.isOn ? "Request log (recording)" : "Request log") { showRequestLog = true }
-                .buttonStyle(.tap).foregroundStyle(Theme.violet)
+                .buttonStyle(.tap).foregroundStyle(Theme.planAccent)
             Caption("What \(settings.name) sent to \(provider.name) and what came back, checked for your watch words.", size: 10, color: Theme.faint)
         }
         .sheet(isPresented: $showRequestLog) { RequestLogView().environment(\.pageClose, nil) }
@@ -79,7 +79,7 @@ struct SettingsAICard: View {
         SecureField("", text: $anthropicKey, prompt: Text(hasAnthropicKey ? "Key saved ✓ — paste a new one to replace it" : keyFieldLabel).foregroundStyle(Theme.faint))
             .textFieldStyle(.plain).onSubmit(saveAnthropicKey).accessibilityLabel(keyFieldLabel).fieldBox()
         HStack(spacing: 16) {
-            Button("Save key", action: saveAnthropicKey).buttonStyle(.tap).foregroundStyle(Theme.violet)
+            Button("Save key", action: saveAnthropicKey).buttonStyle(.tap).foregroundStyle(Theme.planAccent)
                 .disabled(anthropicKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             if hasAnthropicKey {
                 Button("Remove key") {
@@ -93,7 +93,7 @@ struct SettingsAICard: View {
         }
         if let anthropicStatus { Caption(anthropicStatus, size: 10, color: Theme.dim) }
         Caption("\(Keychain.storageDescription). Never synced.", size: 10, color: Theme.faint)
-        Picker("Model", selection: app.store.setting(\.model)) { ForEach(ClaudeModel.allCases, id: \.self) { Text($0.label).tag($0) } }
+        SettingRow("Model") { Picker("Model", selection: app.store.setting(\.model)) { ForEach(ClaudeModel.allCases, id: \.self) { Text($0.label).tag($0) } }.labelsHidden() }
     }
 
     private func saveAnthropicKey() {
@@ -114,7 +114,7 @@ struct SettingsAICard: View {
             .foregroundStyle(Theme.faint)).textFieldStyle(.plain)
             .onSubmit { saveOtherKey(provider) }.accessibilityLabel("\(provider.company) API key").fieldBox()
         HStack(spacing: 16) {
-            Button("Save key") { saveOtherKey(provider) }.buttonStyle(.tap).foregroundStyle(Theme.violet)
+            Button("Save key") { saveOtherKey(provider) }.buttonStyle(.tap).foregroundStyle(Theme.planAccent)
                 .disabled(otherKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             if hasOtherKey {
                 Button("Remove key") { setOtherKey(nil, provider); models = []; modelStatus = "Key removed." }
@@ -128,7 +128,7 @@ struct SettingsAICard: View {
             .textFieldStyle(.plain).fieldBox()
         HStack(spacing: 16) {
             Button(loadingModels ? "Loading…" : "Choose from my models") { loadModels(provider) }
-                .buttonStyle(.tap).foregroundStyle(Theme.violet).disabled(!hasOtherKey || loadingModels)
+                .buttonStyle(.tap).foregroundStyle(Theme.planAccent).disabled(!hasOtherKey || loadingModels)
             if !models.isEmpty {
                 Menu("\(models.count) models") {
                     ForEach(models, id: \.self) { modelName in Button(modelName) { setModel(modelName, provider) } }

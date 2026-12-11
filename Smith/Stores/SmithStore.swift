@@ -343,7 +343,7 @@ final class SmithStore {
         EncryptedFile.delete("chronicles.smith")
         EncryptedFile.delete("journal-vault.smith")
         snapshot = nil; journal = []
-        updateLocalSettings { settings in settings.chroniclesHome = nil }
+        updateLocalSettings { settings in settings.chroniclesHome = nil; settings.chroniclesWallpaper = nil }
     }
 
     /// Wipes everything Smith stores on this device.

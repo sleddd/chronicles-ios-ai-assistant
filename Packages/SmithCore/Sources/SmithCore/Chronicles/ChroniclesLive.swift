@@ -288,18 +288,18 @@ extension ChroniclesClient {
     /// topic, readable ones are left out: otherwise the server could call the Journal
     /// topic "Smith memories" (or "Task") and have its entries read as something
     /// that is sent to the model.
-    public func topics(_ session: ChroniclesSession) async throws -> [(id: Int, name: String, sealed: Bool)] {
+    public func topics(_ session: ChroniclesSession) async throws -> [(id: Int, name: String, sealed: Bool, icon: String?)] {
         let rows = try await call("GET", "/api/topics", nil, session).body.array ?? []
         let anySealed = rows.contains { $0["payload"]?.string != nil }
         // Each sealed name is opened once
-        var topicList: [(id: Int, name: String, sealed: Bool)] = []
+        var topicList: [(id: Int, name: String, sealed: Bool, icon: String?)] = []
         for row in rows {
             guard let id = row["id"]?.int else { continue }
             if let payload = row["payload"]?.string, let iv = row["iv"]?.string,
                let record = try? ChroniclesCrypto.openRecord(kind: ChroniclesCrypto.RecordKind.topic, id: ChroniclesCrypto.topicRecordID(id), payload: payload, iv: iv, keys: session.keys) {
-                topicList.append((id, record["name"]?.string ?? "", true))
+                topicList.append((id, record["name"]?.string ?? "", true, record["icon"]?.string))
             } else if !anySealed, let name = row["name"]?.string {
-                topicList.append((id, name, false))
+                topicList.append((id, name, false, row["icon"]?.string))
             }
         }
         // Sealed topics, and none of them opens: the key changed
@@ -315,6 +315,10 @@ extension ChroniclesClient {
             guard let key = row["key"]?.string, let value = row["value"] else { continue }
             if value["ciphertext"] != nil, value["iv"] != nil {
                 if let opened = try? ChroniclesCrypto.openSetting(key: key, sealed: value, keys: session.keys) { openedSettings[key] = opened }
+            } else if key == "accentColor", let colour = value.string, ChroniclesLiveSync.accentHex(colour) != nil {
+                // The accent colour (Settings → Theme): Chronicles keeps it readable. Only a hex
+                // colour is taken; it decides nothing but how things look
+                openedSettings[key] = value
             } else if key == Self.readablePrivacyKey {
                 // The one setting meant to be readable: the server's own copy of the
                 // "Don't share with AI" choices, which can only add to what is hidden.
@@ -422,6 +426,41 @@ public actor ChroniclesLiveSync {
         self.client = client; self.session = session; self.rememberedPrivacy = rememberedPrivacy; self.aiConfigRevision = aiConfigRevision
     }
 
+    /// The background Chronicles shows anyone who hasn't picked one (its DEFAULT_WALLPAPER).
+    static let defaultWallpaper = "own-4d55c7f5-19c5-4921-9dad-be2b7720b1ac"
+
+    /// The photo for the saved `wallpaper` setting, read as Chronicles reads it: a photo's id;
+    /// "none" for no background (nil); never chosen, "default", or a choice with a photo of
+    /// their own (an object, or "custom", which Smith can't show yet) for the default photo.
+    /// Only ids of letters, digits, - and _ are kept, since the id becomes part of an address.
+    static func wallpaperID(_ saved: JSONValue?) -> String? {
+        let choice = saved?.string ?? saved?["choice"]?.string
+        switch choice {
+        case "none": return nil
+        case nil, "", "default", "custom": return defaultWallpaper
+        case let id?:
+            guard id.count <= 120, id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) else { return defaultWallpaper }
+            return id
+        }
+    }
+
+    /// Their own background photo: the JPEG Chronicles keeps in the sealed `wallpaperCopy`
+    /// setting, used only while their own photo is the background and the copy was made
+    /// from that very photo (an older copy is not shown).
+    static func wallpaperPhoto(_ saved: JSONValue?, copy: JSONValue?) -> Data? {
+        guard saved?["choice"]?.string == "custom", let photoKey = saved?["custom"]?["key"]?.string,
+              copy?["source"]?.string == photoKey, let base64 = copy?["jpeg"]?.string, base64.count <= 100_000,
+              let jpeg = Data(base64Encoded: base64), jpeg.starts(with: [0xFF, 0xD8, 0xFF]) else { return nil }
+        return jpeg
+    }
+
+    /// A "#rrggbb" or "#rgb" colour, lowercased, or nil.
+    static func accentHex(_ text: String) -> String? {
+        let lower = text.trimmingCharacters(in: .whitespaces).lowercased()
+        guard lower.hasPrefix("#"), [4, 7].contains(lower.count), lower.dropFirst().allSatisfy(\.isHexDigit) else { return nil }
+        return lower
+    }
+
     static func revision(_ setting: JSONValue?) -> Double { setting?["_rev"]?.double ?? 0 }
 
     /// Topic ids already in use, as far as this device has seen.
@@ -447,6 +486,13 @@ public actor ChroniclesLiveSync {
         public var ai: ChroniclesAI?
         /// The dashboard's first place (Chronicles' home city), for the weather.
         public var homePlace: HomePlace?
+        /// The wallpaper chosen in Chronicles (Settings → Theme → Background): a photo id, or nil for none.
+        public var wallpaper: String?
+        /// The accent chosen in Chronicles (a hex colour), or nil when none is saved.
+        public var accentColor: String?
+        /// Their own background photo (a JPEG), when that is the background and Chronicles has
+        /// saved its copy for Smith; nil otherwise.
+        public var wallpaperPhoto: Data?
         /// Smith's own records (memories, letters, summaries) as they are in Chronicles.
         public var smithRecords: [RemoteSmithRecord] = []
         /// Smith's topics that exist, by name.
@@ -626,7 +672,11 @@ public actor ChroniclesLiveSync {
             "app": "chronicles", "kind": "full-export", "version": 1,
             "exportedAt": .string(SmithRecord.iso.string(from: now)),
             "entries": .array(entryJSON),
-            "topics": .array(topics.map { ["id": .number(Double($0.id)), "name": .string($0.name)] }),
+            "topics": .array(topics.map { topic in
+                var record: [String: JSONValue] = ["id": .number(Double(topic.id)), "name": .string(topic.name)]
+                if let icon = topic.icon { record["icon"] = .string(icon) }
+                return .object(record)
+            }),
             "medicationDoseLogs": .array(doses.map { dose in
                 ["id": dose["id"] ?? .null, "date": dose["date"] ?? .null, "medicationPostId": dose["medicationPostId"] ?? .null,
                  "scheduledTime": dose["scheduledTime"] ?? .null, "status": dose["status"] ?? .null, "asNeeded": dose["asNeeded"] ?? false]
@@ -637,11 +687,14 @@ public actor ChroniclesLiveSync {
         let parsed = try ExportParser.parse(exportDocument, now: now)
         var result = Result(snapshot: parsed.snapshot, journal: parsed.journal, removedJournalIDs: Set(removed.map(String.init)),
                             isFullLoad: needsFullLoad, hiddenTopicIDs: hiddenTopics, hiddenFeatures: privacyChoices.features, ai: ChroniclesAI.from(settings["aiConfig"]),
-                            homePlace: HomePlace(settings["dashboardConfig"]?["places"]?.array?.first))
+                            homePlace: HomePlace(settings["dashboardConfig"]?["places"]?.array?.first),
+                            wallpaper: Self.wallpaperID(settings["wallpaper"]),
+                            wallpaperPhoto: Self.wallpaperPhoto(settings["wallpaper"], copy: settings["wallpaperCopy"]))
         // Smith's own topics and what's in them (newest first)
         // Only a sealed name makes a topic one of Smith's
         for (id, name) in topicNames where sealedTopicIDs.contains(id) { if let smithTopicName = SmithTopics.which(name) { result.smithTopicIDs[smithTopicName] = id } }
         result.sealedPrivacy = rememberedPrivacy
+        result.accentColor = settings["accentColor"]?.string.flatMap(Self.accentHex)
         result.aiConfigRevision = aiConfigRevision
         let smithTopic = Dictionary(result.smithTopicIDs.map { ($0.value, $0.key) }, uniquingKeysWith: { first, _ in first })
         let legacyLetters = Set(topicNames.filter { sealedTopicIDs.contains($0.key) && SmithTopics.isLegacyLetters($0.value) }.keys)

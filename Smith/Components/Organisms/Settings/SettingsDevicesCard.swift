@@ -33,7 +33,7 @@ struct SettingsDevicesCard: View {
                 Text("Last sync problem: \(lastProblem)").font(Theme.rounded(12)).foregroundStyle(Theme.rose)
             }
             Button(app.chronicles.syncing ? "Syncing…" : "Sync now") { Task { await app.chronicles.refresh() } }
-                .buttonStyle(.tap).foregroundStyle(Theme.violet).disabled(app.chronicles.syncing)
+                .buttonStyle(.tap).foregroundStyle(Theme.planAccent).disabled(app.chronicles.syncing)
         }
     }
 }

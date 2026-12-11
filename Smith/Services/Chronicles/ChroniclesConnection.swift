@@ -34,6 +34,9 @@ final class ChroniclesConnection {
     private(set) var hiddenTopicIDs: Set<Int> = []
     /// Features kept from AI in Chronicles ("habits", "doses"…), as last read.
     private(set) var hiddenFeatures: Set<String> = []
+    /// Their own background photo from Chronicles (a JPEG), while that is their background.
+    /// Kept in memory only, and forgotten on lock.
+    private(set) var wallpaperPhoto: Data?
     private(set) var undoables: [Undoable] = []
     @ObservationIgnored private var mealLogs = MealLogReceipts()
     /// Chronicles is moving the journal to a new key; sync waits and tries again.
@@ -178,6 +181,7 @@ final class ChroniclesConnection {
         session = nil; sync = nil
         clearPending()
         newWellness = [:]; failedRefreshes = 0
+        wallpaperPhoto = nil
         onLock?()
         cloud.signedOut()
         store.closeVault()
@@ -419,6 +423,15 @@ final class ChroniclesConnection {
             if let home = pulled.homePlace, home != store.settings.chroniclesHome {
                 store.updateLocalSettings { settings in settings.chroniclesHome = home }
             }
+            // The wallpaper chosen in Chronicles, for the dashboard (a read that finds none clears it)
+            if pulled.wallpaper != store.settings.chroniclesWallpaper {
+                store.updateLocalSettings { settings in settings.chroniclesWallpaper = pulled.wallpaper }
+            }
+            if pulled.wallpaperPhoto != wallpaperPhoto { wallpaperPhoto = pulled.wallpaperPhoto }
+            // The accent chosen in Chronicles (a read that finds none goes back to the default)
+            if pulled.accentColor != store.settings.chroniclesAccent {
+                store.updateLocalSettings { settings in settings.chroniclesAccent = pulled.accentColor }
+            }
             let existing = Dictionary(store.journal.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             let updated = await JournalVaultBuilder.records(for: pulled.journal, existing: existing,
                                                             neverMention: store.settings.neverMentionTopics,
@@ -577,6 +590,68 @@ final class ChroniclesConnection {
         }
         let item = PriorityList.Item(text: words, done: false, id: UUID().uuidString.lowercased())
         return await save { try await writer.updatePriorities(entryID: entry) { $0 + [item] } }
+    }
+
+    // MARK: adding from Home
+
+    /// A new task for today (or a day), made by them. Returns nil when it was added, else why not.
+    func addTask(title: String, day: String? = nil, time: String? = nil) async -> String? {
+        let tool = AddTaskTool(actionContext(estimate: { _, _, _ in nil }, chips: false))
+        var input: [String: JSONValue] = ["title": .string(title), "explicit": true, "date": .string(day ?? Day.key())]
+        if let time { input["time"] = .string(time) }
+        do {
+            let result = try await tool.run(.object(input))
+            return result.hasPrefix("Added") ? nil : result
+        } catch { return error.localizedDescription }
+    }
+
+    /// Adds a priority to the end of today's list (making the list if there isn't one).
+    /// Returns nil when saved, else why not.
+    func addPriority(_ text: String) async -> String? {
+        let tool = EditPrioritiesTool(actionContext(estimate: { _, _, _ in nil }, chips: false))
+        do {
+            let result = try await tool.run(["action": "add", "text": .string(text), "explicit": true])
+            return result.hasPrefix("Added") ? nil : result
+        } catch { return error.localizedDescription }
+    }
+
+    /// Changes a task as asked on its sheet (fields in edit_task's words; "none" clears one).
+    /// Returns nil when saved, else why not.
+    func editTask(_ taskID: String, fields: [String: JSONValue]) async -> String? {
+        let tool = EditTaskTool(actionContext(estimate: { _, _, _ in nil }, chips: false))
+        var input = fields
+        input["task_id"] = .string(taskID); input["explicit"] = true
+        do {
+            let result = try await tool.run(.object(input))
+            return result.hasPrefix("Changed") ? nil : result
+        } catch { return error.localizedDescription }
+    }
+
+    /// Sets parts of today's wellness check-in (mood, sleep hours, how rested, water). Returns nil when saved, else why not.
+    func updateWellness(_ fields: [String: JSONValue]) async -> String? {
+        let tool = UpdateWellnessTool(actionContext(estimate: { _, _, _ in nil }, chips: false), userMessage: "", isTapOnScreen: true)
+        do {
+            let result = try await tool.run(.object(fields))
+            return result.hasPrefix("Updated") ? nil : result
+        } catch { return error.localizedDescription }
+    }
+
+    // MARK: the entry editor
+
+    /// The topics an entry can be written in, by name.
+    func entryTopics() async -> [(id: Int, name: String)] {
+        let names = await sync?.topicNameList() ?? [:]
+        return names.map { (id: $0.key, name: $0.value) }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    /// A new entry, written by them, in a topic: its text and its tags. False when it couldn't be saved.
+    func saveEntry(topic: Int, text: String, tags: [String]) async -> Bool {
+        let cleanedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanedText.isEmpty, let writer = liveWriter else { return false }
+        var metadata: [String: JSONValue] = ["_taxonomyId": .number(Double(topic))]
+        if !tags.isEmpty { metadata["_customFields"] = .object(["tags": .array(tags.map { .string($0) })]) }
+        return await save { _ = try await writer.createEntry(content: ChroniclesShapes.html(cleanedText), metadata: .object(metadata)) }
     }
 
     /// A scheduled dose ticked taken (with its Meals row, as Chronicles adds one), or back to not taken.

@@ -55,6 +55,8 @@ struct SmithSettings: Codable, Equatable {
     var weatherCity: HomePlace?
     /// The home city last read from Chronicles (so the weather still works while locked).
     var chroniclesHome: HomePlace?
+    /// The wallpaper chosen in Chronicles, last read (nil: none), so it shows while locked too.
+    var chroniclesWallpaper: String?
     /// The account's sealed "Don't share with AI" choices as last opened, and whose they
     /// are. Kept so that a server which stops sending them can't make Smith forget them.
     var chroniclesPrivacy: JSONValue?
@@ -105,6 +107,10 @@ struct SmithSettings: Codable, Equatable {
 
     /// The stats card on the home screen can be hidden.
     var statsHidden = false
+    /// Home's widgets switched off in Settings → Home widgets (HomeWidget raw values).
+    var hiddenHomeWidgets: [String] = []
+    /// The accent chosen in Chronicles (a hex colour as Chronicles saves it), kept so it shows from the start.
+    var chroniclesAccent: String?
 
     var macWakeWord = false
     /// Mac: Smith's icon in the menu bar (off until chosen; ⌥Space and the Dock work without it).

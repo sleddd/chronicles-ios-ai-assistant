@@ -34,6 +34,16 @@ enum DebugSnapshot {
             }
             return
         }
+        if let flag = arguments.firstIndex(of: "--design-preview"), arguments.indices.contains(flag + 1) {
+            // The app is sandboxed: the picture is written in its own temporary folder
+            let path = NSTemporaryDirectory() + arguments[flag + 1]
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1))
+                DesignPreview.save(to: path)
+                exit(0)
+            }
+            return
+        }
         if arguments.contains("--set-stats-hidden") {
             Task { @MainActor in
                 AppModel.shared.store.updateLocalSettings { settings in settings.statsHidden = true }

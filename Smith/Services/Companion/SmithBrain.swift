@@ -1058,34 +1058,6 @@ final class SmithBrain {
         store.updateLocalSettings { settings in settings.lastGreetingDay = today }
     }
 
-    /// A rub on his tummy (the orb): he giggles there, and here brings up something new to talk
-    /// about, a subject of his own. Only when nothing else is under way; never queued behind a reply.
-    func booped() async {
-        guard chronicles.isUnlocked, current == nil, !isThinking, safety.unavailableReason == nil else { return }
-        chronicles.noteActivity()
-        idleTimer?.invalidate()
-        // An exchange of its own with no words of theirs, like the briefing: Stop and Delete act on it
-        let note = ChatLine(who: .note, text: "Tummy rub")
-        turns.append(Turn(lineID: note.id, messageCount: messages.count, text: "", isBriefing: true))
-        messages.append(["role": "user", "content": "*rubs your tummy*"])
-        lines.append(note)
-        // A broad area to start from, so the subjects don't settle into the same few
-        let spark = Self.topicSparks.randomElement() ?? "something you've been curious about"
-        let instruction = "They rubbed your tummy (the orb on their screen) and you giggled. Bring up something new to talk "
-            + "about, a subject of your own choosing rather than their day or their plans. If nothing better comes to you, "
-            + "something to do with \(spark)."
-        await runTurn { [self] in await respond(spoken: false, turnInstruction: instruction) }
-    }
-
-    /// Broad areas a subject after a tummy rub can start from.
-    private static let topicSparks = [
-        "space and the night sky", "the ocean", "where a word or a saying comes from", "food and cooking", "music",
-        "an odd corner of history", "animals", "a hypothetical question", "a scientific puzzle", "art and artists",
-        "an invention", "a faraway place", "the weather and the sky", "books and stories", "games and play",
-        "the human body", "a mathematical curiosity", "buildings and cities", "plants and gardens",
-        "a small mystery of everyday life", "films and television", "memory and dreams", "the future", "a skill worth learning",
-    ]
-
     /// For Siri: a one-shot answer without touching the live conversation.
     func oneShot(_ question: String) async -> String {
         // Siri can ask while Smith sits in the background, where the lock timer doesn't run

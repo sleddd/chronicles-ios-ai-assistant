@@ -4,10 +4,16 @@ import SmithCore
 /// Set when a screen is shown as a page in the main window (under the tabs);
 /// its close button goes back to Today instead of dismissing a sheet.
 private struct PageCloseKey: EnvironmentKey { static let defaultValue: (@MainActor () -> Void)? = nil }
+/// Set when the screen around it already shows the title (the redesign's title bar).
+private struct HidesPageTitleKey: EnvironmentKey { static let defaultValue = false }
 extension EnvironmentValues {
     var pageClose: (@MainActor () -> Void)? {
         get { self[PageCloseKey.self] }
         set { self[PageCloseKey.self] = newValue }
+    }
+    var hidesPageTitle: Bool {
+        get { self[HidesPageTitleKey.self] }
+        set { self[HidesPageTitleKey.self] = newValue }
     }
 }
 
@@ -18,6 +24,7 @@ struct GlassSheet<Content: View>: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @Environment(\.pageClose) private var pageClose
+    @Environment(\.hidesPageTitle) private var hidesPageTitle
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -25,7 +32,7 @@ struct GlassSheet<Content: View>: View {
             VStack(alignment: .leading, spacing: 22) {
                 // No title row at all when the title is empty (the Today page: its tab says
                 // what it is, and changing tabs closes it), so the content starts at the top
-                if !title.isEmpty {
+                if !title.isEmpty && !hidesPageTitle {
                     HStack {
                         Text(title).font(Theme.rounded(16, .semibold)).foregroundStyle(Theme.text)
                         Spacer()
@@ -42,7 +49,7 @@ struct GlassSheet<Content: View>: View {
             .foregroundStyle(Theme.text)
         } else {
             ZStack {
-                GlowBackground()
+                NightBackground()
                 VStack(alignment: .leading, spacing: 0) {
                     HStack {
                         Caption(title, size: 12, color: Theme.text)

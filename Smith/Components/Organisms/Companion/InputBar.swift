@@ -84,7 +84,7 @@ struct InputBar: View {
             } else if showsMic {
                 // In a chat Smith sits beside his bubble, not by the box: the mic is here.
                 // While listening, a tap sends what was heard (a pause does too)
-                roundButton(listening ? "arrow.up" : "mic.fill", Theme.violet, listening ? "Send what you said" : "Talk") {
+                roundButton(listening ? "arrow.up" : "mic.fill", Theme.planAccent, listening ? "Send what you said" : "Talk") {
                     app.orbTapped()
                 }
                 .help(listening ? "Send what you said" : "Talk to \(app.store.settings.name)")
@@ -116,7 +116,7 @@ struct InputBar: View {
         let words = app.voice.partialTranscript
         let shown = words.count > 1400 ? "…" + words.suffix(1400) : words
         return HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: "waveform").font(.system(size: 13)).foregroundStyle(Theme.violet)
+            Image(systemName: "waveform").font(.system(size: 13)).foregroundStyle(Theme.planAccent)
                 .symbolEffect(.variableColor.iterative, options: .repeating)
             Text(words.isEmpty ? "Listening…" : shown)
                 .font(Theme.rounded(15)).lineSpacing(4)

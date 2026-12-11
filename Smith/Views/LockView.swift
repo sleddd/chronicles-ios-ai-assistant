@@ -18,57 +18,81 @@ struct LockView: View {
     var body: some View {
         let chronicles = app.chronicles
         ZStack {
-            GlowBackground()
-            VStack(spacing: 22) {
-                Spacer()
-                OrbView(mode: chronicles.state == .unlocking ? .thinking : .idle, size: compact ? 64 : 84)
-                Text(app.store.settings.chroniclesEmail == nil ? "Connect to Chronicles" : "Unlock \(app.store.settings.name)")
-                    .font(Theme.rounded(compact ? 24 : 30)).foregroundStyle(Theme.text)
-                Text(chronicles.state == .needsCode ? "Enter the code from your authenticator app."
-                     : "Sign in with your Chronicles password. " + SettingsChroniclesCards.keyNote(quickUnlock: app.store.settings.quickUnlock))
-                    .font(Theme.rounded(14)).foregroundStyle(Theme.dim).multilineTextAlignment(.center).padding(.horizontal, 30)
-
-                VStack(spacing: 12) {
+            NightBackground()
+            GeometryReader { viewport in
+            ScrollView {
+                VStack(spacing: 0) {
+                    OrbView(mode: chronicles.state == .unlocking ? .thinking : .idle, size: compact ? 56 : 74)
+                        .frame(width: compact ? 56 : 74, height: compact ? 56 : 74)
+                    Text(app.store.settings.chroniclesEmail == nil ? "Connect to Chronicles" : "Unlock \(app.store.settings.name)")
+                        .font(Theme.workSans(compact ? 28 : 38, .thin)).foregroundStyle(Theme.planText)
+                        .multilineTextAlignment(.center)
+                        .padding(.top, compact ? 22 : 34)
+                    // Only while a code is asked for: what to type
                     if chronicles.state == .needsCode {
-                        field(.code) { TextField("", text: $code, prompt: Text("123456").foregroundStyle(Theme.faint))
-                            .textContentType(.oneTimeCode).focused($focus, equals: .code).onSubmit(submitCode) }
-                        HStack(spacing: 16) {
-                            Button("Back") { chronicles.cancelCode() }.buttonStyle(.tap).foregroundStyle(Theme.dim)
-                            Button("Unlock", action: submitCode).buttonStyle(.tap).foregroundStyle(Theme.violet)
-                        }.font(Theme.rounded(15, .medium))
-                    } else {
-                        field(.email) { TextField("", text: $email, prompt: Text("Email").foregroundStyle(Theme.faint))
-                            .textContentType(.username).focused($focus, equals: .email)
-                            #if os(iOS)
-                            .textInputAutocapitalization(.never).keyboardType(.emailAddress)
-                            #endif
-                        }
-                        field(.password) { SecureField("", text: $password, prompt: Text("Chronicles password").foregroundStyle(Theme.faint))
-                            .textContentType(.password).focused($focus, equals: .password).onSubmit(submit) }
-                        if app.store.settings.quickUnlock && ChroniclesConnection.hasQuickUnlock {
-                            Button { Task { await chronicles.quickUnlock() } } label: {
-                                Label("Unlock with \(ChroniclesConnection.biometryName)", systemImage: "touchid")
-                                    .font(Theme.rounded(15, .medium)).foregroundStyle(Theme.violet)
-                            }.buttonStyle(.tap).disabled(chronicles.state == .unlocking)
-                        }
-                        Button(action: submit) {
-                            HStack { if chronicles.state == .unlocking { ProgressView().controlSize(.small) }; Text("Unlock") }
-                                .font(Theme.rounded(16, .medium)).padding(.horizontal, 30).padding(.vertical, 11)
-                                .background(LinearGradient(colors: [Theme.violet, Theme.magenta.opacity(0.8)], startPoint: .leading, endPoint: .trailing), in: Capsule())
-                        }
-                        .buttonStyle(.tap).disabled(chronicles.state == .unlocking || email.isEmpty || password.isEmpty)
+                        Text(verbatim: "Enter the code from your authenticator app.")
+                            .font(Theme.openSans(compact ? 14 : 16)).foregroundStyle(Theme.lockBody).lineSpacing(5)
+                            .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: 340)
+                            .padding(.top, 14)
                     }
-                    if let lastError = chronicles.lastError { Text(lastError).font(Theme.rounded(13)).foregroundStyle(Theme.rose).multilineTextAlignment(.center) }
-                }
-                .frame(maxWidth: 340)
 
-                if app.store.settings.chroniclesEmail == nil {
-                    Text("Smith works with your Chronicles account. First switch on the Chronicles AI app in Chronicles: Settings → In-App AI.")
-                        .font(Theme.rounded(12)).foregroundStyle(Theme.faint).multilineTextAlignment(.center).padding(.horizontal, 30)
+                    VStack(spacing: 14) {
+                        if chronicles.state == .needsCode {
+                            OutlineField(onTap: { focus = .code }) {
+                                TextField("", text: $code, prompt: Text("123456").foregroundStyle(Theme.planSecondary))
+                                    .textContentType(.oneTimeCode).focused($focus, equals: .code).onSubmit(submitCode)
+                            }
+                            GlowButton(title: "Unlock", isBusy: chronicles.state == .unlocking, isEnabled: !code.isEmpty, action: submitCode)
+                                .padding(.top, 18)
+                            Button("Back") { chronicles.cancelCode() }.buttonStyle(.tap)
+                                .font(Theme.openSans(16)).foregroundStyle(Theme.planSecondary).padding(.top, 6)
+                        } else {
+                            OutlineField(onTap: { focus = .email }) {
+                                TextField("", text: $email, prompt: Text("Email address").foregroundStyle(Theme.planSecondary))
+                                    .textContentType(.username).focused($focus, equals: .email)
+                                    #if os(iOS)
+                                    .textInputAutocapitalization(.never).keyboardType(.emailAddress)
+                                    #endif
+                            }
+                            OutlineField(onTap: { focus = .password }) {
+                                SecureField("", text: $password, prompt: Text("Chronicles password").foregroundStyle(Theme.planSecondary))
+                                    .textContentType(.password).focused($focus, equals: .password).onSubmit(submit)
+                            }
+                            if app.store.settings.quickUnlock && ChroniclesConnection.hasQuickUnlock {
+                                Button { Task { await chronicles.quickUnlock() } } label: {
+                                    HStack(spacing: 14) {
+                                        Image(systemName: ChroniclesConnection.biometryName == "Face ID" ? "faceid" : "touchid").font(.system(size: 24, weight: .light))
+                                        Text(verbatim: "Unlock with \(ChroniclesConnection.biometryName)").font(Theme.workSans(19, .thin))
+                                    }
+                                    .foregroundStyle(Theme.linkCyan)
+                                }
+                                .buttonStyle(.tap).disabled(chronicles.state == .unlocking)
+                                .padding(.top, 22)
+                            }
+                            GlowButton(title: "Unlock", isBusy: chronicles.state == .unlocking,
+                                       isEnabled: chronicles.state != .unlocking && !email.isEmpty && !password.isEmpty, action: submit)
+                                .padding(.top, 26)
+                        }
+                        if let lastError = chronicles.lastError {
+                            Text(lastError).font(Theme.openSans(14)).foregroundStyle(Theme.rose).multilineTextAlignment(.center).padding(.top, 8)
+                        }
+                    }
+                    .frame(maxWidth: 310)
+                    .padding(.top, compact ? 24 : 40)
+
+                    if app.store.settings.chroniclesEmail == nil {
+                        Text("Smith works with your Chronicles account. First switch on the Chronicles AI app in Chronicles: Settings → In-App AI.")
+                            .font(Theme.openSans(13)).foregroundStyle(Theme.planSecondary).lineSpacing(3)
+                            .multilineTextAlignment(.center).frame(maxWidth: 340).padding(.top, 28)
+                    }
                 }
-                Spacer()
+                .padding(.horizontal, 24).padding(.vertical, 32)
+                // Centred in the window, and scrolling only when it doesn't fit
+                .frame(maxWidth: .infinity, minHeight: viewport.size.height)
             }
-            .padding(24)
+            .scrollIndicators(.hidden)
+            }
         }
         .environment(\.colorScheme, .dark)
         .onAppear {
@@ -83,18 +107,6 @@ struct LockView: View {
             if newState == .needsCode { focus = .code }
             if newState == .unlocked { password = ""; code = "" }
         }
-    }
-
-    /// A field in its capsule. A touch anywhere on the capsule starts typing in it, not
-    /// only a touch on the line of text itself.
-    private func field<Content: View>(_ which: Field, @ViewBuilder _ content: () -> Content) -> some View {
-        content()
-            .textFieldStyle(.plain).font(Theme.rounded(16)).foregroundStyle(Theme.soft)
-            .padding(.horizontal, 18).padding(.vertical, 12)
-            .background(Color.black.opacity(0.6), in: Capsule())
-            .overlay(Capsule().stroke(.white.opacity(0.08)))
-            .contentShape(Capsule())
-            .onTapGesture { focus = which }
     }
 
     /// Face ID / Touch ID straight away when it's set up, but only once Smith is in front:

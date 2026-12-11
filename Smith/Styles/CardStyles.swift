@@ -2,21 +2,21 @@ import SwiftUI
 import SmithCore
 
 extension View {
-    /// The box a typing field sits in on the settings pages: darker than its card, with an edge.
+    /// The box a typing field sits in on the settings pages: a touch darker than its card, with a
+    /// fine edge, rounded like the cards.
     func fieldBox() -> some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        return padding(.horizontal, 14).padding(.vertical, 10)
-            .background(Color.black.opacity(0.4), in: shape).overlay(shape.stroke(.white.opacity(0.12)))
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        return padding(.horizontal, 16).frame(minHeight: 46)
+            .font(Theme.openSans(17))
+            .background(Color.black.opacity(0.28), in: shape)
+            .overlay(shape.strokeBorder(.white.opacity(0.1), lineWidth: 1))
     }
 }
 
 
 extension View {
-    /// The glass card used on the home and letters pages: faint fill, hairline edge.
-    func smithCard(radius: CGFloat = 24) -> some View {
-        self
-            .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: radius, style: .continuous))
-            .background(.ultraThinMaterial.opacity(0.5), in: RoundedRectangle(cornerRadius: radius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).stroke(.white.opacity(0.09)))
+    /// The card used on the older pages: Chronicles' flat panel, a solid colour with no edge.
+    func smithCard(radius: CGFloat = 12) -> some View {
+        background(Theme.surface, in: RoundedRectangle(cornerRadius: min(radius, 12), style: .continuous))
     }
 }

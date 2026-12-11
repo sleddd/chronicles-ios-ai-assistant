@@ -17,7 +17,7 @@ struct PromptViewer: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.tap).foregroundStyle(Theme.violet)
+            .buttonStyle(.tap).foregroundStyle(Theme.planAccent)
             .accessibilityValue(shown == nil ? "Closed" : "Open")
             if let shown {
                 ScrollView {

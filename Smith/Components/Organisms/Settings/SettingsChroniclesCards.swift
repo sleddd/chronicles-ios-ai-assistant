@@ -16,7 +16,7 @@ struct SettingsChroniclesCards: View {
                 Text("Data as of \(snapshot.exportedAt.formatted(date: .abbreviated, time: .shortened))").font(Theme.rounded(14))
             } else { Text("Nothing imported yet.").foregroundStyle(Theme.dim) }
             Button("Import Chronicles export…") { app.page = .home; NotificationCenter.default.post(name: .smithImport, object: nil) }
-                .buttonStyle(.tap).foregroundStyle(Theme.violet)
+                .buttonStyle(.tap).foregroundStyle(Theme.planAccent)
             Caption("In Chronicles: Settings → Data → Export All, then import the file here or share it to \(name).", size: 10, color: Theme.faint)
         }
 
@@ -39,7 +39,7 @@ struct SettingsChroniclesCards: View {
         if chronicles.state == .notSetUp {
             Text("Connect \(settings.name) to your Chronicles account: your Chronicles password unlocks it, it reads your day live, and it can log meals, doses, habits, notes, tasks and bill payments for you.")
                 .font(Theme.rounded(13)).foregroundStyle(Theme.dim)
-            Button("Connect to Chronicles") { app.page = .home; chronicles.beginSetup() }.buttonStyle(.tap).foregroundStyle(Theme.violet)
+            Button("Connect to Chronicles") { app.page = .home; chronicles.beginSetup() }.buttonStyle(.tap).foregroundStyle(Theme.planAccent)
         } else {
             Text(settings.chroniclesEmail ?? "").font(Theme.rounded(14))
             Text(chronicles.isUnlocked ? "Unlocked\(chronicles.lastSync.map { " · synced \($0.formatted(date: .omitted, time: .shortened))" } ?? "")" : "Locked")
@@ -49,16 +49,16 @@ struct SettingsChroniclesCards: View {
                 HStack(spacing: 18) {
                     Button(chronicles.syncing ? "Syncing…" : "Sync now") { Task { await chronicles.refresh() } }.disabled(chronicles.syncing)
                     Button("Lock and sign out") { app.page = .home; chronicles.lock() }
-                }.buttonStyle(.tap).foregroundStyle(Theme.violet)
+                }.buttonStyle(.tap).foregroundStyle(Theme.planAccent)
             }
             if ChroniclesConnection.quickUnlockAvailable {
                 Toggle("Unlock with \(ChroniclesConnection.biometryName)", isOn: Binding(get: { settings.quickUnlock }, set: { chronicles.setQuickUnlock($0) }))
                 Caption("Locking then keeps your Chronicles session and seals it to this device’s Secure Enclave, so \(ChroniclesConnection.biometryName) can reopen it until it ends (2 hours idle, 7 days at most, or revoked in Chronicles). Off: locking ends the session and only your password unlocks.", size: 10, color: Theme.faint)
             }
-            Picker("Lock after", selection: app.store.setting(\.autoLockMinutes)) {
+            SettingRow("Lock after") { Picker("Lock after", selection: app.store.setting(\.autoLockMinutes)) {
                 Text("5 minutes idle").tag(5); Text("15 minutes idle").tag(15); Text("30 minutes idle").tag(30)
                 Text("2 hours idle").tag(120); Text("Only when I lock or quit").tag(0)
-            }
+            }.labelsHidden() }
             Button("Disconnect this device") { chronicles.disconnect() }.buttonStyle(.tap).foregroundStyle(Theme.dim)
         }
         // Saved when they finish typing: a half-typed address is never kept or signed in to

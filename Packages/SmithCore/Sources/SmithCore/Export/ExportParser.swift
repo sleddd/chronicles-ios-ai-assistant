@@ -55,6 +55,11 @@ public enum ExportParser {
         // Topics: id → name; an entry's kind comes from its topic's name.
         for topic in root["topics"]?.array ?? [] {
             if let id = idString(topic["id"]), let name = topic["name"]?.string { snapshot.topics[id] = String(name.prefix(maxName)) }
+            // Its icon: a short name of Chronicles' own (letters, digits and dashes) or nothing
+            if let id = idString(topic["id"]), let icon = topic["icon"]?.string, icon.count <= 40,
+               icon.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }) {
+                snapshot.topicIcons = (snapshot.topicIcons ?? [:]).merging([id: icon]) { _, new in new }
+            }
         }
 
         let habitLog = settings["habitLog"]?.object ?? [:]
@@ -62,6 +67,7 @@ public enum ExportParser {
         var newestPriorities: (created: String, list: PriorityList)?
         var newestWins: (created: String, list: WinsList)?
         var openShopping: [(created: String, list: ShoppingList)] = []
+        var menuDays: [String: [PlannedMeal]] = [:]
 
         for entry in root["entries"]?.array ?? [] {
             guard let id = idString(entry["id"]) else { continue }
@@ -199,6 +205,18 @@ public enum ExportParser {
                     let title = plainText(fromHTML: content).split(separator: "\n").first.map(String.init) ?? ""
                     openShopping.append((created, ShoppingList(entryID: id, title: title.isEmpty ? "Shopping list" : String(title.prefix(80)), items: items)))
                 }
+            case "menu_plan":
+                // Every planned day across the saved weekly menus (a later week's plan for a day wins)
+                for (day, plan) in customFields["days"]?.object ?? [:] where Day.isValid(day) {
+                    let meals = PlannedMeal.slots.compactMap { slot -> PlannedMeal? in
+                        let meal = plan[slot]
+                        let name = (meal?["mealName"]?.string).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
+                            ?? meal?["recipeName"]?.string ?? ""
+                        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                        return trimmed.isEmpty ? nil : PlannedMeal(slot: slot, name: String(trimmed.prefix(maxName)))
+                    }
+                    if !meals.isEmpty { menuDays[String(day.prefix(10))] = meals }
+                }
             case nil:
                 // A text entry: the journal, or a plain topic of the person's own. Private.
                 let text = plainText(fromHTML: content)
@@ -213,6 +231,7 @@ public enum ExportParser {
         snapshot.wins = newestWins?.list
         let openLists = openShopping.sorted { $0.created > $1.created }.map(\.list)
         snapshot.shoppingLists = openLists.isEmpty ? nil : openLists
+        snapshot.menuDays = menuDays.isEmpty ? nil : menuDays
 
         // Dose logs from the last 60 days.
         let cutoff = Day.addDays(Day.key(for: now), -60)

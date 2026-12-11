@@ -25,6 +25,8 @@ struct SmithApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     #endif
 
+    init() { FontRegistry.registerWorkSans() }
+
     var body: some Scene {
         #if os(macOS)
         Window("Smith", id: "main") {

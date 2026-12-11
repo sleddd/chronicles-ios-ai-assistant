@@ -30,6 +30,12 @@ public enum SmithTopics {
         name?.trimmingCharacters(in: .whitespaces).lowercased() == legacyLetters.lowercased()
     }
 
+    /// The icon Smith gives a topic of its own when it makes it (Chronicles' icon names): a brain
+    /// for AI Memory; none for the rest.
+    public static func icon(for name: String) -> String? {
+        which(name) == aiMemory ? "brain" : nil
+    }
+
     /// Every topic name Smith treats as its own: AI Memory, then the old ones.
     public static let all = [aiMemory] + legacy
 

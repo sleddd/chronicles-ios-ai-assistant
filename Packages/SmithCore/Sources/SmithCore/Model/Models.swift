@@ -323,6 +323,18 @@ public struct WinsList: Codable, Equatable, Sendable {
     public var items: [Item]
 }
 
+/// One meal planned on a day in a weekly menu: which meal of the day, and what.
+public struct PlannedMeal: Codable, Equatable, Sendable {
+    /// breakfast / lunch / dinner / snack
+    public var slot: String
+    public var name: String
+    public init(slot: String, name: String) { self.slot = slot; self.name = name }
+
+    /// The meals of a day in the order Chronicles shows them.
+    public static let slots = ["breakfast", "lunch", "dinner", "snack"]
+    public var slotTitle: String { slot.prefix(1).uppercased() + slot.dropFirst() }
+}
+
 /// A shopping list that's still active: empty, or with something still to get (Chronicles' rule).
 public struct ShoppingList: Codable, Equatable, Sendable {
     public struct Item: Codable, Equatable, Sendable {
@@ -363,6 +375,8 @@ public struct WellnessDay: Codable, Equatable, Sendable {
     public var eating: String?       // too_little | just_right | too_much
     public var wokeAtNight: Bool?
     public var dreamed: Bool?
+    /// The cycle today, as Chronicles keeps it: "" (none), "light", "medium" or "heavy" (older days may say "spotting"); nil when not set.
+    public var flowIntensity: String?
 
     public init(entryID: String, date: String) { self.entryID = entryID; self.date = date }
 
@@ -381,6 +395,7 @@ public struct WellnessDay: Codable, Equatable, Sendable {
         eating = customFields["eating"]?.string.flatMap { $0.isEmpty ? nil : $0 }
         wokeAtNight = customFields["wokeAtNight"]?.bool
         dreamed = customFields["dreamed"]?.bool
+        flowIntensity = customFields["flowIntensity"]?.string
     }
 
     static let moods = ["Very low", "Low", "Okay", "Good", "Great"]
@@ -425,6 +440,8 @@ public struct ChroniclesSnapshot: Codable, Equatable, Sendable {
     public var bills: [BillSchedule] = []
     /// Topic id → name, for the "never mention" picker and journal topics.
     public var topics: [String: String] = [:]
+    /// Each topic's icon as Chronicles names it ("brain", "book"…), when it has one.
+    public var topicIcons: [String: String]? = nil
     /// Wellness check-ins from the last week: the numbers and choices only (never the notes).
     public var wellness: [WellnessDay] = []
     /// From the Allergy topic: what they're allergic to, as they wrote it ("Eggs", "Coffee").
@@ -434,6 +451,8 @@ public struct ChroniclesSnapshot: Codable, Equatable, Sendable {
     /// Today's wins, and every active shopping list, newest first (optional, so older saved snapshots still open).
     public var wins: WinsList?
     public var shoppingLists: [ShoppingList]?
+    /// The meals planned in their weekly menus (Kitchen → Menu Plan), by day (YYYY-MM-DD).
+    public var menuDays: [String: [PlannedMeal]]?
     /// Exercise routines, and the sessions logged from them in the last week (link key → entry id).
     public var routines: [Routine]?
     /// Their Media journal: books, movies, TV and music, with their notes.

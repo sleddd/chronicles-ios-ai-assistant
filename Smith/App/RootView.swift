@@ -10,9 +10,12 @@ struct RootView: View {
             if app.chronicles.isLocked { LockView() }
             else if app.safety.isChecking { CheckingView() }
             else if app.safety.needsConsent { ConsentView() }
-            else { HomeView() }
+            else { AppShell() }
         }
             .onOpenURL { app.openURL($0) }
+            // The accent chosen in Chronicles, everywhere Smith's accent shows (kept from the last
+            // read, so it shows from the start, even while locked)
+            .onChange(of: app.store.settings.chroniclesAccent, initial: true) { _, accent in AccentPalette.shared.saved = accent }
             .alert("Import this file?", isPresented: Binding(get: { app.fileToConfirm != nil }, set: { isPresented in if !isPresented { app.fileToConfirm = nil } })) {
                 Button("Import") { app.confirmOpenedFile() }
                 Button("Cancel", role: .cancel) { app.fileToConfirm = nil }

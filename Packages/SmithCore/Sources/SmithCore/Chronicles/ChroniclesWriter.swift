@@ -116,7 +116,7 @@ public struct ChroniclesWriter: Sendable {
         guard let id = ids.first?.int else { throw ChroniclesError.server(500, "No topic id") }
         guard id >= 1, !taken.contains(id) else { throw ChroniclesError.server(500, "Chronicles offered a topic id that is already in use") }
         let sealed = try ChroniclesCrypto.sealRecord(kind: ChroniclesCrypto.RecordKind.topic, id: ChroniclesCrypto.topicRecordID(id),
-                                                     record: ["name": .string(name), "icon": .null], key: session.key)
+                                                     record: ["name": .string(name), "icon": SmithTopics.icon(for: name).map { .string($0) } ?? .null], key: session.key)
         let answer = try await client.call("POST", "/api/topics", [
             "id": .number(Double(id)), "payload": .string(sealed.payload), "iv": .string(sealed.iv), "format": 2,
         ], session, allow: [200, 201]).body

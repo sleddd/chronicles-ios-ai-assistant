@@ -47,7 +47,7 @@ struct AboutYouView: View {
                     Caption("Updating the summary…", size: 9, color: Theme.faint)
                 } else if !stale.isEmpty {
                     Caption("\(stale.count) section\(stale.count == 1 ? "" : "s") to update", size: 9, color: Theme.faint)
-                    Button("Update now") { refresh() }.buttonStyle(.tap).foregroundStyle(Theme.violet).font(Theme.rounded(12, .medium))
+                    Button("Update now") { refresh() }.buttonStyle(.tap).foregroundStyle(Theme.planAccent).font(Theme.rounded(12, .medium))
                 } else if let updatedAt = store.memorySummary.updatedAt(store.aboutYou) {
                     Caption("Updated \(updatedAt.formatted(date: .abbreviated, time: .shortened))", size: 9, color: Theme.faint)
                 }

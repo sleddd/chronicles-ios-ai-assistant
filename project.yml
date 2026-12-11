@@ -42,7 +42,8 @@ targets:
         NSSpeechRecognitionUsageDescription: Your speech is turned into text on this device so Smith can answer.
         NSLocationWhenInUseUsageDescription: Smith uses your approximate location for the weather.
         NSLocationUsageDescription: Smith uses your approximate location for the weather.
-        UILaunchScreen: {}
+        UILaunchScreen:
+          UIColorName: LaunchBackground
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         UISupportedInterfaceOrientations~ipad:

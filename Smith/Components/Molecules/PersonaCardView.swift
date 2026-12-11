@@ -19,7 +19,7 @@ struct PersonaCardView: View {
             PersonaMarkdownView(markdown: persona.card.markdown)
                 .padding(.top, 12)
         }
-        .tint(Theme.violet)
+        .tint(Theme.planAccent)
     }
 }
 

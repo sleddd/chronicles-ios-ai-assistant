@@ -16,10 +16,62 @@ struct OrbView: View {
     /// When his tummy was last rubbed: he giggles and wiggles for `OrbGiggle.duration`.
     var giggleAt: Date = .distantPast
     @Environment(AppModel.self) private var app
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Held still, eyes open and looking ahead (as for the app icon), as with less motion.
+    var isStill = false
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    private var reduceMotion: Bool { systemReduceMotion || isStill }
 
     private let bodyTeal = Theme.teal
     private let bodyViolet = Theme.violet
+    // The glass orb's look, measured from its design and matched to it point by point: a bubble
+    // lit from the top left. Angles go round as SwiftUI turns them: 0 at the right, clockwise,
+    // so 0.625 is the top left and 0.25 straight down.
+    private static func hex(_ value: Int, _ alpha: Double = 1) -> Color {
+        Color(red: Double((value >> 16) & 0xFF) / 255, green: Double((value >> 8) & 0xFF) / 255, blue: Double(value & 0xFF) / 255).opacity(alpha)
+    }
+    /// The body, from its top left to its bottom right: cyan, through blue, to indigo.
+    private static let bodyStops: [Gradient.Stop] = [
+        .init(color: hex(0x55EEF6), location: 0), .init(color: hex(0x40DDF5), location: 0.21), .init(color: hex(0x40B4F4), location: 0.36),
+        .init(color: hex(0x3F90EE), location: 0.5), .init(color: hex(0x3A70F4), location: 0.64), .init(color: hex(0x4456FA), location: 0.79),
+        .init(color: hex(0x7054FD), location: 0.93), .init(color: hex(0x7A58FD), location: 1),
+    ]
+    /// The light round him, by direction: teal where the light strikes (the left, a little above the middle), blue under him.
+    private static let haloStops: [Gradient.Stop] = [
+        .init(color: hex(0x332DC8), location: 0), .init(color: hex(0x5438D6), location: 0.125), .init(color: hex(0x4A86FA), location: 0.25),
+        .init(color: hex(0x1A56A8), location: 0.375), .init(color: hex(0x0A86A6), location: 0.46), .init(color: hex(0x10DCD0), location: 0.56),
+        .init(color: hex(0x18A8C8), location: 0.66), .init(color: hex(0x1B9CC6), location: 0.75), .init(color: hex(0x2A50C0), location: 0.875), .init(color: hex(0x332DC8), location: 1),
+    ]
+    /// How strong that light is in each direction: strongest at the left a little above the middle, nearly none at the right.
+    private static let haloStrength: [Gradient.Stop] = [
+        .init(color: .black.opacity(0.12), location: 0), .init(color: .black.opacity(0.22), location: 0.125), .init(color: .black.opacity(0.38), location: 0.25),
+        .init(color: .black.opacity(0.25), location: 0.375), .init(color: .black.opacity(0.7), location: 0.46), .init(color: .black, location: 0.56),
+        .init(color: .black.opacity(0.55), location: 0.66), .init(color: .black.opacity(0.25), location: 0.75), .init(color: .black.opacity(0.15), location: 0.875), .init(color: .black.opacity(0.12), location: 1),
+    ]
+    /// How that light falls off from his rim outward (the rim is at 0.58 of the way): quickly, so it stays close to him.
+    private static let haloFalloff: [Gradient.Stop] = [
+        .init(color: .black, location: 0), .init(color: .black, location: 0.58), .init(color: .black.opacity(0.42), location: 0.65),
+        .init(color: .black.opacity(0.1), location: 0.75), .init(color: .clear, location: 0.9),
+    ]
+    /// The thin bright line on his rim: near white at the top left, lavender below, violet at the right.
+    private static let rimStops: [Gradient.Stop] = [
+        .init(color: hex(0x8C72FD), location: 0), .init(color: hex(0xD9BCFF), location: 0.125), .init(color: hex(0xC4D2FF), location: 0.25),
+        .init(color: hex(0x4FA0F2, 0.75), location: 0.375), .init(color: hex(0x62D8F4, 0.85), location: 0.48), .init(color: hex(0xF2FFFF), location: 0.625),
+        .init(color: hex(0x83FAFE), location: 0.75), .init(color: hex(0x7F9CFE), location: 0.875), .init(color: hex(0x8C72FD), location: 1),
+    ]
+    /// The light caught just inside his edge: near white at the top left…
+    private static let lightInsideStops: [Gradient.Stop] = [
+        .init(color: hex(0xE2FEFF, 0), location: 0.515), .init(color: hex(0xE2FEFF, 0.6), location: 0.56),
+        .init(color: hex(0xE2FEFF, 0.6), location: 0.59), .init(color: hex(0xE2FEFF, 0), location: 0.635),
+    ]
+    /// …and lavender along the bottom, violet at the bottom right.
+    private static let bounceInsideStops: [Gradient.Stop] = [
+        .init(color: hex(0xB68CFF, 0), location: 0.02), .init(color: hex(0xB68CFF, 0.9), location: 0.125),
+        .init(color: hex(0x9FB2FF, 0.6), location: 0.25), .init(color: hex(0x9FB2FF, 0), location: 0.36),
+    ]
+    /// The line of light under him, from left to right.
+    private static let underlightColors = [hex(0x2764CA, 0), hex(0x3D83F6), hex(0x5B9CFF), hex(0x5763FB), hex(0x4D37CF), hex(0x4331AE, 0)]
+    /// His cheeks: pink on the left, warmer on the right, where the violet light is.
+    private static let cheekColors = [hex(0xF7A8DC, 0.75), hex(0xE873F0, 0.8)]
     /// Idle and thinking are slow movements: half the display's rate is plenty.
     private static let calmInterval = 1.0 / 30
     /// The moment shown when the device asks for less motion: eyes open, looking ahead.
@@ -114,12 +166,23 @@ struct OrbView: View {
             let tremble = face.kind == .afraid && !reduceMotion ? CGFloat(sin(time * 38)) * size * 0.006 * face.amount : 0
 
             ZStack {
-                // Glow behind
+                // The light round him: coloured by direction, strongest where the light strikes at the
+                // top left, falling off from his rim outward
                 Circle()
-                    .fill(RadialGradient(colors: [bodyViolet.opacity((active ? 0.5 : 0.32) + glowPulse), .clear],
-                                         center: .center, startRadius: 4, endRadius: size * 0.95))
+                    .fill(AngularGradient(stops: Self.haloStops, center: .center))
+                    .mask(AngularGradient(stops: Self.haloStrength, center: .center))
+                    .mask(RadialGradient(stops: Self.haloFalloff, center: .center, startRadius: 0, endRadius: size * 0.86))
+                    .frame(width: size * 1.72, height: size * 1.72)
+                    .blur(radius: size * 0.02)
+                    .opacity(min(1, (active ? 1 : 0.94) + glowPulse * 0.5))
                     .frame(width: size * 1.9, height: size * 1.9)
-                    .blur(radius: 26)
+                // The line of light under him
+                Ellipse()
+                    .fill(LinearGradient(colors: Self.underlightColors, startPoint: .leading, endPoint: .trailing))
+                    .frame(width: size * 1.05, height: size * 0.09)
+                    .offset(y: size * 0.525)
+                    .blur(radius: size * 0.034)
+                    .opacity(0.6)
 
                 if mode == .listening {
                     // Rings that move with their voice
@@ -131,13 +194,25 @@ struct OrbView: View {
                 }
 
                 ZStack {
-                    // The body
+                    // The body: a glass bubble lit from the top left
                     Circle()
-                        .fill(LinearGradient(colors: [bodyTeal, bodyViolet], startPoint: .topLeading, endPoint: .bottomTrailing))
-                        .overlay(Circle().fill(RadialGradient(colors: [.white.opacity(0.35), .clear],
-                                                              center: UnitPoint(x: 0.32, y: 0.26), startRadius: 0, endRadius: size * 0.5)))
+                        .fill(LinearGradient(stops: Self.bodyStops, startPoint: UnitPoint(x: 0.15, y: 0.15), endPoint: UnitPoint(x: 0.85, y: 0.85)))
+                        // A soft lighter haze in the upper middle
+                        .overlay(Circle().fill(RadialGradient(colors: [Self.hex(0xE0F6FF, 0.5), Self.hex(0xE0F6FF, 0)],
+                                                              center: UnitPoint(x: 0.41, y: 0.37), startRadius: 0, endRadius: size * 0.36)))
+                        // Light caught inside the top-left edge
+                        .overlay(Circle().strokeBorder(AngularGradient(stops: Self.lightInsideStops, center: .center), lineWidth: size * 0.08)
+                            .blur(radius: size * 0.03))
+                        // Light bounced up inside the bottom and bottom-right edge
+                        .overlay(Circle().strokeBorder(AngularGradient(stops: Self.bounceInsideStops, center: .center), lineWidth: size * 0.06)
+                            .blur(radius: size * 0.024))
+                        // A streak of reflection just inside the top left
+                        .overlay(Circle().trim(from: 0.552, to: 0.598).stroke(Color.white.opacity(0.35), style: StrokeStyle(lineWidth: size * 0.011, lineCap: .round))
+                            .padding(size * 0.06).blur(radius: size * 0.006))
+                        // The bright rim
+                        .overlay(Circle().strokeBorder(AngularGradient(stops: Self.rimStops, center: .center), lineWidth: max(1, size * 0.01)))
+                        .clipShape(Circle())
                         .frame(width: size, height: size)
-                        .shadow(color: bodyViolet.opacity(0.55), radius: size * 0.16)
 
                     // The face, turned with the head: it moves toward the side he looks to, a little
                     // foreshortened, and down or up with a nod
@@ -145,8 +220,8 @@ struct OrbView: View {
 
                     // Cheeks
                     HStack(spacing: size * 0.4) {
-                        ForEach(0..<2) { _ in
-                            Ellipse().fill(Theme.rose.opacity(0.45)).frame(width: size * 0.13, height: size * 0.075).blur(radius: size * 0.02)
+                        ForEach(0..<2) { cheekIndex in
+                            Ellipse().fill(Self.cheekColors[cheekIndex]).frame(width: size * 0.15, height: size * 0.08).blur(radius: size * 0.022)
                         }
                     }
                     .opacity(1 + face.cheekGlow + (eyeSmile ? 0.5 : 0))

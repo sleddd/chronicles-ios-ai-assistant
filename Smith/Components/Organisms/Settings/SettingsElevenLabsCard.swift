@@ -27,7 +27,7 @@ struct SettingsElevenLabsCard: View {
                 SecureField("", text: $elevenKey, prompt: Text(hasElevenKey ? "Key saved ✓ — paste a new one to replace it" : "ElevenLabs API key").foregroundStyle(Theme.faint))
                     .textFieldStyle(.plain)
                     .onSubmit(saveElevenKey).accessibilityLabel("ElevenLabs API key").fieldBox()
-                Button("Save", action: saveElevenKey).buttonStyle(.tap).foregroundStyle(Theme.violet)
+                Button("Save", action: saveElevenKey).buttonStyle(.tap).foregroundStyle(Theme.planAccent)
                     .disabled(elevenKey.trimmingCharacters(in: .whitespaces).isEmpty)
                 if hasElevenKey {
                     Button("Remove") {
@@ -48,15 +48,15 @@ struct SettingsElevenLabsCard: View {
                 elevenPicker("Letters voice", selection: Binding(get: { settings.elevenHenryVoice }, set: { henryVoiceID in
                     store.updateSettings { $0.elevenHenryVoice = henryVoiceID }; app.applyVoiceSettings() }),
                     sample: "I’ve been thinking about you all day.", model: .v4)
-                Picker("Model", selection: Binding(get: { settings.elevenModel }, set: { model in store.updateSettings { $0.elevenModel = model }; app.applyVoiceSettings() })) {
+                SettingRow("Model") { Picker("Model", selection: Binding(get: { settings.elevenModel }, set: { model in store.updateSettings { $0.elevenModel = model }; app.applyVoiceSettings() })) {
                     ForEach(ElevenLabs.Model.allCases, id: \.self) { Text($0.label).tag($0) }
-                }
-                Picker("Expression", selection: Binding(get: { settings.elevenExpression }, set: { expression in store.updateSettings { $0.elevenExpression = expression }; app.applyVoiceSettings() })) {
+                }.labelsHidden() }
+                SettingRow("Expression") { Picker("Expression", selection: Binding(get: { settings.elevenExpression }, set: { expression in store.updateSettings { $0.elevenExpression = expression }; app.applyVoiceSettings() })) {
                     ForEach(ElevenLabs.Expression.allCases, id: \.self) { Text($0.label).tag($0) }
-                }
+                }.labelsHidden() }
                 Caption("With the v4 models, \(settings.name) laughs, sighs and changes tone with what’s said. Expressive gives the voice the most room; Steady keeps it even.", size: 10, color: Theme.faint)
             } else if hasElevenKey && !elevenLoading {
-                Button("Load my voices") { loadElevenVoices() }.buttonStyle(.tap).foregroundStyle(Theme.violet)
+                Button("Load my voices") { loadElevenVoices() }.buttonStyle(.tap).foregroundStyle(Theme.planAccent)
             }
             if let shownError = elevenError ?? app.voice.lastVoiceError { Text(shownError).font(Theme.rounded(12)).foregroundStyle(Theme.rose) }
             // What leaves the device, and to whom: plain to read
@@ -71,15 +71,21 @@ struct SettingsElevenLabsCard: View {
     }
 
     private func elevenPicker(_ title: String, selection: Binding<String?>, sample: String, model: ElevenLabs.Model) -> some View {
-        HStack {
-            Picker(title, selection: selection) {
-                Text("Apple voice").tag(String?.none)
-                ForEach(elevenVoices) { voice in Text(voice.detail.isEmpty ? voice.name : "\(voice.name) · \(voice.detail)").tag(Optional(voice.id)) }
-            }
-            Button {
-                if let voiceID = selection.wrappedValue { app.voice.preview(.eleven(voice: voiceID, model: model), text: sample) }
-            } label: { Image(systemName: "play.circle") }.buttonStyle(.tap).disabled(selection.wrappedValue == nil)
+        SettingRow(title) {
+            HStack(spacing: 12) {
+                Picker(title, selection: selection) {
+                    Text("Apple voice").tag(String?.none)
+                    ForEach(elevenVoices) { voice in Text(voice.detail.isEmpty ? voice.name : "\(voice.name) · \(voice.detail)").tag(Optional(voice.id)) }
+                }
+                .labelsHidden()
+                Button {
+                    if let voiceID = selection.wrappedValue { app.voice.preview(.eleven(voice: voiceID, model: model), text: sample) }
+                } label: {
+                    Image(systemName: "play.circle").font(.system(size: 20, weight: .light)).foregroundStyle(Theme.planAccent)
+                }
+                .buttonStyle(.tap).disabled(selection.wrappedValue == nil)
                 .help("Hear this voice").accessibilityLabel("Hear this voice")
+            }
         }
     }
 

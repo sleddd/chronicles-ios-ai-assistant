@@ -38,7 +38,7 @@ struct RequestLogView: View {
             HStack(spacing: 18) {
                 Toggle("Only replies with a watch word", isOn: $onlyFlagged)
                 Spacer()
-                Button("Refresh", action: read).buttonStyle(.tap).foregroundStyle(Theme.violet)
+                Button("Refresh", action: read).buttonStyle(.tap).foregroundStyle(Theme.planAccent)
                 Button("Clear") { confirmClear = true }.buttonStyle(.tap).foregroundStyle(Theme.rose).disabled(scanned.isEmpty)
             }
             let shown = onlyFlagged ? scanned.filter { !$0.hits.isEmpty } : scanned
@@ -101,7 +101,7 @@ struct RequestLogView: View {
                     PromptViewer(title: "Sent · \(part.label)") { part.text }
                 }
                 ShareLink(item: transcript(exchange)) { Label("Share this exchange", systemImage: "square.and.arrow.up") }
-                    .buttonStyle(.tap).foregroundStyle(Theme.violet)
+                    .buttonStyle(.tap).foregroundStyle(Theme.planAccent)
             }
         }
     }

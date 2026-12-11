@@ -5,8 +5,8 @@ import SmithCore
 struct CheckingView: View {
     var body: some View {
         ZStack {
-            GlowBackground()
-            ProgressView().controlSize(.large).tint(Theme.teal)
+            NightBackground()
+            ProgressView().controlSize(.large).tint(Theme.linkCyan)
         }
         .environment(\.colorScheme, .dark)
     }

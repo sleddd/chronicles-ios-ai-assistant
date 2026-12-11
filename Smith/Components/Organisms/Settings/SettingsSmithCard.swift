@@ -19,29 +19,29 @@ struct SettingsSmithCard: View {
                     .fieldBox().frame(maxWidth: 360)
             }
             Caption("What your companion is called: how it thinks of itself, and how you can address it.", size: 10, color: Theme.faint)
-            Picker("Expression style", selection: Binding(get: { settings.selectedPersona }, set: { persona in
+            SettingRow("Expression style") { Picker("Expression style", selection: Binding(get: { settings.selectedPersona }, set: { persona in
                 guard persona != settings.selectedPersona else { return }
                 store.updateSettings { $0.selectedPersona = persona }
             })) {
                 ForEach(CompanionPersona.allCases, id: \.self) { persona in
                     Text(persona.label).tag(persona)
                 }
-            }
+            }.labelsHidden() }
             Caption("Your selection applies on the next turn of this conversation.", size: 10, color: Theme.faint)
             PersonaCardView(persona: settings.selectedPersona)
                 .id(settings.selectedPersona)
             VoicePicker(title: "Voice", selection: Binding(get: { settings.smithVoiceID }, set: { voiceID in store.updateLocalSettings { $0.smithVoiceID = voiceID }; app.applyVoiceSettings() }),
                         sample: "Good morning. Here's what's on today.")
-            HStack {
+            VStack(alignment: .leading, spacing: 12) {
                 Text("Speaking speed")
                 CommitSlider(value: Double(settings.speechRate)) { speed in
                     store.updateLocalSettings { $0.speechRate = Float(speed) }; app.applyVoiceSettings()
                 }
                 .accessibilityLabel("Speaking speed")
             }
-            Picker("When I pause, wait", selection: Binding(get: { VoiceIO.pause(settings.sendAfterPause) }, set: { pause in store.updateSettings { $0.sendAfterPause = pause }; app.applyVoiceSettings() })) {
+            SettingRow("When I pause, wait") { Picker("When I pause, wait", selection: Binding(get: { VoiceIO.pause(settings.sendAfterPause) }, set: { pause in store.updateSettings { $0.sendAfterPause = pause }; app.applyVoiceSettings() })) {
                 Text("1.5 seconds").tag(1.5); Text("2 seconds").tag(2.0); Text("3 seconds").tag(3.0); Text("4 seconds").tag(4.0)
-            }
+            }.labelsHidden() }
             #if os(iOS)
             Toggle("Talk through my headphones' microphone", isOn: Binding(get: { settings.useHeadsetMicrophone }, set: { useHeadset in store.updateLocalSettings { $0.useHeadsetMicrophone = useHeadset }; app.applyVoiceSettings() }))
             Caption("Off: the iPad's own microphone listens, and headphones keep their better sound while \(settings.name) speaks.", size: 10, color: Theme.faint)

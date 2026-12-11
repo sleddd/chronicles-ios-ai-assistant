@@ -774,9 +774,13 @@ public struct SetTaskStatusTool: LocalTool {
 public struct UpdateWellnessTool: LocalTool {
     let context: ChroniclesActionContext
     let userMessage: String
-    public init(_ context: ChroniclesActionContext, userMessage: String) {
+    /// Set when the person chose the values themselves on the wellness widget (not the AI): their
+    /// own eating rating is taken as given, and the cycle can be set.
+    let isTapOnScreen: Bool
+    public init(_ context: ChroniclesActionContext, userMessage: String, isTapOnScreen: Bool = false) {
         self.context = context
         self.userMessage = userMessage
+        self.isTapOnScreen = isTapOnScreen
     }
     public var changesData: Bool { true }
     public var name: String { "update_wellness" }
@@ -820,7 +824,7 @@ public struct UpdateWellnessTool: LocalTool {
         if let procrastination = scale("procrastination") { set["procrastination"] = .number(Double(procrastination)); said.append("procrastinated \(WellnessDay.procrastinationWords[procrastination - 1])") }
         if let eating = input["eating"]?.string {
             guard ["too_little", "just_right", "too_much"].contains(eating),
-                  ChroniclesWriteRequest.allowsEatingRating(eating, in: userMessage) else {
+                  isTapOnScreen || ChroniclesWriteRequest.allowsEatingRating(eating, in: userMessage) else {
                 return "Not saved. They must state their own eating rating and ask to record it. Continue the conversation."
             }
             set["eating"] = .string(eating)
@@ -828,6 +832,10 @@ public struct UpdateWellnessTool: LocalTool {
         }
         if let wokeAtNight = input["woke_at_night"]?.bool { set["wokeAtNight"] = .bool(wokeAtNight); said.append(wokeAtNight ? "woke in the night" : "slept through") }
         if let dreamed = input["dreamed"]?.bool { set["dreamed"] = .bool(dreamed); said.append(dreamed ? "dreamed" : "no dreams") }
+        // The cycle is set only from the widget: it isn't in the schema the AI sees
+        if isTapOnScreen, let flow = input["flow"]?.string, ["", "light", "medium", "heavy"].contains(flow) {
+            set["flowIntensity"] = .string(flow); set["periodToday"] = .bool(!flow.isEmpty); said.append("cycle")
+        }
         guard !set.isEmpty || add != 0 else { return "Nothing to update on the wellness card." }
         let what = said.joined(separator: ", ")
         var day = context.today

@@ -11,12 +11,12 @@ struct SettingsWeatherCard: View {
     var body: some View {
         let settings = app.store.settings
         GlassCard(title: "Weather") {
-            Picker("Weather for", selection: Binding(get: { settings.weatherSource }, set: { source in
+            SettingRow("Weather for") { Picker("Weather for", selection: Binding(get: { settings.weatherSource }, set: { source in
                 app.store.updateLocalSettings { $0.weatherSource = source }
                 Task { await app.weather.refresh(fahrenheit: settings.fahrenheit, force: true) }
             })) {
                 ForEach(WeatherSource.allCases, id: \.self) { Text($0.label).tag($0) }
-            }
+            }.labelsHidden() }
             switch settings.weatherSource {
             case .chronicles:
                 Text(settings.chroniclesHome.map { "Home: \($0.name)" } ?? "No home city in Chronicles yet (Dashboard → World clocks: the first place is home). Using this device’s location meanwhile.")
@@ -25,7 +25,7 @@ struct SettingsWeatherCard: View {
                 HStack {
                     TextField("", text: $cityQuery, prompt: Text(settings.weatherCity?.name ?? "City, e.g. Portland, OR").foregroundStyle(Theme.faint))
                         .textFieldStyle(.plain).onSubmit(findCity).accessibilityLabel("City").fieldBox()
-                    Button("Find", action: findCity).buttonStyle(.tap).foregroundStyle(Theme.violet).disabled(looking)
+                    Button("Find", action: findCity).buttonStyle(.tap).foregroundStyle(Theme.planAccent).disabled(looking)
                 }
                 if let status = cityStatus { Text(status).font(Theme.rounded(12)).foregroundStyle(Theme.dim) }
             case .device:

@@ -14,6 +14,10 @@ final class AppModel {
     let brain: SmithBrain
     let chronicles: ChroniclesConnection
     let safety: SafetyCenter
+    /// The day's boxes ticked on Home and Today.
+    let ticker: DayTicker
+    /// The focus session under way, and the minutes done today.
+    let focus = FocusTimer()
 
     var importMessage: String?
     /// The typing box (shared, so a stopped or edited message can come back to it).
@@ -22,6 +26,25 @@ final class AppModel {
     var pageDrafts = PageDrafts()
     var pendingOlderImport: URL?
     var showChat = false
+    /// The tab showing along the bottom bar.
+    var tab: AppTab = .home
+    /// The screens opened on top of the current tab's own (one stack: only one tab shows at a time).
+    var navigationPath = NavigationPath()
+    /// The list of every screen, opened from More in the bar.
+    var showMore = false
+    /// The stopwatch on tasks (time tracked per task, today).
+    let stopwatch = TaskStopwatch()
+    /// Which tab of the Today screen is showing (Home's shortcuts open the right one).
+    /// The entry editor is open (from the + on any screen).
+    var showEntryEditor = false
+    /// The add-a-task sheet is open.
+    var showAddTask = false
+    /// The task open in its sheet (tapped on Home or Today), if any.
+    var openTask: OpenedTask?
+    /// What was typed in the entry editor and not yet saved: it is there again next time it opens.
+    var entryDraft = EntryDraft()
+    /// There is an AI to talk to. Without one Home is a greeting and the day, with no Sam and no message bar.
+    var hasAI: Bool { APIKeys.ready(store.settings) }
     /// What fills the main window under the tabs.
     enum Page: Equatable { case home, today, goals, reminders, aboutMe, letters, settings }
     var page: Page = .home { didSet { if page != .letters { lettersBoxOpen = false } } }
@@ -35,6 +58,7 @@ final class AppModel {
         voice = VoiceIO()
         weather = WeatherService()
         chronicles = ChroniclesConnection(store: store)
+        ticker = DayTicker(chronicles: chronicles)
         safety = SafetyCenter(chronicles: chronicles)
         brain = SmithBrain(store: store, voice: voice, weather: weather, chronicles: chronicles, safety: safety)
         migrateSettings()
@@ -169,18 +193,20 @@ final class AppModel {
         }
     }
 
-    /// A rub on the orb's tummy: he brings up something to talk about, when he isn't already
-    /// listening, talking or thinking (then it's just a giggle).
-    func orbRubbed() {
-        guard chronicles.isUnlocked, voice.state == .idle, !brain.isThinking else { return }
-        showChat = true
-        Task { await brain.booped() }
-    }
-
     private func talk() {
         guard chronicles.isUnlocked else { return }
         brain.conversationMode = true
         listenOnce()
+    }
+
+    /// Goes to a tab, with a screen opened on top of it if one is given; anything opened before
+    /// on top is closed.
+    func go(to destination: AppTab, route: Route? = nil) {
+        tab = destination
+        var path = NavigationPath()
+        if let route { path.append(route) }
+        navigationPath = path
+        showMore = false
     }
 
     /// The box holds words that came from the microphone and haven't been sent yet.
