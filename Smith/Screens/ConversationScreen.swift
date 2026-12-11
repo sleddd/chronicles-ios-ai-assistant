@@ -30,7 +30,9 @@ struct ConversationScreen: View {
                     .padding(.top, Theme.Space.medium)
                 Color.clear.frame(height: Theme.Space.large)
             }
-            .frame(maxWidth: Theme.contentColumn)
+            // The whole width of the window (iPad and Mac alike): the chat and the typing box keep
+            // to their own wide reading column (HomeView.contentWidth) inside it
+            .frame(maxWidth: .infinity)
         }
         .foregroundStyle(Theme.text)
     }
