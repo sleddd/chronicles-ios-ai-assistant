@@ -192,7 +192,7 @@ public enum MemorySummary {
                 var marks: [String] = []
                 if let evidence = memory.metadata?.evidence, evidence == .inferred || evidence == .reflection { marks.append(evidence.rawValue) }
                 if let state = memory.metadata?.state, state != .active { marks.append(state.rawValue) }
-                if let occurredAt = memory.metadata?.occurredAt { marks.append(String(ISO8601DateFormatter().string(from: occurredAt).prefix(10))) }
+                if let occurredAt = memory.metadata?.occurredAt { marks.append(Day.key(for: occurredAt)) }
                 return "- " + String(memory.text.prefix(600)) + (marks.isEmpty ? "" : " (" + marks.joined(separator: ", ") + ")")
             }
             return "Section \"\(section.rawValue)\" (\(section.title(name: name))): \(section.covers).\n" + lines.joined(separator: "\n")

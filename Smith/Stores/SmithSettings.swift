@@ -91,14 +91,14 @@ struct SmithSettings: Codable, Equatable {
     var writers: [LetterWriter] {
         get { [LetterWriter(id: LetterWriter.firstID, persona: henry, wallpaperID: firstWriterWallpaper)] + (letterWriters ?? []) }
         set {
-            if let first = newValue.first(where: { $0.id == LetterWriter.firstID }) { henry = first.persona; firstWriterWallpaper = first.wallpaperID }
-            let others = newValue.filter { $0.id != LetterWriter.firstID }
+            if let first = newValue.first(where: { writer in writer.id == LetterWriter.firstID }) { henry = first.persona; firstWriterWallpaper = first.wallpaperID }
+            let others = newValue.filter { writer in writer.id != LetterWriter.firstID }
             letterWriters = others.isEmpty ? nil : others
         }
     }
 
     /// A writer by id (the first when it's unknown, so a letter from a writer since removed still has one).
-    func writer(_ id: UUID?) -> LetterWriter { writers.first { $0.id == id } ?? writers[0] }
+    func writer(_ id: UUID?) -> LetterWriter { writers.first { writer in writer.id == id } ?? writers[0] }
 
     /// Who signs a writer's letters: their chosen name, or the assistant's own.
     func signature(of writer: LetterWriter) -> String {
@@ -126,7 +126,7 @@ struct SmithSettings: Codable, Equatable {
     var customBannedPhrases: [String] = []
     /// Words the request log looks for in replies (Settings → Request log). Never sent to Claude.
     var watchWords: [String] = []
-    var bannedPhrases: [String] { BannedPhrases.all + customBannedPhrases.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty } }
+    var bannedPhrases: [String] { BannedPhrases.all + customBannedPhrases.filter { phrase in !phrase.trimmingCharacters(in: .whitespaces).isEmpty } }
 
     /// The stats card on the home screen can be hidden.
     var statsHidden = false
@@ -144,6 +144,10 @@ struct SmithSettings: Codable, Equatable {
     var greetOnWake = true
     var lastGreetingDay: String?
 
+    /// Every personal file has been sealed again under the vault key, bound to its name: one
+    /// still under the old device key is no longer accepted (see `EncryptedFile.acceptsLegacyDeviceKey`).
+    var vaultFilesNameBound = false
+
     var updatedAt = Date.distantPast
 }
 
@@ -157,7 +161,7 @@ nonisolated enum Tolerant {
         // One saved value no longer fits (an option an update renamed or removed, say):
         // that value alone goes back to its default, and everything else saved is kept
         guard var kept = base as? [String: Any], let savedFields = saved as? [String: Any] else { return nil }
-        for (field, savedValue) in savedFields.sorted(by: { $0.key < $1.key }) {
+        for (field, savedValue) in savedFields.sorted(by: { earlier, later in earlier.key < later.key }) {
             var trial = kept
             trial[field] = trial[field].map { defaultValue in merge(defaultValue, savedValue) } ?? savedValue
             if decoded(T.self, trial) != nil { kept = trial }

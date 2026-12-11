@@ -32,20 +32,33 @@ public struct BillSchedule: Codable, Equatable, Sendable, Identifiable {
         return anchorDue
     }
 
+    /// The most due dates one call returns.
+    static let maxDueDates = 400
+    /// The most occurrences one call steps through (finding the start and walking to the end),
+    /// so no due date or range from outside can keep it looping.
+    static let maxSteps = 5000
+    /// The average month in days, to guess where a month-stepped schedule reaches a day.
+    static let averageMonthDays = 30.44
+
     /// Every due date in [start, end], inclusive. Same rules as Chronicles' `billDueDates`.
+    /// Nothing for a due date or range that isn't a real day.
     public func dueDates(from start: String, to end: String) -> [String] {
+        guard Day.isReal(anchorDue), Day.isReal(start), Day.isReal(end), start <= end else { return [] }
         if frequency == .once { return anchorDue >= start && anchorDue <= end ? [anchorDue] : [] }
-        let stepDays = Double(dayStep ?? (monthStep ?? 1)) * (dayStep == nil ? 30.44 : 1)
+        let stepDays = dayStep.map(Double.init) ?? Double(monthStep ?? 1) * Self.averageMonthDays
         var startIndex = Int(floor(Double(Day.daysBetween(anchorDue, start)) / stepDays)) - 1
-        while occurrence(startIndex) >= start { startIndex -= 1 }
+        var steps = 0
+        while occurrence(startIndex) >= start {
+            startIndex -= 1; steps += 1
+            if steps > Self.maxSteps { return [] }
+        }
         var dueDays: [String] = []
         var occurrenceIndex = startIndex + 1
-        while true {
+        while steps <= Self.maxSteps, dueDays.count < Self.maxDueDates {
             let day = occurrence(occurrenceIndex)
             if day > end { break }
             if day >= start { dueDays.append(day) }
-            if dueDays.count > 400 { break }
-            occurrenceIndex += 1
+            occurrenceIndex += 1; steps += 1
         }
         return dueDays
     }
@@ -55,13 +68,34 @@ public struct BillSchedule: Codable, Equatable, Sendable, Identifiable {
         return dueDates(from: day, to: Day.addMonthsClamped(day, 13)).first
     }
 
+    /// How far back an unpaid due date is still raised as overdue, in days. Older ones are
+    /// not: a bill paid outside Chronicles and never marked would otherwise stay overdue forever.
+    public static let overdueLookbackDays = 31
+
     /// The next due date not marked paid: after the last paid one, or (before any
     /// payment) the next one from a week ago, so a bill that just came due shows as overdue.
+    /// (Chronicles' rule: marking a bill paid records this date.)
     public func nextUnpaidDue(today: String) -> String? {
         let last = paidDues.max()
         if frequency == .once { return last == nil ? anchorDue : nil }
         if let last { return nextDue(from: Day.addDays(last, 1)) }
         return nextDue(from: Day.addDays(today, -7))
+    }
+
+    /// The unpaid due date before today to raise as overdue, if any: never for autopay (it pays
+    /// itself; not marking it paid in Chronicles doesn't make it late), and only within the
+    /// last `overdueLookbackDays` (the oldest unpaid date in that window).
+    public func overdue(today: String) -> String? {
+        guard !autopay else { return nil }
+        let earliest = Day.addDays(today, -Self.overdueLookbackDays)
+        if frequency == .once {
+            guard paidDues.isEmpty, anchorDue >= earliest, anchorDue < today else { return nil }
+            return anchorDue
+        }
+        guard let unpaid = nextUnpaidDue(today: today), unpaid < today else { return nil }
+        if unpaid >= earliest { return unpaid }
+        // Long unpaid: the first due date inside the window that isn't marked paid
+        return dueDates(from: earliest, to: Day.addDays(today, -1)).first { dueDay in !paidDues.contains(dueDay) }
     }
 }
 
@@ -90,7 +124,7 @@ public enum BillsDue {
         var upcomingDues: [BillDue] = []
         for bill in bills where !bill.paused {
             let name = privateIDs.contains(bill.id) ? "a bill" : bill.name
-            if let unpaid = bill.nextUnpaidDue(today: today), unpaid < today {
+            if let unpaid = bill.overdue(today: today) {
                 upcomingDues.append(BillDue(name: name, due: unpaid, paid: false, autopay: bill.autopay))
             }
             for dueDay in bill.dueDates(from: today, to: end) {

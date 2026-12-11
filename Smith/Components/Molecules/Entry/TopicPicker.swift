@@ -39,7 +39,7 @@ struct TopicPicker: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Topic: \(selectedName)")
-        .popover(isPresented: $isOpen, arrowEdge: .bottom) { list.presentationCompactAdaptation(.popover) }
+        .popover(isPresented: $isOpen, arrowEdge: .bottom) { list.presentationCompactAdaptation(.popover).smithSheet() }
     }
 
     private var selected: EntryTopic? { topics.first { $0.id == selectedID } }

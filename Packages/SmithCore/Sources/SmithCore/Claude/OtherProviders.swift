@@ -162,8 +162,14 @@ public struct OpenAIStreamTranslator {
     private var refused = false
     private var finishReason: String?
     public private(set) var finished = false
+    /// The service said the answer is finished: a finish reason, or the stream's `[DONE]`.
+    /// A stream that ends without either was cut short.
+    public private(set) var reachedEnd = false
 
     public init() {}
+
+    /// The stream's closing `data: [DONE]` line arrived.
+    public mutating func markDone() { reachedEnd = true }
 
     public mutating func translate(_ chunk: JSONValue) -> [SSEEvent] {
         var events: [SSEEvent] = []
@@ -201,7 +207,7 @@ public struct OpenAIStreamTranslator {
                                        "delta": ["type": "input_json_delta", "partial_json": .string(arguments)]]))
             }
         }
-        if let reason = choice["finish_reason"]?.string { finishReason = reason }
+        if let reason = choice["finish_reason"]?.string { finishReason = reason; reachedEnd = true }
         return events
     }
 
@@ -209,20 +215,11 @@ public struct OpenAIStreamTranslator {
     public mutating func finish() -> [SSEEvent] {
         guard !finished else { return [] }
         finished = true
-        var events: [SSEEvent] = []
-        if !started { events.append(Self.event(["type": "message_start", "message": ["model": ""]])) }
-        let open = ([textIndex].compactMap { $0 } + toolBlocks.values).sorted()
-        for blockIndex in open { events.append(Self.event(["type": "content_block_stop", "index": .number(Double(blockIndex))])) }
-        let stop: String
-        if refused || finishReason == "content_filter" { stop = "refusal" }
-        // Cut off by the length limit, perhaps half-way through a tool call: never "tool_use",
-        // so a call whose arguments never finished arriving is not run
-        else if finishReason == "length" { stop = "max_tokens" }
-        else if !toolBlocks.isEmpty { stop = "tool_use" }   // some providers say "stop" even with tool calls
-        else { stop = "end_turn" }
-        events.append(Self.event(["type": "message_delta", "delta": ["stop_reason": .string(stop)]]))
-        events.append(Self.event(["type": "message_stop"]))
-        return events
+        // Some providers say "stop" even with tool calls: the calls decide
+        let stop = TranslatedStop.reason(refused: refused || finishReason == "content_filter", cutOff: finishReason == "length",
+                                         usedTools: !toolBlocks.isEmpty)
+        return TranslatedStop.closingEvents(started: started, model: "", openBlocks: [textIndex].compactMap { $0 } + toolBlocks.values,
+                                            stopReason: stop)
     }
 
     static func event(_ json: JSONValue) -> SSEEvent {
@@ -277,13 +274,17 @@ public struct OpenAICompatibleTransport: ClaudeTransport {
             let bytes = try await HTTPRetry.bytes(session: session, makeRequest: { useFallback.withLock { $0 } ? fallbackRequest : primaryRequest }) { status, http, body, retries in
                 if let wait = HTTPRetry.politeWait(status: status, response: http, retries: retries) { return .retry(after: wait) }
                 let parsed = try? JSONValue.parse(body)
-                let message = parsed?["error"]?["message"]?.string ?? parsed?.array?.first?["error"]?["message"]?.string
-                    ?? String(decoding: body, as: UTF8.self)
-                // "Function tools with reasoning_effort are not supported…": asked again, once, the other way
+                let errorDetail = parsed?["error"] ?? parsed?.array?.first?["error"]
+                let message = errorDetail?["message"]?.string ?? String(decoding: body, as: UTF8.self)
+                // "Function tools with reasoning_effort are not supported…": asked again, once, the
+                // other way (a different request, not a retry of this one: no retry is spent on it)
                 if status == 400, message.contains("reasoning_effort"), !useFallback.withLock({ $0 }) {
                     useFallback.withLock { $0 = true }
                     if responsesAPI { ResponsesModels.remember(model) }
-                    return .retry(after: 0)
+                    return .again
+                }
+                if status == 400, ContextLimit.isTooLong(message, code: errorDetail?["code"]?.string) {
+                    return .fail(ClaudeError.conversationTooLong)
                 }
                 return .fail(ClaudeError.http(status: status, message: message))
             }
@@ -291,22 +292,23 @@ public struct OpenAICompatibleTransport: ClaudeTransport {
             if responsesAPI && useFallback.withLock({ $0 }) {
                 var translator = OpenAIResponsesTranslator()
                 for try await line in bytes.lines {
-                    guard line.hasPrefix("data:") else { continue }
-                    let data = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
-                    guard let event = try? JSONValue.parse(Data(data.utf8)) else { continue }
+                    guard let data = SSELine.data(line), let event = try? JSONValue.parse(Data(data.utf8)) else { continue }
                     emitter.send(translator.translate(event))
                 }
+                // Ended without "completed" or "incomplete": the connection dropped part-way
+                guard translator.reachedEnd else { throw ClaudeError.cutShort }
                 emitter.send(translator.finish())
                 return
             }
             var translator = OpenAIStreamTranslator()
             for try await line in bytes.lines {
-                guard line.hasPrefix("data:") else { continue }
-                let data = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
-                if data == "[DONE]" { break }
+                guard let data = SSELine.data(line) else { continue }
+                if data == "[DONE]" { translator.markDone(); break }
                 guard let chunk = try? JSONValue.parse(Data(data.utf8)) else { continue }
                 emitter.send(translator.translate(chunk))
             }
+            // Ended without a finish reason or [DONE]: the connection dropped part-way
+            guard translator.reachedEnd else { throw ClaudeError.cutShort }
             emitter.send(translator.finish())
         }
     }

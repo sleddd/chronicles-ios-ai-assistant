@@ -13,16 +13,25 @@ public enum HealthLibrary {
     static func text(_ entry: LiveEntry) -> String { ExportParser.plainText(fromHTML: entry.content) }
     static func firstLine(_ entry: LiveEntry) -> String { text(entry).split(separator: "\n").first.map(String.init) ?? "" }
     static func string(_ value: JSONValue?) -> String { value.map(TopicFields.displayText)?.trimmingCharacters(in: .whitespaces) ?? "" }
+    /// A field's number: finite only, held to a sane size ("1,250" is 1250, "1,5" is 1.5;
+    /// "nan", "inf" and "1e400" are no number at all).
     static func number(_ value: JSONValue?) -> Double? {
-        if case .number(let number)? = value { return number }
-        return Double(string(value).replacingOccurrences(of: ",", with: "."))
+        if case .number(let typedNumber)? = value { return SafeNumber.clamped(typedNumber) }
+        return SafeNumber.parse(string(value))
     }
 
-    /// An entry's day: its own date field when it's a real day, else the day it was made.
-    static func day(_ entry: LiveEntry, field: String) -> String {
+    /// The top of the 1–10 severity scale.
+    static let maxSeverity = 10
+
+    /// A field's number as a whole number, or nil.
+    static func wholeNumber(_ value: JSONValue?) -> Int? { number(value).flatMap { Int(safelyRounding: $0) } }
+
+    /// An entry's day: its own date field when it's a real day, else the local day it was made.
+    static func day(_ entry: LiveEntry, field: String, timeZone: TimeZone = .current) -> String {
         let given = string(fields(entry)[field])
         if Day.isValid(given) { return given }
-        return String((ExportParser.parseISO(entry.createdAt).map { Day.key(for: $0) } ?? entry.createdAt).prefix(10))
+        if let madeDay = Day.localDay(fromISO: entry.createdAt, in: timeZone) { return madeDay }
+        return String(entry.createdAt.prefix(Day.keyLength))
     }
 
     // MARK: meals
@@ -98,7 +107,7 @@ public enum HealthLibrary {
 
     /// "1,840", "12.5", "0.25": whole calories, else one decimal (two under one).
     public static func format(_ value: Double, key: String) -> String {
-        if key == "calories" { return String(Int(value.rounded())) }
+        if key == "calories" { return String(Int(safelyRounding: value) ?? 0) }
         let decimals = value < 1 ? 2 : 1
         let text = String(format: "%.\(decimals)f", value)
         return text.contains(".") ? text.replacingOccurrences(of: #"\.?0+$"#, with: "", options: .regularExpression) : text
@@ -148,10 +157,10 @@ public enum HealthLibrary {
         entries(all, topics: topics, kind: .symptom).flatMap { entry -> [SymptomEvent] in
             let fields = fields(entry)
             let named = string(fields["symptomName"]).isEmpty ? firstLine(entry) : string(fields["symptomName"])
-            let severity = number(fields["severity"]).map { Int($0.rounded()) }.flatMap { $0 >= 1 ? min(10, $0) : nil }
+            let severity = wholeNumber(fields["severity"]).flatMap { rated in rated >= 1 ? min(maxSeverity, rated) : nil }
             return named.split(whereSeparator: { $0 == "," || $0 == ";" }).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
                 .map { SymptomEvent(entryID: entry.id, name: $0, day: day(entry, field: "occurredDate"), time: string(fields["occurredTime"]),
-                                    severity: severity, minutes: number(fields["duration"]).map { Int($0) }) }
+                                    severity: severity, minutes: number(fields["duration"]).flatMap { Int(safelyRounding: $0.rounded(.towardZero)) }) }
         }
     }
 
@@ -241,7 +250,7 @@ public enum HealthLibrary {
 
     /// "18 h 30", "45 min"
     public static func duration(_ minutes: Double) -> String {
-        let whole = Int(minutes.rounded())
+        let whole = Int(safelyRounding: minutes) ?? 0
         return whole >= 60 ? "\(whole / 60) h" + (whole % 60 == 0 ? "" : " \(whole % 60)") : "\(whole) min"
     }
 
@@ -278,7 +287,7 @@ public enum HealthLibrary {
             let fields = fields(entry)
             let name = string(fields["allergen"]).isEmpty ? firstLine(entry) : string(fields["allergen"])
             return Listed(id: entry.id, title: name.isEmpty ? "Untitled" : name,
-                          details: [number(fields["severity"]).map { "\(Int($0))/10" } ?? "", string(fields["reaction"])].filter { !$0.isEmpty },
+                          details: [severityText(fields["severity"]), string(fields["reaction"])].filter { !$0.isEmpty },
                           created: ExportParser.parseISO(entry.createdAt) ?? .distantPast)
         }
         .sorted { $0.created > $1.created }
@@ -328,7 +337,14 @@ public enum HealthLibrary {
         public let social: Int?
     }
 
-    static func rating(_ value: JSONValue?) -> Int? { number(value).map { Int($0) }.flatMap { (1...5).contains($0) ? $0 : nil } }
+    static func rating(_ value: JSONValue?) -> Int? {
+        number(value).flatMap { Int(safelyRounding: $0.rounded(.towardZero)) }.flatMap { (1...5).contains($0) ? $0 : nil }
+    }
+
+    /// An allergy's severity as "7/10", or "" when it has none.
+    static func severityText(_ value: JSONValue?) -> String {
+        number(value).flatMap { Int(safelyRounding: $0.rounded(.towardZero)) }.map { "\($0)/10" } ?? ""
+    }
 
     /// The wellness check-ins (one entry a day, `_widgetType` wellness-checkin).
     public static func checkIns(_ all: [LiveEntry]) -> [CheckIn] {
@@ -359,8 +375,8 @@ public enum HealthLibrary {
         }
     }
 
-    static let moodWords = ["Very low", "Low", "Okay", "Good", "Great"]
-    static let stressWords = ["Very low", "Low", "Moderate", "High", "Very high"]
+    static let moodWords = WellnessDay.moods
+    static let stressWords = WellnessDay.stressWords
     static let qualityWords = ["Very poor", "Poor", "Okay", "Good", "Very good"]
 
     static func word(_ values: [Int], _ words: [String]) -> String? {
@@ -514,11 +530,11 @@ public enum HealthLibrary {
 
     /// "Every day", "Weekdays", "Weekends", or "Mon, Wed, Fri" (describeDays).
     public static func describeDays(_ days: [Int]) -> String {
-        let set = Set(days)
-        if set.isEmpty || set.count == 7 { return "Every day" }
-        if set == [1, 2, 3, 4, 5] { return "Weekdays" }
-        if set == [0, 6] { return "Weekends" }
+        let weekdaySet = Set(Weekdays.valid(days))
+        if weekdaySet.isEmpty || weekdaySet.count == 7 { return "Every day" }
+        if weekdaySet == [1, 2, 3, 4, 5] { return "Weekdays" }
+        if weekdaySet == [0, 6] { return "Weekends" }
         let names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
-        return set.sorted().map { names[$0] }.joined(separator: ", ")
+        return weekdaySet.sorted().map { names[$0] }.joined(separator: ", ")
     }
 }

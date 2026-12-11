@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SmithCore
 
 /// A focus session: a countdown for the block under way, kept on this device. The minutes
 /// done today add up on Home ("0/9 · 25 min"). Nothing is sent anywhere.
@@ -39,9 +40,29 @@ final class FocusTimer {
         let minutesDone = min(minutes, Int(Date().timeIntervalSince(startedAt) / 60))
         UserDefaults.standard.set(minutesToday + minutesDone, forKey: Self.key())
         self.startedAt = nil; label = ""
+        DayKeyedDefaults.prune(prefix: Self.keyPrefix)
     }
 
-    private static func key(_ date: Date = Date()) -> String {
-        "focusMinutes-" + date.formatted(.iso8601.year().month().day())
+    private static let keyPrefix = "focusMinutes-"
+
+    /// The day in their own time zone (an ISO date would be the day in Greenwich).
+    private static func key(_ date: Date = Date()) -> String { keyPrefix + Day.key(for: date) }
+}
+
+/// Counts kept in UserDefaults by day ("focusMinutes-2026-12-10", "taskSeconds-2026-12-10-…"):
+/// the older ones go, so the defaults don't fill up with days nobody looks at again.
+enum DayKeyedDefaults {
+    /// How many days of counts are kept.
+    static let daysKept = 14
+
+    /// Removes every key that starts with `prefix` and a day more than `daysKept` days ago.
+    static func prune(prefix: String, now: Date = Date(), defaults: UserDefaults = .standard) {
+        guard let cutoffDate = Calendar.current.date(byAdding: .day, value: -daysKept, to: now) else { return }
+        let cutoff = Day.key(for: cutoffDate)
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(prefix) {
+            // Day keys sort as text: "2026-11-25" < "2026-12-10"
+            let day = String(key.dropFirst(prefix.count).prefix(10))
+            if day.count == 10, day < cutoff { defaults.removeObject(forKey: key) }
+        }
     }
 }

@@ -47,8 +47,6 @@ struct ChatView: View {
     @FocusState private var rewriteFocused: Bool
     /// The reply being heard again.
     @State private var replayingID: UUID?
-    /// Each of Smith's bubbles' width, so the row under it stays within its edges.
-    @State private var bubbleWidths: [UUID: CGFloat] = [:]
 
     var body: some View {
         let brain = app.brain
@@ -59,7 +57,8 @@ struct ChatView: View {
             }
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
+                    // Lazy: only the bubbles on screen are laid out, however long the conversation
+                    LazyVStack(alignment: .leading, spacing: 16) {
                         ForEach(brain.lines) { line in row(line).id(line.id) }
                         // Thinking: shown until his first words arrive, and again whenever he is using a tool
                         if thinkingShown {
@@ -78,7 +77,10 @@ struct ChatView: View {
                     .padding(.horizontal, sidePadding).padding(.top, 36).padding(.bottom, 16)
                     .frame(maxWidth: .infinity)
                 }
-                .onChange(of: brain.lines) { withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
+                // A new line slides into view; the reply being written follows its words without
+                // an animation for every one
+                .onChange(of: brain.lines.count) { withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
+                .onChange(of: brain.lines.last?.text) { proxy.scrollTo("bottom", anchor: .bottom) }
                 // The working sign comes in under the last line: follow it too
                 .onChange(of: brain.isThinking) { withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
                 .onChange(of: app.chronicles.undoables) { before, after in
@@ -199,7 +201,7 @@ struct ChatView: View {
         case .smith:
             // The same see-through bubble as theirs, no point; emotes in soft italics
             // (a little room between the bubble and the hear / regenerate row under it)
-            VStack(alignment: .leading, spacing: 12) {
+            BubbleWithControls { bubbleWidth in
                 HStack(alignment: .bottom, spacing: 0) {
                     // He sits beside his current bubble only (and beside the thinking bubble
                     // instead, while that shows); the others keep his place empty
@@ -208,7 +210,7 @@ struct ChatView: View {
                     } else {
                         Color.clear.frame(width: ChatBubbleStyle.orbGutter, height: 1)
                     }
-                    emoteText(line.text, emote: Theme.dim)
+                    Text(EmoteText.styled(lineID: line.id, text: line.text))
                         .font(Theme.rounded(17)).foregroundStyle(Theme.soft).lineSpacing(7).textSelection(.enabled)
                         .saturation(ChatBubbleStyle.emojiSaturation)
                         .fixedSize(horizontal: false, vertical: true)
@@ -223,10 +225,11 @@ struct ChatView: View {
                         }
                         .animation(.spring(response: 0.35, dampingFraction: 0.6), value: line.reaction)
                         .contextMenu { reactionMenu(line) }
-                        .onGeometryChange(for: CGFloat.self) { geometry in geometry.size.width } action: { width in bubbleWidths[line.id] = width }
+                        .onGeometryChange(for: CGFloat.self) { geometry in geometry.size.width } action: { width in bubbleWidth.wrappedValue = width }
                     BubbleTime(sentAt: line.appearedAt).padding(.leading, 10)
                     Spacer(minLength: 40)
                 }
+            } controls: { rowWidth in
                 // Hear it again (loading while the voice is made, Stop while it plays)
                 let isReplaying = replayingID == line.id
                 let isLatest = line.id == app.brain.latestReplyID
@@ -267,7 +270,6 @@ struct ChatView: View {
                 .buttonStyle(.tap).font(.system(size: 13)).foregroundStyle(Theme.faint)
                 // One row of icons: copy, hear it, regenerate, more, then the arrow that opens what was sent (below)
                 // No wider than the bubble above, set in at both ends so the row sits under it
-                let rowWidth = bubbleWidths[line.id].map { max(0, $0 - ChatBubbleStyle.rowInset * 2) }
                 Group {
                     if let sent = line.sent {
                         SentDisclosure(info: sent) { controls }
@@ -286,6 +288,25 @@ struct ChatView: View {
             ResourcesCard(kind: line.kind, urgent: app.safety.pinned)
         case .dayList:
             DayListCard(sections: line.list)
+        }
+    }
+}
+
+/// One of Smith's bubbles with its row of icons under it, no wider than the bubble. The
+/// bubble's width is kept here, in the row itself, so a reply being written redraws only
+/// its own row rather than the whole chat.
+private struct BubbleWithControls<BubbleRow: View, Controls: View>: View {
+    /// The bubble's row; it reports the bubble's width through the binding it is given.
+    @ViewBuilder let bubbleRow: (_ bubbleWidth: Binding<CGFloat?>) -> BubbleRow
+    /// The icons, given the width they may take (nil until the bubble is measured).
+    @ViewBuilder let controls: (_ rowWidth: CGFloat?) -> Controls
+    @State private var bubbleWidth: CGFloat?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            bubbleRow($bubbleWidth)
+            // Set in at both ends so the row sits under the bubble
+            controls(bubbleWidth.map { width in max(0, width - ChatBubbleStyle.rowInset * 2) })
         }
     }
 }

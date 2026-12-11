@@ -3,7 +3,9 @@ import CryptoKit
 
 /// Journal privacy (plan, section 8). Entry text is read only in memory during
 /// an import, summarized on the device, then dropped. What's kept is a
-/// `JournalRecord`; the only thing the AI ever sees is a `JournalDigest`.
+/// `JournalRecord`; the briefing and context see only a `JournalDigest`. When they ask,
+/// the `search_journal` tool sends the AI the full text of the entries it finds, leaving
+/// out every entry hidden from AI and every topic they asked never to be mentioned.
 
 public enum JournalTone: String, Codable, CaseIterable, Sendable { case light, steady, mixed, heavy }
 
@@ -153,9 +155,10 @@ public struct JournalDigest: Equatable, Sendable {
     /// One pass over the journal: each entry's tone is put in its week (0 = the seven days
     /// ending today, 1 = the seven before…), then the weeks are read back from this one.
     public static func heavyWeeks(_ records: [JournalRecord], today: String, neverMention: Set<String>) -> Int {
-        let most = 8
+        let most = 8 // weeks looked back
         var tones = [[JournalTone]](repeating: [], count: most)
-        for record in records where record.day <= today && neverMention.isDisjoint(with: record.topicIDs) {
+        // A record without a real day (an entry with no date) belongs to no week
+        for record in records where Day.isValid(record.day) && record.day <= today && neverMention.isDisjoint(with: record.topicIDs) {
             guard let tone = record.tone else { continue }
             let week = Day.daysBetween(record.day, today) / 7
             if week < most { tones[week].append(tone) }

@@ -14,7 +14,7 @@ struct JournalEntryCard: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 16) {
-            EntryThumbnail(picture: JournalLibrary.pictureData(item.picture), topicIcon: icon, size: 84)
+            EntryThumbnail(pictureDataURL: item.picture, topicIcon: icon, size: 84)
                 .opacity(0.85)
             VStack(alignment: .leading, spacing: 4) {
                 // A little faded into the page
@@ -58,6 +58,10 @@ struct JournalEntryTile: View {
     let icon: String
     let onOpen: () -> Void
     let onFavorite: () -> Void
+    @Environment(\.displayScale) private var displayScale
+    /// The longest side the tile's picture is decoded at, in points: room for the widest tile,
+    /// with a tall photo cropped to it.
+    private static let pictureLongestSide: CGFloat = 640
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -65,7 +69,8 @@ struct JournalEntryTile: View {
             Color.white.opacity(0.04)
                 .frame(maxWidth: .infinity).aspectRatio(1.6, contentMode: .fit)
                 .overlay {
-                    if let data = JournalLibrary.pictureData(item.picture), let picture = EntryThumbnail.imageFrom(data) {
+                    if let pictureURL = item.picture,
+                       let picture = DownsampledImage.image(dataURL: pictureURL, longestSidePixels: Self.pictureLongestSide * displayScale) {
                         Color.clear.overlay { picture.resizable().scaledToFill() }.clipped()
                     } else {
                         Image(systemName: icon).font(.system(size: 30, weight: .light)).foregroundStyle(Theme.planAccent)

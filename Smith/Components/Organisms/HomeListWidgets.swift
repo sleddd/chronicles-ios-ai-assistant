@@ -151,14 +151,18 @@ struct RecentEntryModel: Identifiable, Equatable {
 /// A recent entry's thumbnail: its picture, cropped to a rounded square, or else a dark rounded
 /// square with its topic's icon in lavender.
 struct EntryThumbnail: View {
-    let picture: Data?
+    var picture: Data? = nil
+    /// The picture as a data URL (as Chronicles keeps an entry's), used when `picture` is nil.
+    var pictureDataURL: String? = nil
     let topicIcon: String
     var size: CGFloat = 74
+    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         Group {
-            if let picture, let image = Self.image(picture) {
+            // Decoded at the square's size; a wide photo is cropped, so its longer side gets more
+            if let image = decodedPicture {
                 Color.clear.overlay { image.resizable().scaledToFill() }.clipShape(shape)
             } else {
                 shape.fill(Theme.planCard)
@@ -170,16 +174,16 @@ struct EntryThumbnail: View {
         .accessibilityHidden(true)
     }
 
-    /// A picture from its bytes, for anything that shows an entry's.
-    static func imageFrom(_ data: Data) -> Image? { image(data) }
-
-    private static func image(_ data: Data) -> Image? {
-        #if os(macOS)
-        NSImage(data: data).map { Image(nsImage: $0) }
-        #else
-        UIImage(data: data).map { Image(uiImage: $0) }
-        #endif
+    private var decodedPicture: Image? {
+        let longestSidePixels = size * Self.croppedSideAllowance * displayScale
+        if let picture { return DownsampledImage.image(picture, longestSidePixels: longestSidePixels) }
+        if let pictureDataURL { return DownsampledImage.image(dataURL: pictureDataURL, longestSidePixels: longestSidePixels) }
+        return nil
     }
+
+    /// How much longer than the square a photo's longest side is decoded, so a wide or tall
+    /// picture still fills the square sharply once cropped.
+    static let croppedSideAllowance: CGFloat = 2
 }
 
 /// Recent Entries on Home: the latest things the companion noted, each with its thumbnail, its

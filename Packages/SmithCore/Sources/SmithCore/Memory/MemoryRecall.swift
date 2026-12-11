@@ -50,12 +50,12 @@ public enum MemoryRecall {
             directIDs.contains($0.id) || related.contains($0.id)
                 || !Set($0.metadata?.relatedIDs ?? []).isDisjoint(with: directIDs)
         }
-        let sorted = candidates.sorted { firstFact, secondFact in
-            let firstScore = score(firstFact), secondScore = score(secondFact)
-            if firstScore != secondScore { return firstScore > secondScore }
-            if firstFact.updatedAt != secondFact.updatedAt { return firstFact.updatedAt > secondFact.updatedAt }
-            return firstFact.id.uuidString < secondFact.id.uuidString
-        }
+        // Each score worked out once, not twice for every comparison the sort makes
+        let sorted = candidates.map { fact in (fact: fact, score: score(fact)) }.sorted { first, second in
+            if first.score != second.score { return first.score > second.score }
+            if first.fact.updatedAt != second.fact.updatedAt { return first.fact.updatedAt > second.fact.updatedAt }
+            return first.fact.id.uuidString < second.fact.id.uuidString
+        }.map(\.fact)
         var seen = Set<String>()
         return Array(sorted.filter { fact in
             // Repeated text about different subjects or distinct episodes remains distinct.
@@ -166,5 +166,5 @@ public enum MemoryRecall {
         return object
     }
 
-    static func iso(_ date: Date) -> String { ISO8601DateFormatter().string(from: date) }
+    static func iso(_ date: Date) -> String { Day.isoString(date) }
 }

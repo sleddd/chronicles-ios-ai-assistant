@@ -15,11 +15,9 @@ public struct DoseAlert: Sendable, Equatable, Hashable {
     public var id: String { "\(medicationID)-\(day)-\(time)" }
     public var name: String { dosage.isEmpty ? medication : "\(medication) \(dosage)" }
 
-    /// "8:00 AM"
-    public var dueText: String {
-        let formatter = DateFormatter(); formatter.locale = Locale(identifier: "en_US_POSIX"); formatter.dateFormat = "h:mm a"
-        return formatter.string(from: due)
-    }
+    /// "8:00 AM": the clock time it was scheduled at, where they are (the time zone the
+    /// schedule was read in), never the device's own.
+    public var dueText: String { DoseSchedule.twelveHourText(time) ?? time }
 }
 
 /// Their medication schedule against what they have logged: which doses are past due and
@@ -37,9 +35,9 @@ public enum DoseSchedule {
         for day in days {
             for medication in snapshot.medications where medication.isActive && medication.frequency != "as_needed" {
                 for scheduledTime in medication.scheduleTimes {
-                    let time = String(scheduledTime.prefix(5))
+                    let time = clockTime(scheduledTime)
                     let logged = snapshot.doseLogs.contains { doseLog in
-                        doseLog.medicationID == medication.id && doseLog.date == day && doseLog.scheduledTime == time && !doseLog.asNeeded
+                        doseLog.medicationID == medication.id && doseLog.date == day && clockTime(doseLog.scheduledTime) == time && !doseLog.asNeeded
                             && (doseLog.status == "taken" || doseLog.status == "skipped")
                     }
                     guard !logged, let due = date(day, time, calendar) else { continue }
@@ -66,6 +64,23 @@ public enum DoseSchedule {
         missed.isEmpty ? "Medication doses due so far today are all logged in Chronicles."
             : "Medication doses past their time today and not logged in Chronicles: "
                 + missed.map { "\($0.name) (due \($0.dueText))" }.joined(separator: "; ") + "."
+    }
+
+    /// A schedule time as "HH:mm": "8:00", "08:00" and "08:00:00" are all "08:00", so a dose
+    /// scheduled one way and logged the other still match. Anything else: its first five characters.
+    static func clockTime(_ text: String) -> String {
+        let timeParts = text.trimmingCharacters(in: .whitespaces).split(separator: ":")
+        guard timeParts.count >= 2, let hour = Int(timeParts[0]), let minute = Int(timeParts[1]),
+              (0...23).contains(hour), (0...59).contains(minute) else { return String(text.prefix(5)) }
+        return String(format: "%02d:%02d", hour, minute)
+    }
+
+    /// "08:00" → "8:00 AM", "13:05" → "1:05 PM"; nil when it isn't a clock time.
+    static func twelveHourText(_ time: String) -> String? {
+        let timeParts = clockTime(time).split(separator: ":")
+        guard timeParts.count == 2, let hour = Int(timeParts[0]), let minute = Int(timeParts[1]), (0...23).contains(hour) else { return nil }
+        let hourOnDial = hour % 12 == 0 ? 12 : hour % 12
+        return String(format: "%d:%02d %@", hourOnDial, minute, hour < 12 ? "AM" : "PM")
     }
 
     static func date(_ day: String, _ time: String, _ calendar: Calendar) -> Date? {

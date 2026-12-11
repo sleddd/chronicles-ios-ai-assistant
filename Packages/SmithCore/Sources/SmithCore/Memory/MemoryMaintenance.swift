@@ -10,6 +10,8 @@ public enum MemoryMaintenance {
     public static let interval: TimeInterval = 7 * 86_400
     /// The most memories read in one pass (newest first).
     public static let maxMemories = 300
+    /// How alike two memories must be (`AboutYouStore.likeness`) for a merge to count them as one.
+    static let sameMemoryLikeness = 0.6
 
     public enum Operation: Equatable, Sendable {
         /// Genuine duplicates: the first id is kept (with `text` when given), the rest removed.
@@ -70,15 +72,14 @@ public enum MemoryMaintenance {
 
     /// The memories as the model reads them: short id, text, and what matters for upkeep.
     public static func input(_ store: AboutYouStore) -> String {
-        let iso = ISO8601DateFormatter()
-        return candidates(store).map { memory in
+        candidates(store).map { memory in
             var parts = ["[\(AboutYouStore.shortID(memory))]", String(memory.text.prefix(500))]
             var meta = ["about: \(MemoryRecall.subject(of: memory).rawValue)"]
             if !memory.allTags.isEmpty { meta.append("tags: " + memory.allTags.joined(separator: ", ")) }
             if let evidence = memory.metadata?.evidence { meta.append("evidence: \(evidence.rawValue)") }
             if let state = memory.metadata?.state { meta.append("state: \(state.rawValue)") }
-            if let occurredAt = memory.metadata?.occurredAt { meta.append("occurred: " + String(iso.string(from: occurredAt).prefix(10))) }
-            meta.append("updated: " + String(iso.string(from: memory.updatedAt).prefix(10)))
+            if let occurredAt = memory.metadata?.occurredAt { meta.append("occurred: " + Day.key(for: occurredAt)) }
+            meta.append("updated: " + Day.key(for: memory.updatedAt))
             if memory.source == .addedByYou || memory.source == .editedByYou { meta.append("written by the person") }
             parts.append("(" + meta.joined(separator: "; ") + ")")
             return parts.joined(separator: " ")
@@ -122,8 +123,10 @@ public enum MemoryMaintenance {
                 let keep = facts.first(where: theirs) ?? facts[0]
                 let merged = item["text"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines)
                 let text = theirs(keep) ? nil : merged.flatMap { $0.isEmpty || $0 == keep.text ? nil : String($0.prefix(2000)) }
-                // A merge says the same: the others must be near enough what the kept one says
-                guard facts.allSatisfy({ $0.id == keep.id || AboutYouStore.likeness($0.text, text ?? keep.text) >= 0.6 }) else { continue }
+                // A merge says the same: the others must be near enough what the kept one says,
+                // and new wording must still say what the kept one said (never a different memory)
+                if let text, AboutYouStore.likeness(keep.text, text) < sameMemoryLikeness { continue }
+                guard facts.allSatisfy({ fact in fact.id == keep.id || AboutYouStore.likeness(fact.text, text ?? keep.text) >= sameMemoryLikeness }) else { continue }
                 operations.append(.merge(keep: keep.id, remove: facts.map(\.id).filter { $0 != keep.id }, text: text))
                 used.formUnion(facts.map(\.id))
             case "historical":
@@ -132,7 +135,8 @@ public enum MemoryMaintenance {
                 operations.append(.state(open.map(\.id), .historical, supersededBy: nil))
                 used.formUnion(open.map(\.id))
             case "superseded":
-                guard let newer = item["by"]?.string.flatMap(fact), !MemoryDigest.isPast(newer) else { continue }
+                // The newer one must still be there: not merged away or marked earlier in this pass
+                guard let newer = item["by"]?.string.flatMap(fact), !MemoryDigest.isPast(newer), !used.contains(newer.id) else { continue }
                 let old = facts.filter { $0.id != newer.id && !MemoryDigest.isPast($0) && !used.contains($0.id) && $0.updatedAt <= newer.updatedAt
                     && MemoryRecall.subject(of: $0) == MemoryRecall.subject(of: newer) }
                 guard !old.isEmpty else { continue }
@@ -191,7 +195,10 @@ public enum MemoryMaintenance {
             case .state(let ids, let state, let newerID):
                 var markedCount = 0
                 for id in ids {
-                    if state == .superseded, let newerID { store.supersede(id, by: newerID, at: date); markedCount += 1; continue }
+                    if state == .superseded, let newerID {
+                        if store.supersede(id, by: newerID, at: date) { markedCount += 1 }
+                        continue
+                    }
                     guard let factIndex = store.facts.firstIndex(where: { $0.id == id }) else { continue }
                     var metadata = store.facts[factIndex].metadata ?? MemoryMetadata()
                     metadata.state = state

@@ -168,7 +168,7 @@ public enum MemoryDigest {
 
     /// One memory, with whom it is about first: `user` is their name (nil: "the user").
     static func describe(_ fact: Fact, user: String? = nil) -> String {
-        let day = String(ISO8601DateFormatter().string(from: fact.metadata?.occurredAt ?? fact.createdAt).prefix(10))
+        let day = Day.key(for: fact.metadata?.occurredAt ?? fact.createdAt)
         let about: String
         switch MemoryRecall.subject(of: fact) {
         case .user: about = "about \(user ?? "the user")"

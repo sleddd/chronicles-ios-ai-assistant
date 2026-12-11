@@ -29,29 +29,74 @@ public struct ClaudeRequest: Sendable {
     public var userID: String?
     /// Safety screening requests are left off the refusal ladder.
     public var countsRefusals = true
+    /// Mark the request for Anthropic's prompt cache (see `cacheBreakpoint`). Off: the owner took
+    /// caching out on purpose (nothing of theirs is kept in the provider's cache), and
+    /// ReviewFixTests holds the chat to that. Set it on a request to cache that request.
+    public var cachePrompt = false
     public init(model: ClaudeModel, maxTokens: Int = 16000, effort: String = "low",
                 system: [SystemBlock], messages: [JSONValue], tools: [JSONValue] = [], jsonSchema: JSONValue? = nil) {
         self.model = model; self.maxTokens = maxTokens; self.effort = effort
         self.system = system; self.messages = messages; self.tools = tools; self.jsonSchema = jsonSchema
     }
 
+    /// Anthropic's prompt cache marker, when `cachePrompt` is on. Two are used (the API allows
+    /// four): one on the last system block, which caches the tools and the instructions (the same
+    /// every turn of a conversation), and one on the last block of the last message, which caches
+    /// the conversation so far for the next step or turn.
+    static let cacheBreakpoint: JSONValue = ["type": "ephemeral"]
+
     public var body: JSONValue {
+        var systemBlocks: [JSONValue] = system.map { block in ["type": "text", "text": .string(block.text)] }
+        if cachePrompt, let lastIndex = systemBlocks.indices.last, case .object(var lastBlock) = systemBlocks[lastIndex] {
+            lastBlock["cache_control"] = Self.cacheBreakpoint
+            systemBlocks[lastIndex] = .object(lastBlock)
+        }
         var requestBody: [String: JSONValue] = [
             "model": .string(model.rawValue),
             "max_tokens": .number(Double(maxTokens)),
             "stream": true,
             // Thinking can't be turned off on these models; effort sets its depth.
             "thinking": ["type": "adaptive"],
-            "output_config": jsonSchema.map { ["effort": .string(effort), "format": ["type": "json_schema", "schema": $0]] }
+            "output_config": jsonSchema.map { schema in ["effort": .string(effort), "format": ["type": "json_schema", "schema": schema]] }
                 ?? ["effort": .string(effort)],
-            "system": .array(system.map { ["type": "text", "text": .string($0.text)] }),
-            "messages": .array(messages),
+            "system": .array(systemBlocks),
+            "messages": .array(cachePrompt ? Self.markingCacheBreakpoint(messages) : messages),
             // If a safety classifier declines, the API retries on a fallback model in the same call.
             "fallbacks": "default",
         ]
         if !tools.isEmpty { requestBody["tools"] = .array(tools) }
         if let userID, !userID.isEmpty { requestBody["metadata"] = ["user_id": .string(userID)] }
         return .object(requestBody)
+    }
+
+    /// The conversation with a cache marker on the last block of its last message that can
+    /// carry one (not thinking, not an empty text block). Only the copy sent is marked: the
+    /// history kept for the next turn stays as it was, so earlier turns encode the same way.
+    static func markingCacheBreakpoint(_ messages: [JSONValue]) -> [JSONValue] {
+        guard let lastIndex = messages.indices.last, case .object(var lastMessage) = messages[lastIndex] else { return messages }
+        var blocks: [JSONValue]
+        if let plainText = lastMessage["content"]?.string {
+            guard !plainText.isEmpty else { return messages }
+            blocks = [["type": "text", "text": .string(plainText)]]
+        } else if let contentBlocks = lastMessage["content"]?.array {
+            blocks = contentBlocks
+        } else {
+            return messages
+        }
+        let markable = blocks.lastIndex { block in
+            switch block["type"]?.string {
+            case "thinking", "redacted_thinking": return false
+            case "text": return !(block["text"]?.string ?? "").isEmpty
+            default: return block.object != nil
+            }
+        }
+        guard let markableIndex = markable, case .object(var markedBlock) = blocks[markableIndex] else { return messages }
+        markedBlock["cache_control"] = cacheBreakpoint
+        blocks[markableIndex] = .object(markedBlock)
+        lastMessage["content"] = .array(blocks)
+        var marked = messages
+        marked[lastIndex] = .object(lastMessage)
+        return marked
     }
 }
 
@@ -74,6 +119,11 @@ public enum ClaudeError: LocalizedError, Equatable {
     case api(String)
     case refused
     case malformed
+    /// The stream ended before the service said the answer was finished (the connection
+    /// dropped, say): what arrived is not the whole answer.
+    case cutShort
+    /// The conversation is longer than the model can read.
+    case conversationTooLong
     /// AI is paused or turned off for this person (see AIGuard).
     case unavailable(String)
 
@@ -85,6 +135,8 @@ public enum ClaudeError: LocalizedError, Equatable {
         case .api(let message): return message
         case .refused: return "The AI declined that request."
         case .malformed: return "The AI sent a reply I couldn't read."
+        case .cutShort: return "The AI's answer was cut short. Try again."
+        case .conversationTooLong: return "This conversation has grown too long for me to hold. Tap Done (I'll keep a summary) and start a new one."
         case .unavailable(let reason): return reason
         }
     }
@@ -127,17 +179,17 @@ public struct URLSessionTransport: ClaudeTransport {
                     return .retry(after: wait)
                 }
                 let message = (try? JSONValue.parse(body))?["error"]?["message"]?.string ?? String(decoding: body, as: UTF8.self)
+                if status == 400, ContextLimit.isTooLong(message) { return .fail(ClaudeError.conversationTooLong) }
                 return .fail(ClaudeError.http(status: status, message: message))
             }
-            var event = "message", data = ""
+            var event = "message"
             for try await line in bytes.lines {
                 if line.hasPrefix("event:") {
                     event = line.dropFirst(6).trimmingCharacters(in: .whitespaces)
-                } else if line.hasPrefix("data:") {
-                    data += line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+                } else if let data = SSELine.data(line) {
                     // The API sends one data line per event; yield right away.
                     emitter.send(SSEEvent(event: event, data: data))
-                    event = "message"; data = ""
+                    event = "message"
                 }
             }
         }
@@ -157,6 +209,9 @@ public struct StreamAccumulator {
     public private(set) var invalidToolIDs: Set<String> = []
     public private(set) var stopReason: String?
     public private(set) var model: String?
+    /// The service said the answer is finished (`message_stop`, or the stop reason that comes
+    /// just before it). A stream that ends without it was cut short.
+    public private(set) var reachedEnd = false
 
     public init() {}
 
@@ -207,7 +262,9 @@ public struct StreamAccumulator {
                 partialJSON[blockIndex] = nil
             }
         case "message_delta":
-            if let reason = json["delta"]?["stop_reason"]?.string { stopReason = reason }
+            if let reason = json["delta"]?["stop_reason"]?.string { stopReason = reason; reachedEnd = true }
+        case "message_stop":
+            reachedEnd = true
         case "error":
             throw ClaudeError.api(json["error"]?["message"]?.string ?? "Claude reported an error.")
         default: break

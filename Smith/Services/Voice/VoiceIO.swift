@@ -112,7 +112,7 @@ final class VoiceIO: NSObject {
 
     // MARK: listening
 
-    private let box = RequestBox()
+    private let requestBox = RequestBox()
     /// What was heard in earlier pieces of this turn (Apple's recognizer ends a
     /// piece after about a minute, or at a long pause; the next piece carries on).
     private var committed = ""
@@ -206,7 +206,7 @@ final class VoiceIO: NSObject {
 
     /// The tap (in the input's format as it is now) and the engine.
     private func startMicrophone() throws {
-        try microphone.start(bufferSize: 1024, block: Self.tap(box) { @Sendable [weak self] soundLevel in
+        try microphone.start(bufferSize: 1024, block: Self.tap(requestBox) { @Sendable [weak self] soundLevel in
             Task { @MainActor in self?.sound(soundLevel) }
         })
     }
@@ -243,15 +243,15 @@ final class VoiceIO: NSObject {
         pieceRequest.addsPunctuation = true
         request = pieceRequest
         // Sound that reached the request Apple had just ended goes to this one first
-        box.set(pieceRequest, replayLost: true)
+        requestBox.set(pieceRequest, replayLost: true)
         // The old request is let go only after the new one has the microphone, so what it
         // reports as it ends is not mistaken for a gap in the new one
         oldTask?.cancel()
         oldRequest?.endAudio()
         pieceText = ""
         let pieceID = ObjectIdentifier(pieceRequest)
-        let sharedBox = box
-        task = recognizer.recognitionTask(with: pieceRequest, resultHandler: Self.results(ended: { @Sendable in sharedBox.ended(pieceID) }) { @Sendable [weak self] text, isFinal, failure in
+        let sharedRequestBox = requestBox
+        task = recognizer.recognitionTask(with: pieceRequest, resultHandler: Self.results(ended: { @Sendable in sharedRequestBox.ended(pieceID) }) { @Sendable [weak self] text, isFinal, failure in
             Task { @MainActor in self?.heard(text, isFinal: isFinal, failure: failure, piece: pieceID) }
         })
     }
@@ -348,7 +348,7 @@ final class VoiceIO: NSObject {
     private func stopListening() {
         silenceTimer?.invalidate()
         settleTask?.cancel(); settleTask = nil
-        box.set(nil)
+        requestBox.set(nil)
         task?.cancel(); task = nil
         request?.endAudio(); request = nil
         microphone.stop()
@@ -371,7 +371,7 @@ final class VoiceIO: NSObject {
         // Otherwise the engine has stopped and the tap's format is stale: both are put
         // back, so the microphone is never dead while the screen says "listening"
         inputRestarts += 1
-        box.set(nil)
+        requestBox.set(nil)
         var restarted = false
         if inputRestarts <= 5 {
             do { try startMicrophone(); restarted = true } catch MicInput.Problem.settling {
@@ -400,15 +400,15 @@ final class VoiceIO: NSObject {
     /// playing mode. The listening category allows Bluetooth; this asks for it by name.
     static func chooseMicrophone(_ session: AVAudioSession, headset: Bool) {
         let inputs = session.availableInputs ?? []
-        let pick: AVAudioSessionPortDescription?
+        let chosenInput: AVAudioSessionPortDescription?
         if headset {
             let order: [AVAudioSession.Port] = [.bluetoothHFP, .usbAudio, .headsetMic, .carAudio]
-            pick = order.lazy.compactMap { port in inputs.first { $0.portType == port } }.first
+            chosenInput = order.lazy.compactMap { port in inputs.first { input in input.portType == port } }.first
         } else {
-            pick = inputs.first { $0.portType == .builtInMic }
+            chosenInput = inputs.first { input in input.portType == .builtInMic }
         }
-        guard let pick else { return }
-        if session.preferredInput?.uid != pick.uid { try? session.setPreferredInput(pick) }
+        guard let chosenInput else { return }
+        if session.preferredInput?.uid != chosenInput.uid { try? session.setPreferredInput(chosenInput) }
     }
     #endif
 
@@ -616,7 +616,7 @@ final class VoiceIO: NSObject {
         guard player?.isPlaying != true, !audioQueue.isEmpty else { return }
         let (data, shows) = audioQueue.removeFirst()
         // The text appears as its audio starts
-        defer { shows.forEach { $0.fire() } }
+        defer { for show in shows { show.fire() } }
         // Audio that can't be opened: no "finished" will ever arrive for it, so move on to
         // whatever is queued behind it rather than leave that waiting for good
         guard let newPlayer = try? AVAudioPlayer(data: data) else { note("player failed"); elevenPieceEnded(); return }
@@ -680,7 +680,7 @@ final class VoiceIO: NSObject {
         // The request in flight is cancelled, so a new one never runs beside it (ElevenLabs' 429)
         fetchTask?.cancel(); fetchTask = nil
         // Whatever was waiting for its audio is shown now, so nothing is lost
-        (waiting + audioQueue.flatMap(\.shows) + appleShows.values.flatMap { $0 }).forEach { $0.fire() }
+        for show in waiting + audioQueue.flatMap(\.shows) + appleShows.values.joined() { show.fire() }
         appleShows = [:]
         liveUtterances = []
         livePlayers = []
@@ -753,15 +753,15 @@ final class VoiceIO: NSObject {
         // Headphones unplugged or switched off mid-reply: what Smith was saying (doses,
         // bills) must not carry on out loud through the speaker
         center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] notification in
-            let reason = (notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt).flatMap { AVAudioSession.RouteChangeReason(rawValue: $0) }
+            let reason = (notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt).flatMap { rawReason in AVAudioSession.RouteChangeReason(rawValue: rawReason) }
             guard reason == .oldDeviceUnavailable else { return }
             // Only a private route (headphones, Bluetooth, a car) giving way to the device's
             // own speaker: a change from one private route to another is left alone
             let builtIn: Set<AVAudioSession.Port> = [.builtInSpeaker, .builtInReceiver]
             let before = (notification.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription)?.outputs ?? []
             let now = AVAudioSession.sharedInstance().currentRoute.outputs
-            let wasPrivate = before.contains { !builtIn.contains($0.portType) }
-            let isPrivate = now.contains { !builtIn.contains($0.portType) }
+            let wasPrivate = before.contains { port in !builtIn.contains(port.portType) }
+            let isPrivate = now.contains { port in !builtIn.contains(port.portType) }
             guard wasPrivate, !isPrivate else { return }
             MainActor.assumeIsolated { self?.outputWentAway() }
         }
@@ -790,7 +790,7 @@ final class VoiceIO: NSObject {
 extension VoiceIO: AVSpeechSynthesizerDelegate {
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
         let key = ObjectIdentifier(utterance)
-        Task { @MainActor in self.preparing = false; self.sounding = true; self.appleShows.removeValue(forKey: key)?.forEach { $0.fire() } }
+        Task { @MainActor in self.preparing = false; self.sounding = true; self.appleShows.removeValue(forKey: key)?.forEach { show in show.fire() } }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {

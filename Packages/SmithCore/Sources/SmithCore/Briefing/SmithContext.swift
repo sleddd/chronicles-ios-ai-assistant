@@ -158,10 +158,7 @@ public struct SmithContext: Sendable {
     /// and their allergies: their tasks, bills and plans are not in front of Smith at all,
     /// so they cannot become the subject unless the person asks (the tools have them then).
     public func dayText(full: Bool = true) -> String {
-        let clockFormatter = DateFormatter()
-        clockFormatter.timeZone = timeZone
-        clockFormatter.locale = Locale(identifier: "en_US_POSIX")
-        clockFormatter.dateFormat = "EEEE d MMMM yyyy, h:mm a"
+        let clockFormatter = SharedDateFormatters.formatter("EEEE d MMMM yyyy, h:mm a", locale: "en_US_POSIX", timeZone: timeZone)
         var parts = ["Now: \(clockFormatter.string(from: now)) (\(timeZone.identifier))."]
         // Ordinary talk: the clock and nothing else about them. Everything they keep in
         // Chronicles, and everything remembered, is reached through the tools when they ask.
@@ -172,7 +169,7 @@ public struct SmithContext: Sendable {
         }
         if let weatherLine { parts.append("Weather (bring it up only if they ask, or in the morning briefing): \(weatherLine)") }
         if let snapshot, let overview {
-            let exportFormatter = DateFormatter(); exportFormatter.timeZone = timeZone; exportFormatter.dateFormat = "EEEE d MMMM 'at' HH:mm"; exportFormatter.locale = Locale(identifier: "en_GB")
+            let exportFormatter = SharedDateFormatters.formatter("EEEE d MMMM 'at' HH:mm", locale: "en_GB", timeZone: timeZone)
             parts.append("Chronicles data as of \(exportFormatter.string(from: snapshot.exportedAt)).")
             // Background, not an agenda: what they said decides whether any of it comes up
             parts.append("Their day, as background: for when it bears on what they say or they ask. Not a list to report, "

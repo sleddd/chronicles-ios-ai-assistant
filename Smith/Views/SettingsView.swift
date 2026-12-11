@@ -7,6 +7,10 @@ import SmithCore
 struct SettingsView: View {
     @Environment(AppModel.self) private var app
     @State private var confirmErase = false
+    #if os(macOS)
+    /// Why turning start-at-login on or off didn't take, as the system said.
+    @State private var loginItemProblem: String? = LoginItem.problem
+    #endif
     @State private var confirmChroniclesReset = false
 
     var body: some View {
@@ -40,13 +44,7 @@ struct SettingsView: View {
         }
         .removeChroniclesAlert(isPresented: $confirmChroniclesReset)
         .alert("Erase everything?", isPresented: $confirmErase) {
-            Button("Erase", role: .destructive) {
-                // Signed out first, so nothing is synced back onto the device just erased
-                app.chronicles.disconnect()
-                app.startOver()
-                store.eraseAll()
-                app.brain.refreshHeadline()
-            }
+            Button("Erase", role: .destructive) { app.eraseEverything() }
             Button("Cancel", role: .cancel) {}
         } message: { Text("Deletes \(name)'s data on this device: Chronicles data, journal summaries, what \(name) knows about you, conversation summaries, letters and settings.") }
     }
@@ -56,7 +54,7 @@ struct SettingsView: View {
         let settings = store.settings
         GlassCard(title: "Memory and concerns") {
             Toggle("Memory", isOn: store.setting(\.memoryEnabled))
-            Button("See what \(settings.name) remembers") { app.page = .aboutMe }
+            Button("See what \(settings.name) remembers") { app.navigate(to: .aboutMe) }
                 .buttonStyle(.tap).foregroundStyle(Theme.planAccent).font(Theme.rounded(13, .medium))
             Text("\(settings.name) may mention a concern at most once a week:").font(Theme.rounded(13)).foregroundStyle(Theme.dim)
             ForEach(Concern.Area.allCases, id: \.self) { area in
@@ -96,7 +94,8 @@ struct SettingsView: View {
     @ViewBuilder private var macSection: some View {
         GlassCard(title: "Mac") {
             Toggle("Show Smith in the menu bar", isOn: Binding(get: { app.store.settings.showMenuBarIcon }, set: { shown in app.store.updateLocalSettings { $0.showMenuBarIcon = shown } }))
-            Toggle("Start at login", isOn: Binding(get: { LoginItem.isEnabled }, set: { LoginItem.set($0) }))
+            Toggle("Start at login", isOn: Binding(get: { LoginItem.isEnabled }, set: { startAtLogin in loginItemProblem = LoginItem.set(startAtLogin) }))
+            if let loginItemProblem { Caption(loginItemProblem, size: 10, color: Theme.dim) }
             Toggle("Greet me on the first wake of the day", isOn: app.store.setting(\.greetOnWake))
             Toggle("Listen for \"\(WakeWordListener.phrase)\" in the background", isOn: Binding(get: { app.store.settings.macWakeWord }, set: { isOn in
                 app.store.updateLocalSettings { $0.macWakeWord = isOn }
@@ -104,7 +103,7 @@ struct SettingsView: View {
             }))
             // What the microphone does while this is on: plain to read
             Caption("Listening happens on this Mac; nothing is sent until you say \"\(WakeWordListener.phrase)\" (\"Hey Smith\" works too). The microphone light stays on while it's enabled.", size: 10, color: Theme.dim)
-            Caption("Shortcut: ⌥Space opens Smith from anywhere.", size: 10, color: Theme.faint)
+            Caption(HotKey.shared.problem ?? "Shortcut: ⌥Space opens Smith from anywhere.", size: 10, color: HotKey.shared.problem == nil ? Theme.faint : Theme.dim)
         }
     }
     #endif

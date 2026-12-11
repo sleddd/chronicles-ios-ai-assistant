@@ -12,7 +12,7 @@ struct PanelView: View {
             else if app.safety.needsConsent { ConsentView() }
             else { HomeView(compact: true) }
         }
-            .frame(width: 420, height: 640)
+            .frame(width: PanelController.panelSize.width, height: PanelController.panelSize.height)
     }
 }
 

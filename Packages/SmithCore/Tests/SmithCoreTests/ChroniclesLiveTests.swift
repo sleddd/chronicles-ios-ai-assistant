@@ -153,7 +153,10 @@ final class FakeChronicles: ChroniclesTransport, @unchecked Sendable {
         }
         if method == "PUT", routePath.hasPrefix("/api/finance/bills/") {
             let id = String(routePath.dropFirst("/api/finance/bills/".count))
-            guard bills[id] != nil else { return HTTPResponse(status: 404, body: ["error": "Bill not found"]) }
+            // As Chronicles: a new bill only with `create`, a change only to one that is there
+            let adding = body?["create"]?.bool == true
+            if adding, bills[id] != nil { return HTTPResponse(status: 409, body: ["error": "That bill is already there"]) }
+            if !adding, bills[id] == nil { return HTTPResponse(status: 404, body: ["error": "Bill not found"]) }
             bills[id] = ["id": .string(id), "payload": body!["payload"]!, "iv": body!["iv"]!]
             return HTTPResponse(status: 200, body: ["record": [:]])
         }

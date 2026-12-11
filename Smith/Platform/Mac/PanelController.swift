@@ -3,10 +3,15 @@ import AppKit
 import SwiftUI
 import SmithCore
 
-/// The floating, borderless glass panel (about 420 × 640) opened by the hotkey or the menu bar orb.
+/// The floating, borderless glass panel (`panelSize`) opened by the hotkey or the menu bar orb.
 @MainActor
 final class PanelController {
     static let shared = PanelController()
+    /// The panel's size (PanelView is drawn at it too).
+    static let panelSize = CGSize(width: 420, height: 640)
+    /// The gap between the panel and the screen's top and right edges.
+    static let screenEdgeMargin: CGFloat = 20
+    static let cornerRadius: CGFloat = 28
     private var panel: NSPanel?
 
     func toggle<Content: View>(@ViewBuilder content: () -> Content) {
@@ -16,7 +21,7 @@ final class PanelController {
 
     func show<Content: View>(@ViewBuilder content: () -> Content) {
         if panel == nil {
-            let newPanel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 420, height: 640),
+            let newPanel = NSPanel(contentRect: NSRect(origin: .zero, size: Self.panelSize),
                                    styleMask: [.nonactivatingPanel, .titled, .fullSizeContentView, .resizable],
                                    backing: .buffered, defer: false)
             newPanel.titleVisibility = .hidden
@@ -33,11 +38,13 @@ final class PanelController {
             panel = newPanel
         }
         guard let panel else { return }
-        let host = NSHostingView(rootView: content().clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous)))
+        let host = NSHostingView(rootView: content().clipShape(RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)))
         panel.contentView = host
         if let screen = NSScreen.main {
             let visibleFrame = screen.visibleFrame
-            panel.setFrameOrigin(NSPoint(x: visibleFrame.maxX - 440, y: visibleFrame.maxY - 660))
+            // The top right corner, just in from the edges
+            panel.setFrameOrigin(NSPoint(x: visibleFrame.maxX - Self.panelSize.width - Self.screenEdgeMargin,
+                                         y: visibleFrame.maxY - Self.panelSize.height - Self.screenEdgeMargin))
         }
         panel.makeKeyAndOrderFront(nil)
         NSApp.activate()

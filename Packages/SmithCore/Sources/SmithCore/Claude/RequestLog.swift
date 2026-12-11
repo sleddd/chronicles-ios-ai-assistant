@@ -46,10 +46,11 @@ public struct LoggedExchange: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
-/// Records exchanges while switched on. One per process; the app turns it on,
-/// loads what was saved and saves on every change.
+/// Records exchanges while switched on and open. One per process; the app turns it on, opens
+/// it when unlocked (loading what was saved) and saves changes.
 public final class RequestLog: @unchecked Sendable {
-    public static let shared = RequestLog()
+    /// Closed until the app opens it on unlocking: nothing is recorded before then.
+    public static let shared = RequestLog(open: false)
 
     private let lock = NSLock()
     /// Held while a change is handed to `onChange`, so two exchanges finishing together
@@ -62,10 +63,13 @@ public final class RequestLog: @unchecked Sendable {
     /// How many exchanges are kept (oldest dropped first).
     public let limit: Int
 
-    public init(limit: Int = 60) { self.limit = limit }
+    /// `open`: whether it records before `isOpen` is set (the shared log starts closed).
+    public init(limit: Int = 60, open: Bool = true) { self.limit = limit; self.open = open }
 
     /// Called after every change, with the whole list (newest first), one change at a
-    /// time. Not on the main actor. It must not call back into `record` or `clear`.
+    /// time. Not on the main actor, and on the recording request's own task: it should hand
+    /// the saving off (the app's waits a moment and saves the latest list once).
+    /// It must not call back into `record` or `clear`.
     public var onChange: (@Sendable ([LoggedExchange]) -> Void)? {
         get { lock.withLock { changed } }
         set { lock.withLock { changed = newValue } }

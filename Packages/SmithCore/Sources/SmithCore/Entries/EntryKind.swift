@@ -14,15 +14,19 @@ public enum EntryKind: String, CaseIterable, Sendable {
     case timeTracking = "time_tracking"
     case media, habit
 
+    /// Every topic name with a kind of its own, lower-cased. The one table: the export reader
+    /// (`ExportParser.kind(of:)`), the briefing, the journal listing and the entry forms all
+    /// read it, so a topic is never a task to one and journal text to another.
     private static let byTopicName: [String: EntryKind] = [
-        "task": .task, "goal": .goal, "milestone": .milestone,
+        "task": .task, "tasks": .task, "goal": .goal, "milestone": .milestone,
         "meals": .food, "medication": .medication, "symptom": .symptom,
-        "exercise": .exercise, "event": .event, "events": .event, "meeting": .meeting,
-        "allergy": .allergy, "shopping list": .shoppingList,
+        "exercise": .exercise, "event": .event, "events": .event, "meeting": .meeting, "meetings": .meeting,
+        "allergy": .allergy, "shopping list": .shoppingList, "shopping lists": .shoppingList,
         "recipe": .recipe, "recipes": .recipe,
         "priorities": .priorities, "wins": .wins, "wellness": .wellness, "menu plan": .menuPlan,
         "changes": .change, "change": .change,
-        "routine": .routine, "routines": .routine, "exercise schedule": .routine, "exercise routine": .routine,
+        "routine": .routine, "routines": .routine, "exercise schedule": .routine, "exercise schedules": .routine,
+        "exercise routine": .routine, "exercise routines": .routine,
         "training plan": .trainingPlan, "training plans": .trainingPlan,
         "time tracking": .timeTracking,
         "media": .media, "media journal": .media, "media library": .media,
@@ -32,13 +36,16 @@ public enum EntryKind: String, CaseIterable, Sendable {
     /// The kind a topic of this name holds, or nil for a text topic.
     public static func of(topicName: String?) -> EntryKind? {
         guard let name = topicName?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !name.isEmpty else { return nil }
-        if isTimeTrackingName(name) { return .timeTracking }
-        return byTopicName[name]
+        if let kind = byTopicName[name] { return kind }
+        return isTimeTrackingName(name) ? .timeTracking : nil
     }
 
-    /// Time tracking under any of its usual names ("Time tracker", "Timesheet", "Time log"…).
+    /// Time tracking under any of its usual names ("Time tracker", "Timesheet", "Time log",
+    /// "Work time tracking"…). `name` is already lower-cased.
     static func isTimeTrackingName(_ name: String) -> Bool {
-        name.range(of: #"^(time\s*(tracking|tracker|track|log|logs|sheet|sheets)|timesheets?|timers?)$"#, options: .regularExpression) != nil
+        guard name.contains("time") else { return false }
+        if name.contains("time track") || name.hasPrefix("timesheet") { return true }
+        return name.range(of: #"^(time\s*(tracking|tracker|track|log|logs|sheet|sheets)|timesheets?|timers?)$"#, options: .regularExpression) != nil
     }
 
     /// The field that keeps a copy of the entry's name (its first line of text), for the kinds led by a name.

@@ -164,7 +164,7 @@ public struct Habit: Codable, Equatable, Sendable, Identifiable {
     }
 
     public func isScheduled(on day: String) -> Bool {
-        targetPeriod != "day" || days.isEmpty || days.contains(Day.weekday(day) - 1)
+        targetPeriod != "day" || Weekdays.includes(days, day)
     }
 }
 
@@ -182,7 +182,7 @@ public struct Routine: Codable, Equatable, Sendable, Identifiable {
     public var times: [String]
     public var trainingCategory: String
 
-    public func runs(on day: String) -> Bool { days.isEmpty || days.contains(Day.weekday(day) - 1) }
+    public func runs(on day: String) -> Bool { Weekdays.includes(days, day) }
 
     /// Chronicles' routineLinkKey: "<routineId>|<date>|<HH:MM>".
     public func linkKey(day: String, time: String) -> String {

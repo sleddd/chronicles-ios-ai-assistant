@@ -16,22 +16,26 @@ nonisolated enum RequestLogStore {
         }
     }
 
-    /// At launch: recording follows the switch, and every change is saved.
+    /// At launch: recording follows the switch, and changes are saved (a moment after the
+    /// last one, off the main actor: a reply's several requests seal the list once).
     static func start() {
         RequestLog.shared.isEnabled = isOn
-        RequestLog.shared.onChange = { exchanges in EncryptedFile.write(exchanges, file) }
+        RequestLog.shared.onChange = { exchanges in saver.save(exchanges) }
     }
 
-    /// Unlocked: what was recorded before comes back.
+    /// Unlocked: what was recorded before comes back, and recording can start.
     static func open() {
-        RequestLog.shared.isOpen = true
         RequestLog.shared.load(EncryptedFile.read([LoggedExchange].self, file) ?? [])
+        RequestLog.shared.isOpen = true
     }
 
     /// Locked: nothing recorded stays in memory (the file stays, sealed).
     /// A request still finishing after the lock is not recorded either.
     static func close() {
         RequestLog.shared.isOpen = false
+        // A save still waiting goes now: sealed if the key is still here, otherwise dropped
+        // (never kept to be written after the next unlock)
+        saver.flush()
         RequestLog.shared.clear(notify: false)
     }
 
@@ -41,6 +45,50 @@ nonisolated enum RequestLogStore {
     static func erase() {
         isOn = false
         RequestLog.shared.clear(notify: false)
+        saver.discard()
         EncryptedFile.delete(file)
+    }
+
+    private static let saver = DebouncedSaver(file: file)
+}
+
+/// Saves the request log a moment after it last changed, on a queue of its own: only the
+/// latest list is sealed, once, however many exchanges were recorded meanwhile.
+nonisolated final class DebouncedSaver: @unchecked Sendable {
+    /// How long after the last change the list is saved.
+    static let delay: DispatchTimeInterval = .milliseconds(800)
+
+    private let file: String
+    private let queue = DispatchQueue(label: "smith.request-log.save", qos: .utility)
+    private let lock = NSLock()
+    private var pending: [LoggedExchange]?
+    private var scheduled = false
+
+    init(file: String) { self.file = file }
+
+    func save(_ exchanges: [LoggedExchange]) {
+        let needsSchedule: Bool = lock.withLock {
+            pending = exchanges
+            defer { scheduled = true }
+            return !scheduled
+        }
+        if needsSchedule { queue.asyncAfter(deadline: .now() + Self.delay) { [self] in write() } }
+    }
+
+    /// Saves what is waiting now, and waits until it is saved.
+    func flush() { queue.sync { write() } }
+
+    /// Forgets what is waiting (the file is being deleted), and waits for a save under way.
+    func discard() {
+        lock.withLock { pending = nil }
+        queue.sync {}
+    }
+
+    private func write() {
+        let exchanges: [LoggedExchange]? = lock.withLock {
+            defer { pending = nil; scheduled = false }
+            return pending
+        }
+        if let exchanges { _ = EncryptedFile.write(exchanges, file) }
     }
 }

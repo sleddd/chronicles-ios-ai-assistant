@@ -35,7 +35,8 @@ nonisolated enum SecureEnclaveVault {
         // and enrolling a new finger makes the sealed copy unusable.
         let flags: SecAccessControlCreateFlags = lock == .presence ? [.privateKeyUsage, .biometryCurrentSet] : [.privateKeyUsage]
         guard let control = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, flags, &error) else {
-            throw error!.takeRetainedValue() as Error
+            if let error { throw error.takeRetainedValue() as Error }
+            throw CocoaError(.featureUnsupported)
         }
         return control
     }
@@ -78,8 +79,10 @@ nonisolated enum SecureEnclaveVault {
         let ephemeral = P256.KeyAgreement.PrivateKey()
         let shared = try ephemeral.sharedSecretFromKeyAgreement(with: recipient)
         let wrappingKey = shared.hkdfDerivedSymmetricKey(using: SHA256.self, salt: ephemeral.publicKey.x963Representation, sharedInfo: hkdfInfo, outputByteCount: 32)
-        let box = try AES.GCM.seal(plaintext, using: wrappingKey)
-        return ephemeral.publicKey.x963Representation + box.combined!
+        let sealedBox = try AES.GCM.seal(plaintext, using: wrappingKey)
+        // Always there with the default 12-byte nonce; never assumed
+        guard let combined = sealedBox.combined else { throw CocoaError(.coderInvalidValue) }
+        return ephemeral.publicKey.x963Representation + combined
     }
 
     /// Opens inside the chip. With the presence lock, the system asks for Face ID / Touch ID.

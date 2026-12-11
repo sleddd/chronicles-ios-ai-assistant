@@ -16,6 +16,10 @@ struct JournalScreen: View {
     @State private var tab = Tab.entries
     @State private var entries: [LiveEntry] = []
     @State private var topicNames: [Int: String] = [:]
+    /// The entries as the lists show them, and how many each topic has: made once each time the
+    /// entries are loaded, not on every redraw or letter typed in the search.
+    @State private var items: [JournalLibrary.Item] = []
+    @State private var entryCountByTopic: [Int: Int] = [:]
     @State private var search = ""
     @State private var topicFilter: Int?
     @State private var mediaType: String?
@@ -82,11 +86,12 @@ struct JournalScreen: View {
         .task(id: app.chronicles.lastSync) {
             let journal = await app.chronicles.journal()
             entries = journal.entries; topicNames = journal.topics
+            items = JournalLibrary.items(journal.entries, topics: journal.topics)
+            entryCountByTopic = JournalLibrary.counts(items)
         }
-        .sheet(item: $editing) { opened in EntryEditorView(editing: opened.entry).environment(app) }
+        .sheet(item: $editing) { opened in EntryEditorView(editing: opened.entry).smithSheet().environment(app) }
     }
 
-    private var items: [JournalLibrary.Item] { JournalLibrary.items(entries, topics: topicNames) }
     /// Room between the tabs and the filters under them, and between the filters and the list.
     static let underTabs: CGFloat = 8
     static let overList: CGFloat = 16
@@ -176,8 +181,7 @@ struct JournalScreen: View {
 
     /// Each topic in use, with how many entries it has and its icon, A–Z.
     private var topicRows: [(id: Int, name: String, count: Int, icon: String)] {
-        let counts = JournalLibrary.counts(items)
-        return counts.compactMap { id, count in topicNames[id].map { (id: id, name: $0, count: count, icon: icon(id)) } }
+        entryCountByTopic.compactMap { id, count in topicNames[id].map { (id: id, name: $0, count: count, icon: icon(id)) } }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
@@ -295,9 +299,8 @@ struct JournalScreen: View {
 
     /// Each topic (but Smith's own), with how many entries it has and its icon, A–Z.
     private var allTopics: [(id: Int, name: String, count: Int, icon: String)] {
-        let counts = JournalLibrary.counts(items)
-        return topicNames.filter { SmithTopics.which($0.value) == nil }
-            .map { (id: $0.key, name: $0.value, count: counts[$0.key] ?? 0, icon: icon($0.key)) }
+        topicNames.filter { SmithTopics.which($0.value) == nil }
+            .map { (id: $0.key, name: $0.value, count: entryCountByTopic[$0.key] ?? 0, icon: icon($0.key)) }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 

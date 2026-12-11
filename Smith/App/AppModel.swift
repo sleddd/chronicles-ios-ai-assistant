@@ -70,7 +70,10 @@ final class AppModel {
             self.chronicles.storeLoaded()
             self.applyVoiceSettings()
         }
-        chronicles.onLock = { [unowned self] in self.brain.lockedOut(); self.pageDrafts = PageDrafts() }
+        chronicles.onLock = { [unowned self] in self.lockedOut() }
+        // The half-written drafts are sealed in the vault while its key is still here, and come back at unlock
+        store.onBeforeVaultCloses = { [unowned self] in self.sealDraftsForLock() }
+        store.onVaultOpened = { [unowned self] in self.restoreDraftsAfterUnlock() }
         chronicles.onAIChoiceChanged = { [unowned self] in self.brain.refreshHeadline() }
         ReminderNotifier.shared.start()
         // Not while locked, when the list is out of memory and the notifications already set
@@ -84,6 +87,63 @@ final class AppModel {
         // Listening ended without anything heard being handed over: the next thing said
         // is not headed for the typing box, and a conversation cut off is not still "on"
         voice.onInterrupted = { [weak self] in self?.brain.conversationMode = false; self?.handsFree = false }
+    }
+
+    /// Smith locked: whatever was under way stops, a hands-free conversation ends (so the wake
+    /// word listens again), and the screens and sheets open over the day close.
+    private func lockedOut() {
+        brain.lockedOut()
+        brain.conversationMode = false
+        handsFree = false
+        openTask = nil
+        showEntryEditor = false
+        showAddTask = false
+        showMore = false
+        navigationPath = NavigationPath()
+        EmoteText.forgetCachedLines()
+        // (The chat itself stays in memory: ending the conversation now would drop its summary,
+        // which can only be written while unlocked. See `SmithBrain.endConversation`.)
+    }
+
+    /// Locking, with the vault key still here: what was being written (the message box, the
+    /// quick entry, the Letters, Reminders and Today pages) is sealed in the vault and leaves
+    /// memory. If it couldn't be sealed it stays, rather than a half-written entry being lost.
+    private func sealDraftsForLock() {
+        let drafts = LockedDrafts(messageBox: draft, entry: entryDraft, pages: pageDrafts)
+        if !drafts.isEmpty {
+            guard EncryptedFile.vaultIsOpen, EncryptedFile.write(drafts, LockedDrafts.file) else { return }
+        }
+        draft = ""; draftFromVoice = false
+        entryDraft = EntryDraft()
+        pageDrafts = PageDrafts()
+    }
+
+    /// Unlocked: the drafts sealed at the lock come back (anything typed since is kept), and
+    /// their file goes. One that won't open is left where it is.
+    private func restoreDraftsAfterUnlock() {
+        guard case .value(let drafts) = EncryptedFile.load(LockedDrafts.self, LockedDrafts.file) else { return }
+        if !hasDraft { draft = drafts.messageBox }
+        if entryDraft == EntryDraft() { entryDraft = drafts.entry }
+        if pageDrafts == PageDrafts() { pageDrafts = drafts.pages }
+        EncryptedFile.delete(LockedDrafts.file)
+    }
+
+    /// "Erase everything" (Privacy, and Settings): signed out first, so nothing is synced back
+    /// onto the device just erased; then the chat, everything stored, and the wake word's
+    /// microphone, which must not go on listening for an account that is gone.
+    func eraseEverything() {
+        chronicles.disconnect()
+        startOver()
+        store.eraseAll()
+        brain.refreshHeadline()
+        handsFree = false
+        brain.conversationMode = false
+        entryDraft = EntryDraft()
+        pageDrafts = PageDrafts()
+        #if os(macOS)
+        WakeWordListener.shared.stop()
+        #endif
+        applyVoiceSettings()
     }
 
     /// The reminders' notifications, set again from the list as it is: on unlock and
@@ -101,7 +161,7 @@ final class AppModel {
     /// each sync with Chronicles (a dose logged there takes its notification away).
     func syncDoseNotifications() {
         guard chronicles.isUnlocked, store.loaded else { return }
-        ReminderNotifier.shared.syncDoses(brain.doseAlertsPossible ? store.snapshot.map { DoseSchedule.upcoming($0) } ?? [] : [])
+        ReminderNotifier.shared.syncDoses(brain.doseAlertsPossible ? store.snapshot.map { snapshot in DoseSchedule.upcoming(snapshot) } ?? [] : [])
     }
 
     /// One-time corrections to saved settings. Run at launch, and again if the saved
@@ -160,7 +220,7 @@ final class AppModel {
         voice.pauseWait = VoiceIO.pause(store.settings.sendAfterPause)
         voice.useHeadsetMicrophone = store.settings.useHeadsetMicrophone
         APIKeys.setPreferChronicles(store.settings.useChroniclesAIKey)
-        UserDefaults.standard.set(store.settings.fahrenheit, forKey: "fahrenheit")
+        UserDefaults.standard.set(store.settings.fahrenheit, forKey: WeatherService.fahrenheitDefaultsKey)
     }
 
     /// On launch and whenever the app comes forward.
@@ -211,6 +271,20 @@ final class AppModel {
         showMore = false
     }
 
+    /// One of the older pages, opened: in the screens (the tab and screen that show it now) and
+    /// in the Mac panel, which still shows the older pages. Use this rather than setting `page`.
+    func navigate(to destination: Page) {
+        page = destination
+        switch destination {
+        case .home, .today: go(to: .home)
+        case .goals: go(to: .home, route: .goals)
+        case .reminders: go(to: .home, route: .reminders)
+        case .letters: go(to: .home, route: .letters)
+        case .aboutMe: go(to: .more, route: .aiMemory(.summary))
+        case .settings: go(to: .more)
+        }
+    }
+
     /// The box holds words that came from the microphone and haven't been sent yet.
     var draftFromVoice = false
     var hasDraft: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -253,10 +327,12 @@ final class AppModel {
     }
 
     func listenOnce() {
-        guard chronicles.isUnlocked else { return }
+        // Listening that can't happen ends the conversation: a hands-free one left "on" would
+        // keep the wake word from ever listening again
+        guard chronicles.isUnlocked else { endHandsFree(); return }
         Task {
             guard await voice.requestPermissions() else {
-                brain.conversationMode = false
+                endHandsFree()
                 importMessage = voice.permissionProblem
                 return
             }
@@ -266,15 +342,21 @@ final class AppModel {
                     // Listening ended because something went wrong: say what, instead of going quiet
                     if let problem = self.voice.permissionProblem {
                         self.importMessage = problem
-                        self.brain.conversationMode = false
+                        self.endHandsFree()
                     }
                     await self.heard(text)
                 }
             }
             // Didn't start (no microphone, no on-device recognition): say why, and don't
             // leave the next thing they say headed for the typing box
-            if voice.state != .listening { brain.conversationMode = false; importMessage = voice.permissionProblem }
+            if voice.state != .listening { endHandsFree(); importMessage = voice.permissionProblem }
         }
+    }
+
+    /// The conversation by voice is over: nothing more is listened for by itself.
+    private func endHandsFree() {
+        brain.conversationMode = false
+        handsFree = false
     }
 
     private func heard(_ text: String) async {

@@ -18,12 +18,12 @@ nonisolated enum EncryptedFile {
     }
 
     static func read<T: Decodable>(_ type: T.Type, _ name: String) -> T? {
-        raw(name).flatMap { try? JSONDecoder().decode(T.self, from: $0) }
+        raw(name).flatMap { plain in try? JSONDecoder().decode(T.self, from: plain) }
     }
 
     /// Reads on top of `defaults`, so fields added in an update don't wipe saved data.
     static func read<T: Codable>(_ type: T.Type, _ name: String, defaults: T) -> T? {
-        raw(name).flatMap { Tolerant.decode(T.self, from: $0, defaults: defaults) }
+        raw(name).flatMap { plain in Tolerant.decode(T.self, from: plain, defaults: defaults) }
     }
 
     // Two keys.
@@ -36,7 +36,7 @@ nonisolated enum EncryptedFile {
 
     static let personalFiles: Set<String> = ["chronicles.smith", "journal-vault.smith", "about-you.smith",
                                              "conversations.smith", "letters.smith", "smith-cloud.smith",
-                                             "reminders.smith", "memory-summary.smith", RequestLogStore.file]
+                                             "reminders.smith", "memory-summary.smith", "drafts.smith", RequestLogStore.file]
     private static let vaultLock = NSLock()
     nonisolated(unsafe) private static var vault: SymmetricKey?
 
@@ -48,27 +48,67 @@ nonisolated enum EncryptedFile {
         personalFiles.contains(name) ? vaultLock.withLock { vault } : Keychain.storageKey
     }
 
-    private static func open(_ sealed: Data, _ key: SymmetricKey?) -> Data? {
-        guard let key, let box = try? AES.GCM.SealedBox(combined: sealed) else { return nil }
-        return try? AES.GCM.open(box, using: key)
+    // Each file is sealed to its own name (AES-GCM's authenticated data), so one file's sealed
+    // bytes copied over another's don't open as it. Files sealed before this, without the name,
+    // still open with the same key, and are sealed again (see `resealRaw`).
+
+    /// How a file was sealed: bound to its name (as everything is written now), without the
+    /// name, or (a personal file from before the vault key) under the device's storage key.
+    enum SealForm { case nameBound, unbound, deviceKey }
+
+    private static func authenticatingData(for name: String) -> Data { Data("smith:file:v2:\(name)".utf8) }
+
+    private static func open(_ sealed: Data, _ key: SymmetricKey?, boundTo name: String?) -> Data? {
+        guard let key, let sealedBox = try? AES.GCM.SealedBox(combined: sealed) else { return nil }
+        if let name { return try? AES.GCM.open(sealedBox, using: key, authenticating: authenticatingData(for: name)) }
+        return try? AES.GCM.open(sealedBox, using: key)
+    }
+
+    /// Until every personal file has been sealed again under the vault key, bound to its name,
+    /// one still under the old device key is accepted (and sealed again). Once they all have
+    /// been (`SmithSettings.vaultFilesNameBound`), it no longer is.
+    static var acceptsLegacyDeviceKey: Bool {
+        get { legacyLock.withLock { legacyDeviceKeyAccepted } }
+        set { legacyLock.withLock { legacyDeviceKeyAccepted = newValue } }
+    }
+    nonisolated(unsafe) private static var legacyDeviceKeyAccepted = true
+
+    /// The file's contents and how it was sealed; nil when it isn't there or won't open.
+    private static func opened(_ name: String) -> (plain: Data, form: SealForm)? {
+        guard let sealed = try? Data(contentsOf: folder.appendingPathComponent(name)) else { return nil }
+        let fileKey = key(for: name)
+        if let plain = open(sealed, fileKey, boundTo: name) { return (plain, .nameBound) }
+        if let plain = open(sealed, fileKey, boundTo: nil) { return (plain, .unbound) }
+        // A personal file from before the vault key: still under the device key. Read
+        // (only while unlocked) and sealed again under the vault key.
+        if personalFiles.contains(name), vaultIsOpen, acceptsLegacyDeviceKey,
+           let plain = open(sealed, Keychain.storageKey, boundTo: nil) { return (plain, .deviceKey) }
+        return nil
     }
 
     static func raw(_ name: String) -> Data? {
-        guard let sealed = try? Data(contentsOf: folder.appendingPathComponent(name)) else { return nil }
-        if let plain = open(sealed, key(for: name)) { return plain }
-        // A personal file from before the vault key: still under the device key. Read
-        // once (only while unlocked) and saved again under the vault key by the caller.
-        if personalFiles.contains(name), vaultIsOpen, let plain = open(sealed, Keychain.storageKey) {
-            legacyLock.withLock { _ = legacyRead.insert(name) }
-            return plain
-        }
-        return nil
+        guard let openedFile = opened(name) else { return nil }
+        if openedFile.form != .nameBound { legacyLock.withLock { _ = legacyRead.insert(name) } }
+        return openedFile.plain
     }
 
     private static let legacyLock = NSLock()
     nonisolated(unsafe) private static var legacyRead: Set<String> = []
-    /// Personal files just read under the old device key (and so due to be saved again).
+    /// Files just read in an older form (and so due to be sealed again).
     static func takeLegacyReads() -> Set<String> { legacyLock.withLock { let justRead = legacyRead; legacyRead = []; return justRead } }
+
+    /// Seals a file again, as it is now written (its key, bound to its name), with exactly the
+    /// contents it has. True when the file is now in that form (it already was, or was just
+    /// rewritten); false when it isn't there, won't open, or couldn't be written. A file that
+    /// won't open is left exactly as it is.
+    @discardableResult
+    static func resealRaw(_ name: String) -> Bool {
+        writeLock.withLock {
+            guard let openedFile = opened(name) else { return false }
+            if openedFile.form == .nameBound { return true }
+            return writeSealed(openedFile.plain, name)
+        }
+    }
 
     /// False while the storage key can't be read: nothing can be opened, and nothing may be saved.
     static var isAvailable: Bool { Keychain.storageKey != nil }
@@ -99,14 +139,26 @@ nonisolated enum EncryptedFile {
 
     @discardableResult
     static func write<T: Encodable>(_ value: T, _ name: String) -> Bool {
+        let plain: Data
+        do { plain = try JSONEncoder().encode(value) } catch {
+            lastWriteError = "Couldn’t save \(name): \(error.localizedDescription)"
+            return false
+        }
+        return writeLock.withLock { writeSealed(plain, name) }
+    }
+
+    /// One write (or reseal) at a time, so a reseal never puts back what a write just replaced.
+    private static let writeLock = NSLock()
+
+    /// Seals and writes; the caller holds `writeLock`.
+    private static func writeSealed(_ plain: Data, _ name: String) -> Bool {
         guard let key = key(for: name) else {
             // Locked: nothing personal is written (there is nothing of it in memory to write)
             if !personalFiles.contains(name) { lastWriteError = "Smith’s storage key can’t be read right now." }
             return false
         }
         do {
-            let plain = try JSONEncoder().encode(value)
-            guard let sealed = try AES.GCM.seal(plain, using: key).combined else { return false }
+            guard let sealed = try AES.GCM.seal(plain, using: key, authenticating: authenticatingData(for: name)).combined else { return false }
             let url = folder.appendingPathComponent(name)
             #if os(iOS)
             try sealed.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])

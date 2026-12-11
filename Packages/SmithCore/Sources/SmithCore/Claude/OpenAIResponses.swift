@@ -72,6 +72,9 @@ public struct OpenAIResponsesTranslator {
     private var refused = false
     private var stopReason: String?
     public private(set) var finished = false
+    /// The service said the answer is finished ("completed" or "incomplete"). A stream that
+    /// ends without either was cut short.
+    public var reachedEnd: Bool { stopReason != nil }
 
     public init() {}
 
@@ -149,18 +152,11 @@ public struct OpenAIResponsesTranslator {
     public mutating func finish() -> [SSEEvent] {
         guard !finished else { return [] }
         finished = true
-        var events: [SSEEvent] = []
-        if !started { events.append(OpenAIStreamTranslator.event(["type": "message_start", "message": ["model": ""]])) }
-        let open = ([textIndex].compactMap { $0 } + toolBlocks.values + searchBlocks.values).sorted()
-        for blockIndex in open { events.append(OpenAIStreamTranslator.event(["type": "content_block_stop", "index": .number(Double(blockIndex))])) }
-        let stop: String
-        if refused || stopReason == "refusal" { stop = "refusal" }
-        else if stopReason == "max_tokens" { stop = "max_tokens" }
-        else if !toolBlocks.isEmpty { stop = "tool_use" }
-        else { stop = "end_turn" }
-        events.append(OpenAIStreamTranslator.event(["type": "message_delta", "delta": ["stop_reason": .string(stop)]]))
-        events.append(OpenAIStreamTranslator.event(["type": "message_stop"]))
-        return events
+        let stop = TranslatedStop.reason(refused: refused || stopReason == "refusal", cutOff: stopReason == "max_tokens",
+                                         usedTools: !toolBlocks.isEmpty)
+        return TranslatedStop.closingEvents(started: started, model: "",
+                                            openBlocks: [textIndex].compactMap { $0 } + toolBlocks.values + searchBlocks.values,
+                                            stopReason: stop)
     }
 }
 

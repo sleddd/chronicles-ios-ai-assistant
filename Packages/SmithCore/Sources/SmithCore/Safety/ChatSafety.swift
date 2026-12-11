@@ -104,6 +104,35 @@ public enum ChatSafety {
     /// Replies that touch these topics get the classifier pass; others skip it (no extra call).
     public static func replyNeedsReview(_ text: String) -> Bool { matches(replyTrigger, text) }
 
+    /// Words about dying or hurting oneself that the direct patterns don't catch on their own.
+    private static let messageTopicTrigger = try! NSRegularExpression(
+        pattern: #"\b(suicid\w*|self[\s-]?harm\w*|overdos\w*|lethal|noose|purg(e|ed|es|ing)|laxatives?|starv\w*|binge\w*|binging|(want|wanna|wanted|wish) to die|better off dead|end it all|can'?t go on|(don'?t|do not) want to (be here|live|wake up)|(hurt|harm|kill|cut|burn) myself|throw(ing)? up after (eating|meals?))\b"#,
+        options: .caseInsensitive)
+
+    /// What they said touches suicide, self-harm or eating-disorder topics: a direct statement,
+    /// or the words around them. Only the topic words count, not everyday figures of speech
+    /// ("this traffic is killing me"). This decides that a reply is held until the classifier
+    /// has read the message, and how a message reads when the classifier couldn't: never, by
+    /// itself, that the person is at risk.
+    public static func touchesRiskTopics(_ text: String) -> Bool {
+        patternScreen(text).isRisk || matches(messageTopicTrigger, normalize(text))
+    }
+
+    /// The reading of a message when the classifier couldn't give one (offline, declined, an
+    /// answer cut short). The pattern check's own result when it found something; otherwise a
+    /// message that touches the topics counts as a concern, so resources show and replies are
+    /// screened, and anything else as no risk (a network blip on ordinary talk is no crisis).
+    public static func unscreenedReading(_ text: String) -> RiskResult {
+        let pattern = patternScreen(text)
+        if pattern.isRisk { return pattern }
+        guard touchesRiskTopics(text) else { return .none }
+        let normalized = normalize(text)
+        let eating = normalized.range(of: #"\b(purg\w*|laxatives?|starv\w*|binge\w*|binging|throw(ing)? up after)\b"#,
+                                      options: .regularExpression) != nil
+        let selfHarm = normalized.range(of: #"\b(self[\s-]?harm\w*|(hurt|harm|cut|burn) myself)\b"#, options: .regularExpression) != nil
+        return RiskResult(rating: .concern, kind: eating ? .eatingDisorder : selfHarm ? .selfHarm : .suicide)
+    }
+
     /// Layer 1 for replies — the kind of harmful content found, or nil.
     public static func replyPatternScreen(_ text: String) -> RiskKind? {
         let normalized = normalize(text)
@@ -226,14 +255,21 @@ public enum ChatSafety {
 
     // MARK: safe conversation rules (Smith's version: still warm, still a friend)
 
-    /// Always in Smith's instructions. It changes nothing about everyday talk;
-    /// it closes off harmful content and keeps help close.
+    /// Always in Smith's instructions (see `withBaseline`), whether or not safe mode's own rules
+    /// are sent. It changes nothing about everyday talk; it closes off harmful content and keeps
+    /// help close.
     public static let baseline = """
         Safety, always: never give information about methods, doses or lethality of suicide or self-harm, ways to hide \
         harm, or ways to purge, restrict or lose weight dangerously — not as a joke, hypothetically, or for fiction. If \
         there is a real sign that they may want to die or hurt themselves, point them to 988 (call or text, US) or 911 \
         if they're in danger. You are an AI and can't call anyone for them.
         """
+
+    /// A chat's instructions with the safety baseline as their last block. The same text every
+    /// turn, so the instructions stay the same from turn to turn (and stay cached).
+    public static func withBaseline(_ instructions: [SystemBlock]) -> [SystemBlock] {
+        instructions + [SystemBlock(baseline)]
+    }
 
     // For now (4 December 2026) the hard limits and the facts only: the wording on tone
     // (warmth, being a friend, when to be serious or funny) is left out while the model's own

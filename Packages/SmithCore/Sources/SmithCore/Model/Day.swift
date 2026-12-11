@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// A calendar day as "yyyy-MM-dd", the form Chronicles uses. Strings compare in date order.
 public enum Day {
@@ -40,6 +41,9 @@ public enum Day {
         return String(format: "%04d-%02d-%02d", components.year!, components.month!, components.day!)
     }
 
+    /// How many characters a day key has ("yyyy-MM-dd").
+    public static let keyLength = 10
+
     /// Today (or `date`) in the given time zone.
     public static func key(for date: Date = Date(), in timeZone: TimeZone = .current) -> String {
         var calendar = Calendar(identifier: .gregorian)
@@ -47,6 +51,39 @@ public enum Day {
         let components = calendar.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", components.year!, components.month!, components.day!)
     }
+
+    /// The local calendar day of an ISO 8601 timestamp ("2026-12-10T05:00:00.000Z" is
+    /// "2026-12-09" in Los Angeles). A bare "yyyy-MM-dd" is already a day and is kept as is.
+    /// nil when the text is neither.
+    public static func localDay(fromISO timestamp: String, in timeZone: TimeZone = .current) -> String? {
+        if isReal(timestamp) { return timestamp }
+        guard let moment = parseTimestamp(timestamp) else { return nil }
+        return key(for: moment, in: timeZone)
+    }
+
+    /// The moment an ISO 8601 timestamp names, with or without fractional seconds.
+    static func moment(fromISO timestamp: String) -> Date? {
+        isoWithFractionalSeconds.date(from: timestamp) ?? isoWholeSeconds.date(from: timestamp)
+    }
+
+    private static func parseTimestamp(_ timestamp: String) -> Date? { moment(fromISO: timestamp) }
+
+    // Made once and shared: ISO8601DateFormatter is documented thread-safe (hence the
+    // nonisolated(unsafe): the type is not marked Sendable), and these are never changed
+    // after they are set up (making one costs far more than reading with it).
+    nonisolated(unsafe) private static let isoWithFractionalSeconds: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+    nonisolated(unsafe) private static let isoWholeSeconds: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter
+    }()
+
+    /// A full ISO 8601 timestamp in UTC ("2026-12-10T05:00:00Z"), for what the model reads.
+    static func isoString(_ moment: Date) -> String { isoWholeSeconds.string(from: moment) }
 
     public static func addDays(_ day: String, _ count: Int) -> String {
         guard let startDate = date(day), let movedDate = utc.date(byAdding: .day, value: count, to: startDate) else { return day }
@@ -106,6 +143,44 @@ public enum Day {
             guard let parsedDate = date(day) else { return day }
             return weekdayFormat.string(from: parsedDate)
         default: return short(day)
+        }
+    }
+}
+
+/// Weekdays as Chronicles numbers them: 0 = Sunday … 6 = Saturday.
+public enum Weekdays {
+    public static let range = 0...6
+
+    /// Only real weekdays, each once, in order: a number from outside (9, -1) is never kept,
+    /// so nothing indexes past a list of seven names.
+    public static func valid(_ days: [Int]) -> [Int] { Array(Set(days.filter(range.contains))).sorted() }
+
+    /// The weekdays in an entry field (numbers, or numbers written as text).
+    static func parse(_ field: JSONValue?) -> [Int] {
+        valid((field?.array ?? []).compactMap { dayValue in dayValue.int ?? dayValue.string.flatMap { Int($0) } })
+    }
+
+    /// Whether `day` falls on one of `days`; no days at all means every day.
+    public static func includes(_ days: [Int], _ day: String) -> Bool {
+        days.isEmpty || days.contains(Day.weekday(day) - 1)
+    }
+}
+
+/// Date formatters made once for each pattern, locale and time zone, and shared. A formatter
+/// is only read from once made (never changed), which is safe from any thread.
+enum SharedDateFormatters {
+    private static let made = Mutex<[String: DateFormatter]>([:])
+
+    static func formatter(_ pattern: String, locale: String, timeZone: TimeZone) -> DateFormatter {
+        let key = "\(pattern)|\(locale)|\(timeZone.identifier)"
+        return made.withLock { formatters in
+            if let existing = formatters[key] { return existing }
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: locale)
+            formatter.timeZone = timeZone
+            formatter.dateFormat = pattern
+            formatters[key] = formatter
+            return formatter
         }
     }
 }

@@ -12,7 +12,7 @@ struct RootView: View {
             else if app.safety.needsConsent { ConsentView() }
             else { AppShell() }
         }
-            .onOpenURL { app.openURL($0) }
+            .onOpenURL { openedURL in app.openURL(openedURL) }
             // The accent chosen in Chronicles, everywhere Smith's accent shows (kept from the last
             // read, so it shows from the start, even while locked)
             .onChange(of: app.store.settings.chroniclesAccent, initial: true) { _, accent in AccentPalette.shared.saved = accent }
@@ -46,7 +46,6 @@ struct RootView: View {
                 app.syncDoseNotifications()
             }
             .task { await app.becameActive() }
-            .onReceive(NotificationCenter.default.publisher(for: .smithTalk)) { _ in app.listenOnce() }
             .preferredColorScheme(.dark)
     }
 }

@@ -265,6 +265,8 @@ public struct ConverseStreamTranslator {
     private var stopReason: String?
     private var usedTools = false
     public private(set) var finished = false
+    /// Bedrock said the answer is finished (`messageStop`). A stream that ends without it was cut short.
+    public private(set) var reachedEnd = false
 
     public init(model: String) { self.model = model }
 
@@ -311,6 +313,7 @@ public struct ConverseStreamTranslator {
             }
         case "messageStop":
             stopReason = payload["stopReason"]?.string
+            reachedEnd = true
         default:
             break
         }
@@ -321,21 +324,11 @@ public struct ConverseStreamTranslator {
     public mutating func finish() -> [SSEEvent] {
         guard !finished else { return [] }
         finished = true
-        var events: [SSEEvent] = []
-        if !started { events.append(event(["type": "message_start", "message": ["model": .string(model)]])) }
-        for blockIndex in open.sorted() { events.append(event(["type": "content_block_stop", "index": .number(Double(blockIndex))])) }
+        let stop = TranslatedStop.reason(refused: stopReason == "guardrail_intervened" || stopReason == "content_filtered",
+                                         cutOff: stopReason == "max_tokens" || stopReason == "model_context_window_exceeded",
+                                         usedTools: usedTools || stopReason == "tool_use")
+        let events = TranslatedStop.closingEvents(started: started, model: model, openBlocks: Array(open), stopReason: stop)
         open = []
-        let stop: String
-        switch stopReason {
-        case "guardrail_intervened", "content_filtered": stop = "refusal"
-        // Cut off by the length limit, perhaps half-way through a tool call: never "tool_use",
-        // so a call whose input never finished arriving is not run
-        case "max_tokens", "model_context_window_exceeded": stop = "max_tokens"
-        case _ where usedTools || stopReason == "tool_use": stop = "tool_use"
-        default: stop = "end_turn"
-        }
-        events.append(event(["type": "message_delta", "delta": ["stop_reason": .string(stop)]]))
-        events.append(event(["type": "message_stop"]))
         return events
     }
 
@@ -391,13 +384,15 @@ public struct BedrockTransport: ClaudeTransport {
                 if bedrockCredentials.hasAccessKeys { SigV4.sign(&urlRequest, body: body, credentials: bedrockCredentials, service: "bedrock") }
                 else { urlRequest.setValue("Bearer \(bedrockCredentials.apiKey)", forHTTPHeaderField: "authorization") }
                 return urlRequest
-            }) { status, _, raw, retries in
-                // Busy or throttled: a little longer each time, twice at most
-                if status == 429 || (500...504).contains(status), retries < HTTPRetry.maxRetries {
-                    return .retry(after: Double(retries + 1) * 2)
+            }) { status, http, raw, retries in
+                // Busy or throttled: as long as asked, or a little longer each time, twice at most.
+                // Bedrock throttles with a 429 that names no wait (not a spending limit)
+                if let wait = HTTPRetry.politeWait(status: status, response: http, retries: retries, throttlingWithoutRetryAfter: true) {
+                    return .retry(after: wait)
                 }
                 let json = try? JSONValue.parse(raw)
                 let message = json?["message"]?.string ?? json?["Message"]?.string ?? String(decoding: raw, as: UTF8.self)
+                if status == 400, ContextLimit.isTooLong(message) { return .fail(ClaudeError.conversationTooLong) }
                 return .fail(ClaudeError.api(Self.explain(status: status, message: message)))
             }
 
@@ -415,13 +410,15 @@ public struct BedrockTransport: ClaudeTransport {
                 }
                 emitter.send(translator.translate(frame.headers[":event-type"] ?? "", payload))
             }
+            // Ended without messageStop: the connection dropped part-way
+            guard translator.reachedEnd else { throw ClaudeError.cutShort }
             emitter.send(translator.finish())
         }
     }
 
     /// Bedrock's answer, in words that say what to do.
     static func explain(status: Int, message: String) -> String {
-        let detail = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        let detail = safeDetail(message)
         let lower = detail.lowercased()
         if lower.contains("on-demand throughput") || lower.contains("inference profile") {
             return "This Bedrock model needs a cross-region inference profile. Choose the cross-region entry for it in Chronicles' AI settings."
@@ -438,6 +435,19 @@ public struct BedrockTransport: ClaudeTransport {
         if status == 404 { return "Amazon Bedrock couldn't find this model in this region." + (detail.isEmpty ? "" : " (\(detail))") }
         if status == 429 || lower.contains("throttl") { return "Amazon Bedrock is busy right now. Try again in a moment." }
         return "Amazon Bedrock" + (status > 0 ? " error \(status)" : "") + (detail.isEmpty ? "." : ": \(detail)")
+    }
+
+    /// AWS's own message without what must never be shown or logged: a signature error goes on
+    /// to spell out the canonical request and the string to sign (with the session token among
+    /// the signed headers), so everything from there on is cut, and any session token left is removed.
+    static func safeDetail(_ message: String) -> String {
+        var detail = message
+        for marker in ["the canonical string", "string-to-sign", "string to sign"] {
+            if let markerRange = detail.range(of: marker, options: .caseInsensitive) { detail = String(detail[..<markerRange.lowerBound]) }
+        }
+        detail = detail.replacingOccurrences(of: #"(?i)x-amz-security-token\s*[:=]\s*\S+"#, with: "x-amz-security-token: [removed]",
+                                             options: .regularExpression)
+        return detail.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 

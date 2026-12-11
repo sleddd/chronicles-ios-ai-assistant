@@ -16,7 +16,7 @@ final class WeatherService: NSObject, CLLocationManagerDelegate {
         let waiting = waiters
         waiters = []
         locationRound += 1
-        waiting.forEach { $0.resume(returning: foundLocation) }
+        for continuation in waiting { continuation.resume(returning: foundLocation) }
     }
 
     override init() {
@@ -30,20 +30,32 @@ final class WeatherService: NSObject, CLLocationManagerDelegate {
     /// Where `report` is for ("Portland", "This device’s location"): set with it, never ahead of it.
     private(set) var placeName: String?
     private(set) var problem: String?
-    /// Which place `report` is for.
+    /// Which place, and which unit (°F or °C), `report` is for.
     private var lastKey: String?
 
     /// A report this old is no longer offered as the weather when a newer one can't be had.
     private static let tooOld: TimeInterval = 3 * 3600
+    /// A location fix younger than this is used as it is.
+    private static let locationFreshFor: TimeInterval = 3600
+    /// An unanswered location request (a permission prompt left open) is given up after this.
+    private static let locationTimeout = Duration.seconds(10)
     /// Older than this, a report is given with the time it is from.
     private static let current: TimeInterval = 30 * 60
+    /// A report newer than this is used again rather than fetched afresh.
+    private static let reuseWithin: TimeInterval = 15 * 60
+    /// The key UserDefaults holds the °F choice under (for the weather tool, off the settings).
+    static let fahrenheitDefaultsKey = "fahrenheit"
 
-    private var key: String { placeProvider().map { place in "\(place.latitude),\(place.longitude)" } ?? "device" }
+    /// The place and the unit: a report in °C is never given once °F is chosen, or the other way.
+    private func cacheKey(fahrenheit: Bool) -> String {
+        let place = placeProvider().map { place in "\(place.latitude),\(place.longitude)" } ?? "device"
+        return place + (fahrenheit ? "|F" : "|C")
+    }
 
     func refresh(fahrenheit: Bool, force: Bool = false) async {
         let place = placeProvider()
-        let key = self.key
-        if !force, key == lastKey, let lastFetch, Date().timeIntervalSince(lastFetch) < 900, report != nil { return }
+        let key = cacheKey(fahrenheit: fahrenheit)
+        if !force, key == lastKey, let lastFetch, Date().timeIntervalSince(lastFetch) < Self.reuseWithin, report != nil { return }
         let latitude: Double, longitude: Double, name: String
         if let place {
             latitude = place.latitude; longitude = place.longitude; name = place.name
@@ -65,14 +77,14 @@ final class WeatherService: NSObject, CLLocationManagerDelegate {
     /// dropped: it must not be given as this place's weather now.
     private func failed(for key: String, _ why: String) {
         problem = why
-        let stale = lastFetch.map { Date().timeIntervalSince($0) > Self.tooOld } ?? true
+        let stale = lastFetch.map { fetchedAt in Date().timeIntervalSince(fetchedAt) > Self.tooOld } ?? true
         if key != lastKey || stale { report = nil; placeName = nil; lastFetch = nil; lastKey = nil }
     }
 
     func fetchLine() async throws -> String {
-        let fahrenheit = UserDefaults.standard.bool(forKey: "fahrenheit")
+        let fahrenheit = UserDefaults.standard.bool(forKey: Self.fahrenheitDefaultsKey)
         await refresh(fahrenheit: fahrenheit)
-        guard let report, let lastFetch, lastKey == key else { return problem ?? "Weather isn't available right now." }
+        guard let report, let lastFetch, lastKey == cacheKey(fahrenheit: fahrenheit) else { return problem ?? "Weather isn't available right now." }
         let place = placeName ?? "your place"
         // The latest try failed and this is from a while ago: said so, with its time
         if problem != nil, Date().timeIntervalSince(lastFetch) > Self.current {
@@ -83,7 +95,7 @@ final class WeatherService: NSObject, CLLocationManagerDelegate {
     }
 
     private func location() async -> CLLocation? {
-        if let lastKnown = manager.location, Date().timeIntervalSince(lastKnown.timestamp) < 3600 { return lastKnown }
+        if let lastKnown = manager.location, Date().timeIntervalSince(lastKnown.timestamp) < Self.locationFreshFor { return lastKnown }
         switch manager.authorizationStatus {
         case .notDetermined:
             manager.requestWhenInUseAuthorization()
@@ -96,10 +108,10 @@ final class WeatherService: NSObject, CLLocationManagerDelegate {
             guard waiters.count == 1 else { return }
             manager.requestLocation()
             // An unanswered permission prompt sends nothing back: don't wait on it for ever
-            let round = locationRound
+            let requestRound = locationRound
             Task { [weak self] in
-                try? await Task.sleep(for: .seconds(10))
-                guard let self, self.locationRound == round else { return }
+                try? await Task.sleep(for: Self.locationTimeout)
+                guard let self, self.locationRound == requestRound else { return }
                 self.finishLocation(self.manager.location)
             }
         }

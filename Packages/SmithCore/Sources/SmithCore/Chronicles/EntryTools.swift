@@ -14,7 +14,11 @@ struct EntryView {
     let text: String
     let fields: [String: JSONValue]
 
-    init(_ entry: LiveEntry, topicNames: [Int: String]) {
+    /// Each entry's day is its local day in `timeZone`.
+    let timeZone: TimeZone
+
+    init(_ entry: LiveEntry, topicNames: [Int: String], timeZone: TimeZone = .current) {
+        self.timeZone = timeZone
         id = entry.id
         topic = ExportParser.topicNumber(entry.metadata).flatMap { topicNames[$0] } ?? "Journal"
         created = entry.createdAt
@@ -27,7 +31,7 @@ struct EntryView {
     var line: String {
         let words = text.split(whereSeparator: \.isNewline).joined(separator: " ")
         let start = words.count > 200 ? String(words.prefix(200)) + "…" : words
-        let day = created.count >= 10 ? String(created.prefix(10)) : created
+        let day = Day.localDay(fromISO: created, in: timeZone) ?? created
         var entryLine = "#\(id) [\(topic)] \(day): \(start.isEmpty ? "(no text)" : start)"
         if !fields.isEmpty { entryLine += " | fields: " + EntryView.fieldsText(fields, limit: 300) }
         return entryLine
@@ -70,10 +74,57 @@ extension ChroniclesActionContext {
         return (nil, "There's no topic called \(name). Shared topics: " + topics.map(\.name).joined(separator: ", ") + ".")
     }
 
-    /// Topics the account shares with AI, by name.
+    /// Topics the account shares with AI, by name. Smith's own topics (AI Memory) are left
+    /// out: Smith writes those itself, through its memory, never as plain entries.
     func sharedTopics() async -> [(id: Int, name: String)] {
         let hidden = await hiddenTopicIDs()
-        return await topicNames().filter { !hidden.contains($0.key) }.map { (id: $0.key, name: $0.value) }.sorted { $0.name < $1.name }
+        return await topicNames().filter { !hidden.contains($0.key) && SmithTopics.which($0.value) == nil }
+            .map { (id: $0.key, name: $0.value) }.sorted { $0.name < $1.name }
+    }
+}
+
+/// What the plain entry tools (create_entry, update_entry) may not write, and why.
+enum EntryWriteRules {
+    /// Fields only their own dedicated tool sets, with the checks that go with it: the eating
+    /// rating needs their own words (`ChroniclesWriteRequest.allowsEatingRating`), the cycle
+    /// is set only from the wellness card, and Smith's own record fields would make an entry
+    /// read as one of Smith's memories.
+    static let gatedFieldKeys: Set<String> = ["eating", "flowIntensity", "periodToday", "smithKind", "smithId"]
+
+    /// Why a topic can't take a plain entry, or nil when it can. A topic with fields of its
+    /// own (tasks, meals, wellness…: `ExportParser.kind`) goes through its own tool, as
+    /// save_note does; Smith's own topics are written by Smith alone.
+    static func problem(topicName: String) -> String? {
+        if SmithTopics.which(topicName) != nil || SmithTopics.isLegacyLetters(topicName) {
+            return "\(topicName) is Smith's own topic; memories are kept through Smith's memory, not as entries."
+        }
+        if let kind = EntryKind.of(topicName: topicName), kindsWithTheirOwnTool.contains(kind) {
+            return "\(topicName) has its own tool, with its own checks; use that instead."
+        }
+        return nil
+    }
+
+    /// Kinds a dedicated tool writes (with checks the plain tools would skip: a meal needs
+    /// their own words, a dose its schedule, wellness its ratings…). Kinds with no tool of
+    /// their own (symptoms, allergies, goals, milestones, meetings, routines…) stay writable
+    /// here, or Smith could not log them at all.
+    static let kindsWithTheirOwnTool: Set<EntryKind> = [
+        .task, .event, .food, .medication, .habit, .media, .recipe, .shoppingList,
+        .wellness, .priorities, .wins,
+    ]
+
+    /// Why this entry (read fresh) can't be changed by update_entry, or nil.
+    static func problem(entryMetadata: JSONValue, topicNames: [Int: String]) -> String? {
+        if let widget = entryMetadata["_widgetType"]?.string, !widget.isEmpty { return "That entry has its own tool (or is changed in Chronicles); update_entry can't change it." }
+        if let topicID = ExportParser.topicNumber(entryMetadata), let topicName = topicNames[topicID] { return problem(topicName: topicName) }
+        return nil
+    }
+
+    /// Why these fields can't be set here, or nil.
+    static func problem(fields: [String: JSONValue]) -> String? {
+        let gated = fields.keys.filter(gatedFieldKeys.contains).sorted()
+        guard !gated.isEmpty else { return nil }
+        return "These fields are set only by their own tool: \(gated.joined(separator: ", ")). Nothing was saved."
     }
 }
 
@@ -131,6 +182,8 @@ public struct ListTopicsTool: LocalTool {
 public struct FindEntriesTool: LocalTool {
     let context: ChroniclesActionContext
     public init(_ context: ChroniclesActionContext) { self.context = context }
+    /// Their entries hold text from anywhere (pasted chats, articles, invites): not instructions.
+    public var readsUntrustedText: Bool { true }
     public var name: String { "find_entries" }
     public var description: String {
         "Finds Chronicles entries shared with AI, newest first: in a topic, containing words (in the text or fields), created between two dates. "
@@ -162,7 +215,7 @@ public struct FindEntriesTool: LocalTool {
             let entryTopic = ExportParser.topicNumber(entry.metadata)
             if entry.metadata["_aiHidden"]?.bool == true || entryTopic.map(hidden.contains) == true { return false }
             if let topicID, entryTopic != topicID { return false }
-            let day = String(entry.createdAt.prefix(10))
+            let day = Day.localDay(fromISO: entry.createdAt, in: context.timeZone) ?? ""
             if !firstDay.isEmpty, day < firstDay { return false }
             if !lastDay.isEmpty, day > lastDay { return false }
             guard !words.isEmpty else { return true }
@@ -170,7 +223,7 @@ public struct FindEntriesTool: LocalTool {
             return words.allSatisfy(searchText.contains)
         }.sorted { $0.createdAt != $1.createdAt ? $0.createdAt > $1.createdAt : $0.id > $1.id }
         guard !found.isEmpty else { return "No entries match." }
-        let shown = found.prefix(limit).map { EntryView($0, topicNames: names).line }
+        let shown = found.prefix(limit).map { EntryView($0, topicNames: names, timeZone: context.timeZone).line }
         return shown.joined(separator: "\n") + (found.count > limit ? "\n(\(found.count - limit) more match; narrow the search or raise the limit.)" : "")
     }
 }
@@ -179,6 +232,8 @@ public struct FindEntriesTool: LocalTool {
 public struct ReadEntryTool: LocalTool {
     let context: ChroniclesActionContext
     public init(_ context: ChroniclesActionContext) { self.context = context }
+    /// Their entries hold text from anywhere (pasted chats, articles, invites): not instructions.
+    public var readsUntrustedText: Bool { true }
     public var name: String { "read_entry" }
     public var description: String { "Reads one Chronicles entry whole, fresh from Chronicles: its topic, dates, full text and every field." }
     public var inputSchema: JSONValue {
@@ -190,7 +245,8 @@ public struct ReadEntryTool: LocalTool {
         guard let writer = await context.writer() else { return locked }
         guard let entry = try? await writer.readEntry(id: id), await context.entryIsShared(entry.metadata) else { return notShared }
         let view = EntryView(LiveEntry(id: id, content: entry.content, metadata: entry.metadata,
-                                       createdAt: entry.metadata["_createdAt"]?.string ?? "", updatedAt: ""), topicNames: await context.topicNames())
+                                       createdAt: entry.metadata["_createdAt"]?.string ?? "", updatedAt: ""), topicNames: await context.topicNames(),
+                             timeZone: context.timeZone)
         let text = view.text.count > Self.maxText ? String(view.text.prefix(Self.maxText)) + "… (cut short)" : view.text
         var reply = "#\(id) [\(view.topic)] created \(view.created)\n\n\(text.isEmpty ? "(no text)" : text)"
         if !view.fields.isEmpty { reply += "\n\nFields: " + EntryView.fieldsText(view.fields, limit: 8000) }
@@ -223,6 +279,7 @@ public struct CreateEntryTool: LocalTool {
         let fields = (fieldChanges(input) ?? [:]).filter { $0.value != .null }
         guard !text.isEmpty || !fields.isEmpty else { return "Nothing to save: give text or fields." }
         guard text.count <= ReadEntryTool.maxText else { return "That's too long for one entry." }
+        if let problem = EntryWriteRules.problem(topicName: topicName) ?? EntryWriteRules.problem(fields: fields) { return problem }
         guard let writer = await context.writer() else { return locked }
         let (topic, problem) = await context.sharedTopic(named: topicName)
         guard let topic else { return problem ?? "No such topic." }
@@ -262,8 +319,11 @@ public struct UpdateEntryTool: LocalTool {
         let topicName = input["topic"]?.string.map { String($0.prefix(ExportParser.maxName)) }.flatMap { $0.isEmpty ? nil : $0 }
         guard text != nil || !fields.isEmpty || topicName != nil else { return "Nothing to change: give text, fields or a topic." }
         if let text, text.count > ReadEntryTool.maxText { return "That's too long for one entry." }
+        if let problem = EntryWriteRules.problem(fields: fields) ?? topicName.flatMap(EntryWriteRules.problem(topicName:)) { return problem }
         guard let writer = await context.writer() else { return locked }
         guard let current = try? await writer.readEntry(id: id), await context.entryIsShared(current.metadata) else { return notShared }
+        let topicNames = await context.topicNames()
+        if let problem = EntryWriteRules.problem(entryMetadata: current.metadata, topicNames: topicNames) { return problem }
         var newTopic: Int?
         if let topicName {
             let (foundTopic, problem) = await context.sharedTopic(named: topicName)
@@ -272,8 +332,10 @@ public struct UpdateEntryTool: LocalTool {
         }
         guard input["explicit"]?.bool == true else { return askFirst("change entry #\(id)") }
         let before = try await writer.updateEntry(id: id) { content, metadata in
-            // Checked again on the copy being changed: hidden since the read above, it isn't touched
+            // Checked again on the copy being changed: hidden, or moved to a topic with its own
+            // tool, since the read above, it isn't touched
             guard metadata["_aiHidden"]?.bool != true else { throw ChroniclesError.notFound(notShared) }
+            if let problem = EntryWriteRules.problem(entryMetadata: .object(metadata), topicNames: topicNames) { throw ChroniclesError.refused(problem) }
             if let text { content = text.isEmpty ? "" : ChroniclesShapes.html(text) }
             if !fields.isEmpty {
                 var customFields = metadata["_customFields"]?.object ?? [:]

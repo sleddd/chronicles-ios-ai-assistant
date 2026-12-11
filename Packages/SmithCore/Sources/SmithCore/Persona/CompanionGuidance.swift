@@ -52,18 +52,19 @@ public enum CompanionGuidance {
 
     /// The conversation section and overlays, each one system-prompt section, as the research ran them.
     public static func researched(_ profile: Profile, companion: String, user: String?) -> [String] {
-        [SmithContext.participation] + overlayNames(profile).map { overlay($0, companion: companion, user: user)! }
+        // Every name `overlayNames` gives is one `overlay` knows; one that isn't is left out, never a crash
+        [SmithContext.participation] + overlayNames(profile).compactMap { overlayName in overlay(overlayName, companion: companion, user: user) }
     }
 
     /// The integration candidate: the revised conversation section, then the same overlays, with the
     /// two correction texts made one and Luna's examples blended with the user's.
     /// No conversation examples (2026-12-09): the persona card's own are the only ones sent.
     public static func candidate(_ profile: Profile, companion: String, user: String?) -> [String] {
-        [named(conversation, companion: companion, user: user)] + overlayNames(profile).filter { !$0.hasPrefix("examples") }.map { name in
-            switch name {
+        [named(conversation, companion: companion, user: user)] + overlayNames(profile).filter { overlayName in !overlayName.hasPrefix("examples") }.compactMap { overlayName in
+            switch overlayName {
             case "correction": correction
             case "examplesContinuity": named(examplesBlended, companion: companion, user: user)
-            default: overlay(name, companion: companion, user: user)!
+            default: overlay(overlayName, companion: companion, user: user)
             }
         }
     }

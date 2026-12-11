@@ -27,6 +27,9 @@ struct HealthScreen: View {
     @State private var tab = Tab.meals
     @State private var entries: [LiveEntry] = []
     @State private var topicNames: [Int: String] = [:]
+    /// What the entries say, read once each time they are loaded rather than on every redraw
+    /// (each letter typed in a search would read them all again).
+    @State private var records = HealthRecords()
     @State private var editing: JournalScreen.EditedEntry?
     @State private var mealDay = Day.key()
     @State private var mealWindow = 30
@@ -54,9 +57,9 @@ struct HealthScreen: View {
                     case .meals: meals
                     case .exercise: exercise
                     case .symptoms: symptoms
-                    case .medList: listed(HealthLibrary.medications(entries, topics: topicNames), kind: .medication, adds: "New medication", empty: "No medications yet.")
+                    case .medList: listed(records.medications, kind: .medication, adds: "New medication", empty: "No medications yet.")
                     case .medHistory: medHistory
-                    case .allergies: listed(HealthLibrary.allergies(entries, topics: topicNames), kind: .allergy, adds: "New allergy", empty: "No allergies yet.")
+                    case .allergies: listed(records.allergies, kind: .allergy, adds: "New allergy", empty: "No allergies yet.")
                     case .reports: reports
                     }
                 }
@@ -68,9 +71,10 @@ struct HealthScreen: View {
         .task(id: app.chronicles.lastSync) {
             let journal = await app.chronicles.journal()
             entries = journal.entries; topicNames = journal.topics
+            records = HealthRecords(entries: journal.entries, topics: journal.topics)
         }
         .onChange(of: tab) { search = ""; openedRow = nil }
-        .sheet(item: $editing) { edited in EntryEditorView(editing: edited.entry).environment(app) }
+        .sheet(item: $editing) { edited in EntryEditorView(editing: edited.entry).smithSheet().environment(app) }
     }
 
     private var today: String { Day.key() }
@@ -119,7 +123,7 @@ struct HealthScreen: View {
     // MARK: meals
 
     @ViewBuilder private var meals: some View {
-        let rows = HealthLibrary.foodRows(entries, topics: topicNames)
+        let rows = records.foodRows
         let dayRows = rows.filter { $0.day == mealDay }
         let totals = HealthLibrary.totals(dayRows)
         let navigator = DayNavigator(label: mealDay == today ? "Today" : Self.monthDay(mealDay), canGoForward: mealDay < today,
@@ -293,7 +297,7 @@ struct HealthScreen: View {
     @ViewBuilder private var exerciseHistory: some View {
         periodControls("Search exercise")
         let range = period.range(today: today)
-        let rows = HealthLibrary.exerciseHistory(HealthLibrary.exerciseSessions(entries, topics: topicNames), from: range.start, to: range.end, search: search)
+        let rows = HealthLibrary.exerciseHistory(records.exerciseSessions, from: range.start, to: range.end, search: search)
         summary([("\(rows.map(\.sessions).reduce(0, +))", "sessions"), ("\(rows.count)", "exercises"), (HealthLibrary.duration(rows.map(\.minutes).reduce(0, +)), "")], range: range)
         if rows.isEmpty {
             Text(verbatim: search.isEmpty ? "No exercise logged in this period." : "No exercise matches that search.").font(Theme.openSans(16)).foregroundStyle(Theme.planSecondary).chroniclesCard()
@@ -320,7 +324,7 @@ struct HealthScreen: View {
 
     @ViewBuilder private var symptoms: some View {
         let range = period.range(today: today)
-        let rows = HealthLibrary.symptomHistory(HealthLibrary.symptomEvents(entries, topics: topicNames), from: range.start, to: range.end, search: search)
+        let rows = HealthLibrary.symptomHistory(records.symptomEvents, from: range.start, to: range.end, search: search)
         sectionHeader("Symptoms", button: "Log symptom", action: { add(.symptom) },
                       print: { Printer.print(html: HealthPrint.symptoms(rows, rangeLabel: Self.rangeLabel(range)), title: "Symptoms") })
         if !hasTopic(.symptom) { missingTopic("Symptom") }
@@ -388,7 +392,7 @@ struct HealthScreen: View {
         sectionTitle("Med history").padding(.top, 14)
         periodControls("Search medications")
         let range = period.range(today: today)
-        let all = HealthLibrary.medicationHistory(app.store.snapshot?.doseLogs ?? [], medications: HealthLibrary.medications(entries, topics: topicNames),
+        let all = HealthLibrary.medicationHistory(app.store.snapshot?.doseLogs ?? [], medications: records.medications,
                                                   all: entries, from: range.start, to: range.end)
         let words = search.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
         let rows = all.filter { row in words.allSatisfy("\(row.name) \(row.dosage)".lowercased().contains) }
@@ -429,9 +433,9 @@ struct HealthScreen: View {
 
     @ViewBuilder private var reports: some View {
         let start = Day.addDays(today, -(reportWindow.rawValue - 1))
-        let checkIns = HealthLibrary.checkIns(entries)
-        let events = HealthLibrary.symptomEvents(entries, topics: topicNames)
-        let sessions = HealthLibrary.exerciseSessions(entries, topics: topicNames)
+        let checkIns = records.checkIns
+        let events = records.symptomEvents
+        let sessions = records.exerciseSessions
         let report = HealthLibrary.report(checkIns: checkIns, symptoms: events, sessions: sessions, from: start, to: today, today: today)
         HStack(spacing: 12) {
             sectionTitle("Reports")
@@ -449,7 +453,7 @@ struct HealthScreen: View {
             Text(verbatim: "Nothing logged in this period yet. Wellness check-ins, symptoms, meals and exercise show up here as you log them.")
                 .font(Theme.openSans(16)).foregroundStyle(Theme.planSecondary).fixedSize(horizontal: false, vertical: true).chroniclesCard()
         } else {
-            (Text("Logged ") + Text(verbatim: "\(report.loggedDays) of \(report.periodDays)").bold() + Text(" days. Days with nothing logged aren't counted as symptom-free."))
+            Text("Logged \(Text(verbatim: "\(report.loggedDays) of \(report.periodDays)").bold()) days. Days with nothing logged aren't counted as symptom-free.")
                 .font(Theme.openSans(15)).foregroundStyle(Theme.planSecondary)
             let lines = HealthLibrary.tileLines(checkIns: checkIns, sessions: sessions, today: today)
             let windowCheckIns = checkIns.filter { $0.day >= start && $0.day <= today }
@@ -638,5 +642,26 @@ struct HealthScreen: View {
     /// "Dec 1 – Dec 31, 2026"
     static func rangeLabel(_ range: (start: String, end: String)) -> String {
         "\(date(range.start).formatted(.dateTime.month(.abbreviated).day())) – \(date(range.end).formatted(.dateTime.month(.abbreviated).day().year()))"
+    }
+}
+
+/// What the Health tab shows, read from the entries once each time they are loaded.
+private struct HealthRecords {
+    var foodRows: [HealthLibrary.FoodRow] = []
+    var medications: [HealthLibrary.Listed] = []
+    var allergies: [HealthLibrary.Listed] = []
+    var exerciseSessions: [HealthLibrary.ExerciseSession] = []
+    var symptomEvents: [HealthLibrary.SymptomEvent] = []
+    var checkIns: [HealthLibrary.CheckIn] = []
+
+    init() {}
+
+    init(entries: [LiveEntry], topics: [Int: String]) {
+        foodRows = HealthLibrary.foodRows(entries, topics: topics)
+        medications = HealthLibrary.medications(entries, topics: topics)
+        allergies = HealthLibrary.allergies(entries, topics: topics)
+        exerciseSessions = HealthLibrary.exerciseSessions(entries, topics: topics)
+        symptomEvents = HealthLibrary.symptomEvents(entries, topics: topics)
+        checkIns = HealthLibrary.checkIns(entries)
     }
 }

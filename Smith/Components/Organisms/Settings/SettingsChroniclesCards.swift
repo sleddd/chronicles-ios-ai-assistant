@@ -15,7 +15,7 @@ struct SettingsChroniclesCards: View {
             if let snapshot = store.snapshot {
                 Text("Data as of \(snapshot.exportedAt.formatted(date: .abbreviated, time: .shortened))").font(Theme.rounded(14))
             } else { Text("Nothing imported yet.").foregroundStyle(Theme.dim) }
-            Button("Import Chronicles export…") { app.page = .home; NotificationCenter.default.post(name: .smithImport, object: nil) }
+            Button("Import Chronicles export…") { app.navigate(to: .home); NotificationCenter.default.post(name: .smithImport, object: nil) }
                 .buttonStyle(.tap).foregroundStyle(Theme.planAccent)
             Caption("In Chronicles: Settings → Data → Export All, then import the file here or share it to \(name).", size: 10, color: Theme.faint)
         }
@@ -39,7 +39,7 @@ struct SettingsChroniclesCards: View {
         if chronicles.state == .notSetUp {
             Text("Connect \(settings.name) to your Chronicles account: your Chronicles password unlocks it, it reads your day live, and it can log meals, doses, habits, notes, tasks and bill payments for you.")
                 .font(Theme.rounded(13)).foregroundStyle(Theme.dim)
-            Button("Connect to Chronicles") { app.page = .home; chronicles.beginSetup() }.buttonStyle(.tap).foregroundStyle(Theme.planAccent)
+            Button("Connect to Chronicles") { app.navigate(to: .home); chronicles.beginSetup() }.buttonStyle(.tap).foregroundStyle(Theme.planAccent)
         } else {
             Text(settings.chroniclesEmail ?? "").font(Theme.rounded(14))
             Text(chronicles.isUnlocked ? "Unlocked\(chronicles.lastSync.map { " · synced \($0.formatted(date: .omitted, time: .shortened))" } ?? "")" : "Locked")
@@ -48,7 +48,7 @@ struct SettingsChroniclesCards: View {
             if chronicles.isUnlocked {
                 HStack(spacing: 18) {
                     Button(chronicles.syncing ? "Syncing…" : "Sync now") { Task { await chronicles.refresh() } }.disabled(chronicles.syncing)
-                    Button("Lock and sign out") { app.page = .home; chronicles.lock() }
+                    Button("Lock and sign out") { app.navigate(to: .home); chronicles.lock() }
                 }.buttonStyle(.tap).foregroundStyle(Theme.planAccent)
             }
             if ChroniclesConnection.quickUnlockAvailable {

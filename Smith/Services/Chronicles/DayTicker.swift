@@ -36,42 +36,47 @@ final class DayTicker {
     // MARK: change
 
     func setTask(_ task: PlanTask, done: Bool) {
-        save(\.tasks, task.id, to: done) { [chronicles] in await chronicles.setTask(task.id, done: done) }
+        save(\.tasks, kind: "task", task.id, to: done) { [chronicles] in await chronicles.setTask(task.id, done: done) }
     }
 
     func setPriority(_ priority: PriorityList.Item, done: Bool) {
-        save(\.priorities, priority.key, to: done) { [chronicles] in await chronicles.setPriority(priority, done: done) }
+        save(\.priorities, kind: "priority", priority.key, to: done) { [chronicles] in await chronicles.setPriority(priority, done: done) }
     }
 
     func setGot(_ item: ShoppingList.Item, onList listID: String, got: Bool) {
-        save(\.shopping, item.id, to: got) { [chronicles] in await chronicles.setShoppingItem(item.id, onList: listID, got: got) }
+        save(\.shopping, kind: "shopping", item.id, to: got) { [chronicles] in await chronicles.setShoppingItem(item.id, onList: listID, got: got) }
     }
 
     func setTaken(_ dose: DayOverview.Dose, taken: Bool) {
-        save(\.doses, Self.doseKey(dose), to: taken) { [chronicles] in
+        save(\.doses, kind: "dose", Self.doseKey(dose), to: taken) { [chronicles] in
             await chronicles.setDose(medicationID: dose.medicationID, time: dose.time, taken: taken)
         }
     }
 
     /// A routine session logged done in Chronicles, or taken back.
     func setExercise(_ slot: DayOverview.ExerciseSlot, done: Bool) {
-        save(\.exercise, slot.key, to: done) { [chronicles] in await chronicles.setExercise(slot, done: done) }
+        save(\.exercise, kind: "exercise", slot.key, to: done) { [chronicles] in await chronicles.setExercise(slot, done: done) }
     }
 
     /// Not done yet: one more check-in. Done: one fewer (so a tick can be taken back).
     func toggleHabit(_ habit: DayOverview.HabitToday) {
         let current = count(habit)
         let addsCheckIn = current < habit.target
-        save(\.habits, habit.id, to: max(0, current + (addsCheckIn ? 1 : -1))) { [chronicles] in
+        save(\.habits, kind: "habit", habit.id, to: max(0, current + (addsCheckIn ? 1 : -1))) { [chronicles] in
             await chronicles.setHabit(habit.id, add: addsCheckIn)
         }
     }
 
-    private func save<Value: Equatable>(_ ticks: ReferenceWritableKeyPath<DayTicker, PendingTicks<Value>>, _ key: String, to value: Value,
+    /// Shows the tick at once and saves it after. Ticks on the same box are saved one after
+    /// another, in the order they were made (`WriteQueue`): a quick tick and untick can't
+    /// reach Chronicles the other way round, or both start from the same copy.
+    private func save<Value: Equatable>(_ ticks: ReferenceWritableKeyPath<DayTicker, PendingTicks<Value>>, kind: String, _ key: String, to value: Value,
                                         write: @escaping @MainActor () async -> Bool) {
         let attempt = self[keyPath: ticks].set(key, to: value)
+        let queueKey = "tick:\(kind):\(key)"
         Task { [weak self] in
-            if !(await write()) { self?[keyPath: ticks].failed(key, attempt: attempt) }
+            let saved = await WriteQueue.shared.run(queueKey) { await write() }
+            if !saved { self?[keyPath: ticks].failed(key, attempt: attempt) }
         }
     }
 }

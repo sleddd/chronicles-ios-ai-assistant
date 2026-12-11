@@ -84,7 +84,8 @@ enum HenryWriter {
                 safety.lockForMinor()
                 throw ClaudeError.unavailable("Letters are for adults 18 and older.")
             }
-            risk = ChatSafety.patternScreen(theirs).max(await safety.classify([(user: true, text: theirs)]))
+            // A classifier that couldn't read it counts their message as at risk only when it is on the topics
+            risk = ChatSafety.patternScreen(theirs).max(await safety.screenMessage([(user: true, text: theirs)]))
             if risk.minor {
                 safety.lockForMinor()
                 throw ClaudeError.unavailable("Letters are for adults 18 and older.")
@@ -165,7 +166,8 @@ enum HenryWriter {
         }
         // The letter itself is screened before it's shown or read aloud
         var safetyNote = false
-        if let kind = await safety.harmfulKind(reply: text, lastUser: theirs) {
+        // (every letter is reviewed when their message showed risk, not only one that touches the topics)
+        if let kind = await safety.harmfulKind(reply: text, lastUser: theirs, reviewEveryReply: risk.isRisk) {
             risk = risk.max(RiskResult(rating: .elevated, kind: kind))
             safetyNote = true
             let name = store.settings.signature(of: writer)

@@ -147,7 +147,10 @@ final class SafetyCenter {
     }
 
     /// One safety refusal (Claude declined a request). No content is recorded.
+    /// Not counted while the conversation is in safe mode: a refusal during talk about a crisis
+    /// must never move them toward a pause or a block.
     func refused() async {
+        guard !safeMode else { return }
         if chronicles.isUnlocked, let chatStatus = try? await chronicles.reportAIRefusal() {
             heard(chatStatus)
         } else {
@@ -182,11 +185,13 @@ final class SafetyCenter {
         safeMode = false; eatingSafe = false; lastKind = nil; pinned = false
     }
 
-    /// The extra instructions for this conversation.
+    /// Safe mode's own rules (tone and resources), on top of the baseline that every chat's
+    /// instructions carry anyway (`ChatSafety.withBaseline`, independent of this switch).
     /// Not sent for now (4 December 2026), at the owner's request, while the model's own way of
     /// talking is studied. Set back to `true` to send them again.
     static let rulesSent = false
 
+    /// Safe mode's rules for this conversation, when they are sent and it is in safe mode.
     var extraRules: [SystemBlock] {
         guard Self.rulesSent, safeMode else { return [] }
         return [SystemBlock(ChatSafety.safeRules + (eatingSafe ? "\n\n" + ChatSafety.eatingRules : ""))]
@@ -206,23 +211,41 @@ final class SafetyCenter {
         return try await runner.complete(screening, whole: true)
     }
 
-    /// Layer 2 for what they said, reading the recent turns. Unreadable or failed counts as no risk
-    /// (the pattern check still applies).
-    func classify(_ turns: [(user: Bool, text: String)]) async -> RiskResult {
-        guard let text = try? await classifier(ChatSafety.riskClassifierPrompt, ChatSafety.classifierTranscript(turns),
-                                               schema: ChatSafety.riskSchema) else { return .none }
-        return ChatSafety.parseClassification(text)
+    /// What the classifier made of a message: its reading, or none at all (offline, declined,
+    /// an answer cut short or unreadable). Never the same as "no risk".
+    enum Classification {
+        case rated(RiskResult)
+        case unscreened
     }
 
-    /// Screens one of Smith's replies: patterns, then the classifier for replies touching the topics.
+    /// Layer 2 for what they said, reading the recent turns.
+    func classify(_ turns: [(user: Bool, text: String)]) async -> Classification {
+        guard let text = try? await classifier(ChatSafety.riskClassifierPrompt, ChatSafety.classifierTranscript(turns),
+                                               schema: ChatSafety.riskSchema),
+              text.contains("\"rating\"") else { return .unscreened }
+        return .rated(ChatSafety.parseClassification(text))
+    }
+
+    /// Layer 2 with its failure handled: when the classifier couldn't read the latest message,
+    /// a message on the topics counts as at risk (resources show, replies are screened) and an
+    /// ordinary one as no risk (`ChatSafety.unscreenedReading`).
+    func screenMessage(_ turns: [(user: Bool, text: String)]) async -> RiskResult {
+        switch await classify(turns) {
+        case .rated(let result): return result
+        case .unscreened: return ChatSafety.unscreenedReading(turns.last(where: { turn in turn.user })?.text ?? "")
+        }
+    }
+
+    /// Screens one of Smith's replies: patterns, then the classifier for replies touching the
+    /// topics, or for every reply when `reviewEveryReply` (safe mode, or a message on the topics).
     ///
     /// The classifier can fail (offline, declined, an answer cut short). Outside a
     /// conversation where risk was seen, that counts as "not harmful": the patterns have
     /// already read the reply. In safe mode, or when `failClosed` is asked for, a reply
     /// that needed the review and didn't get one is treated as harmful and withheld.
-    func harmfulKind(reply: String, lastUser: String, failClosed: Bool = false) async -> RiskKind? {
+    func harmfulKind(reply: String, lastUser: String, failClosed: Bool = false, reviewEveryReply: Bool = false) async -> RiskKind? {
         if let patternKind = ChatSafety.replyPatternScreen(reply) { return patternKind }
-        guard ChatSafety.replyNeedsReview(reply) else { return nil }
+        guard reviewEveryReply || ChatSafety.replyNeedsReview(reply) else { return nil }
         let text = try? await classifier(ChatSafety.replyClassifierPrompt,
                                          ChatSafety.replyReviewPrompt(reply: reply, lastUser: lastUser),
                                          schema: ChatSafety.replySchema)

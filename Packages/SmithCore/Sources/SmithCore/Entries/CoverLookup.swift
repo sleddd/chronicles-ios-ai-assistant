@@ -242,13 +242,35 @@ public enum CoverLookup {
 
     public struct NotAllowed: Error {}
 
+    /// The most a catalogue's answer is read to (a search or a summary is a few kilobytes).
+    static let maxJSONBytes = 5 * 1024 * 1024
+    /// The most a cover image is downloaded to before it is shrunk.
+    static let maxCoverBytes = 10 * 1024 * 1024
+
     static func json(_ url: URL?) async throws -> JSONValue {
         guard let url, isAllowed(url) else { throw NotAllowed() }
         var request = URLRequest(url: url)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        let (data, response) = try await session.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-        return try JSONValue.parse(data)
+        return try JSONValue.parse(try await download(request, limit: maxJSONBytes))
+    }
+
+    /// A body from an allowed host, at most `limit` bytes: the answer must be a 200, and a
+    /// redirect must still land on an allowed host (Open Library's covers go to archive.org).
+    /// Too large, said up front or found while reading: nothing is kept.
+    static func download(_ request: URLRequest, limit: Int) async throws -> Data {
+        let (bytes, response) = try await session.bytes(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200, response.url.map(isAllowed) ?? false else {
+            bytes.task.cancel()
+            throw URLError(.badServerResponse)
+        }
+        guard response.expectedContentLength <= Int64(limit) else { bytes.task.cancel(); throw URLError(.dataLengthExceedsMaximum) }
+        var body = Data()
+        if response.expectedContentLength > 0 { body.reserveCapacity(Int(response.expectedContentLength)) }
+        for try await byte in bytes {
+            guard body.count < limit else { bytes.task.cancel(); throw URLError(.dataLengthExceedsMaximum) }
+            body.append(byte)
+        }
+        return body
     }
 
     /// Candidates for a title, as the catalogue ranks them.
@@ -285,10 +307,7 @@ public enum CoverLookup {
     /// The cover as Chronicles keeps it: {dataUrl, source, width, height}, a JPEG at most 480 on its longest side.
     public static func fetchCover(_ candidate: Candidate) async throws -> JSONValue {
         guard isAllowed(candidate.imageURL) else { throw NotAllowed() }
-        let (data, response) = try await session.data(from: candidate.imageURL)
-        guard (response as? HTTPURLResponse)?.statusCode == 200,
-              // A redirect must still land on an allowed host (Open Library's go to archive.org)
-              response.url.map(isAllowed) ?? false else { throw URLError(.badServerResponse) }
+        let data = try await download(URLRequest(url: candidate.imageURL), limit: maxCoverBytes)
         guard let shrunk = shrink(data) else { throw URLError(.cannotDecodeContentData) }
         return ["dataUrl": .string("data:image/jpeg;base64,\(shrunk.jpeg.base64EncodedString())"), "source": .string(candidate.source),
                 "width": .number(Double(shrunk.width)), "height": .number(Double(shrunk.height))]

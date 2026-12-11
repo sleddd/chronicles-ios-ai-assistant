@@ -23,8 +23,7 @@ public struct RepeatRule: Codable, Equatable, Sendable {
         let everyRaw = customFields["repeatEvery"].flatMap { $0.double ?? $0.string.flatMap(Double.init) } ?? 1
         // Clamped as a Double first: Int(1e30) would stop the app
         let every = Int(max(1, min(99, everyRaw.isFinite ? everyRaw : 1)))
-        let days = Array(Set((customFields["repeatDays"]?.array ?? []).compactMap { $0.int ?? $0.string.flatMap(Int.init) }
-            .filter { (0...6).contains($0) })).sorted()
+        let days = Weekdays.parse(customFields["repeatDays"])
         let until = customFields["repeatUntil"]?.string.flatMap { Day.isValid($0) && $0.count == 10 ? $0 : nil } ?? ""
         self.init(kind: kind, every: every, days: days, until: until)
     }

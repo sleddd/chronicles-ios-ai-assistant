@@ -275,9 +275,12 @@ public struct AboutYouStore: Codable, Equatable, Sendable {
         return added
     }
 
-    /// A memory no longer current: kept as it was, marked superseded by `by`.
-    public mutating func supersede(_ id: UUID, by newer: UUID, at date: Date = Date()) {
-        guard let factIndex = facts.firstIndex(where: { $0.id == id }) else { return }
+    /// A memory no longer current: kept as it was, marked superseded by `by`. Nothing changes
+    /// (false) when either is gone, or when they are the same memory.
+    @discardableResult
+    public mutating func supersede(_ id: UUID, by newer: UUID, at date: Date = Date()) -> Bool {
+        guard id != newer, facts.contains(where: { fact in fact.id == newer }),
+              let factIndex = facts.firstIndex(where: { fact in fact.id == id }) else { return false }
         var metadata = facts[factIndex].metadata ?? MemoryMetadata()
         metadata.state = .superseded
         var related = metadata.relatedIDs ?? []
@@ -285,6 +288,7 @@ public struct AboutYouStore: Codable, Equatable, Sendable {
         metadata.relatedIDs = related
         facts[factIndex].metadata = metadata
         facts[factIndex].updatedAt = date
+        return true
     }
 
     /// Smith moving a note: to another section, and/or to being about himself or about them.
@@ -318,18 +322,75 @@ public struct AboutYouStore: Codable, Equatable, Sendable {
     }
 
     /// How much two notes say the same, 0 to 1: the share of the shorter one's meaningful word
-    /// roots the other has too (1 when one holds the other). `whole`: the share of the longer
-    /// one's instead, so a note with something more to say isn't counted as the same. Below
-    /// two shared roots is 0, so one word in common is never "the same".
+    /// roots the other has too (1 when one holds the other, word for word). `whole`: the share
+    /// of the longer one's instead, so a note with something more to say isn't counted as the
+    /// same. Below two shared roots is 0, so one word in common is never "the same". A note that
+    /// says the opposite of the other ("dislikes" for "likes", "no longer", "doesn't", "not") is
+    /// never the same, however many words they share.
     static func likeness(_ firstNote: String, _ secondNote: String, whole: Bool = false) -> Double {
-        let firstPlain = plain(firstNote), secondPlain = plain(secondNote)
-        guard !firstPlain.isEmpty, !secondPlain.isEmpty else { return 0 }
+        let firstTokens = tokens(firstNote), secondTokens = tokens(secondNote)
+        guard !firstTokens.isEmpty, !secondTokens.isEmpty else { return 0 }
         let firstRoots = words(firstNote), secondRoots = words(secondNote)
         guard !firstRoots.isEmpty, !secondRoots.isEmpty else { return 0 }
-        if firstPlain.contains(secondPlain) || secondPlain.contains(firstPlain) { return 1 }
+        if opposed(firstTokens, secondTokens) { return 0 }
+        // One holds the other as whole words in order: "has a dog" is not in "has a dogwood tree"
+        if holds(firstTokens, secondTokens) || holds(secondTokens, firstTokens) { return 1 }
         let shared = firstRoots.intersection(secondRoots).count
         guard shared >= 2 else { return 0 }
         return Double(shared) / Double(whole ? max(firstRoots.count, secondRoots.count) : min(firstRoots.count, secondRoots.count))
+    }
+
+    /// A note's words in order, lower-cased ("doesn't" is "doesn", "t").
+    static func tokens(_ text: String) -> [String] {
+        text.lowercased().split(whereSeparator: { character in !character.isLetter && !character.isNumber }).map(String.init)
+    }
+
+    /// Whether `container` has every word of `contained`, together and in the same order.
+    static func holds(_ container: [String], _ contained: [String]) -> Bool {
+        guard !contained.isEmpty, contained.count <= container.count else { return false }
+        for startIndex in 0...(container.count - contained.count)
+        where container[startIndex..<(startIndex + contained.count)].elementsEqual(contained) {
+            return true
+        }
+        return false
+    }
+
+    /// Words that turn a statement into its opposite ("no" covers "no longer"; "n't" is read
+    /// apart, see `isNegated`).
+    static let negations: Set<String> = ["not", "no", "never", "cannot", "nor", "neither", "none", "nothing"]
+    /// Prefixes that make a word its opposite ("dislikes", "unhappy").
+    static let oppositePrefixes = ["dis", "un"]
+    /// The shortest word an opposite prefix is taken off to compare ("un" + "fit").
+    static let shortestOppositeStem = 3
+
+    /// Whether one note says the opposite of the other: only one of them negated, or a word in
+    /// one that is the other's word with an opposite prefix.
+    static func opposed(_ firstTokens: [String], _ secondTokens: [String]) -> Bool {
+        if isNegated(firstTokens) != isNegated(secondTokens) { return true }
+        return hasOppositeWord(firstTokens, of: secondTokens) || hasOppositeWord(secondTokens, of: firstTokens)
+    }
+
+    /// Whether a note is negated: a negating word, or "n't" ("doesn't" splits into "doesn", "t";
+    /// a "t" after anything else, as in "t-shirt", is not one).
+    static func isNegated(_ tokens: [String]) -> Bool {
+        for (position, token) in tokens.enumerated() {
+            if negations.contains(token) { return true }
+            if token == "t", position > 0, tokens[position - 1].hasSuffix("n") { return true }
+        }
+        return false
+    }
+
+    private static func hasOppositeWord(_ tokens: [String], of otherTokens: [String]) -> Bool {
+        let ownWords = Set(tokens), otherWords = Set(otherTokens)
+        let otherRoots = Set(otherTokens.map(root))
+        for token in ownWords {
+            for prefix in oppositePrefixes where token.hasPrefix(prefix) {
+                let stem = String(token.dropFirst(prefix.count))
+                guard stem.count >= shortestOppositeStem, !ownWords.contains(stem) else { continue }
+                if otherWords.contains(stem) || otherRoots.contains(root(stem)) { return true }
+            }
+        }
+        return false
     }
 
     static func plain(_ text: String) -> String {
@@ -361,11 +422,14 @@ public struct AboutYouStore: Codable, Equatable, Sendable {
     /// A short id for a note, as recall shows it: the first 8 characters of its UUID.
     public static func shortID(_ fact: Fact) -> String { String(fact.id.uuidString.lowercased().prefix(8)) }
 
-    /// The note an id from recall names, or else the one sharing the most words with `reference`.
-    public func find(_ reference: String) -> Fact? {
+    /// The note an id from recall names, or else (when `allowWordMatch`) the one sharing the
+    /// most words with `reference`. Removing or changing a note passes `allowWordMatch: false`:
+    /// a guess from shared words must never delete or rewrite the wrong note.
+    public func find(_ reference: String, allowWordMatch: Bool = true) -> Fact? {
         let query = reference.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             .trimmingCharacters(in: CharacterSet(charactersIn: "[]#"))
         if query.count >= 6, let idMatch = facts.first(where: { $0.id.uuidString.lowercased().hasPrefix(query) }) { return idMatch }
+        guard allowWordMatch else { return nil }
         let needle = Set(query.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init).filter { $0.count > 2 })
         func overlap(_ candidate: Fact) -> Int {
             needle.intersection(candidate.text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)).count

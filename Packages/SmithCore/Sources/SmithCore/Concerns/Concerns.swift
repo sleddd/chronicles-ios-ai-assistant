@@ -30,18 +30,20 @@ public struct ConcernSettings: Codable, Equatable, Sendable {
 
 public enum Concerns {
     public static let quietDays = 7
+    /// How long a habit that was being done goes unchecked before it is a concern.
+    static let habitQuietDays = 14
 
     public static func find(in snapshot: ChroniclesSnapshot, journal: [JournalRecord], today: String,
                             neverMention: Set<String>) -> [Concern] {
         var concerns: [Concern] = []
         for habit in snapshot.habits where habit.isActive {
-            let last = habit.lastDone(before: today)
-            let since = last.map { Day.daysBetween($0, today) } ?? Int.max
             // Only for habits that were being done at some point, and only after two weeks.
-            guard last != nil, since >= 14 else { continue }
-            let weeks = since / 7
+            guard let lastDoneDay = habit.lastDone(before: today) else { continue }
+            let daysSince = Day.daysBetween(lastDoneDay, today)
+            guard daysSince >= Self.habitQuietDays else { continue }
+            let weeks = daysSince / 7
             concerns.append(Concern(id: "habit:\(habit.id)", area: .habits,
-                               note: "\(habit.name) hasn't been checked off in \(weeks) weeks (last \(Day.short(last!)))."))
+                               note: "\(habit.name) hasn't been checked off in \(weeks) weeks (last \(Day.short(lastDoneDay)))."))
         }
         let weekAgo = Day.addDays(today, -7)
         let missed = snapshot.doseLogs.filter { doseLog in doseLog.date >= weekAgo && doseLog.date < today && doseLog.status == "skipped" && !doseLog.asNeeded }

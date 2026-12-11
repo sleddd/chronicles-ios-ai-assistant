@@ -72,7 +72,7 @@ public enum HealthPrint {
             .sorted { $0.createdAt > $1.createdAt }
             .map { entry -> [String] in
                 let fields = HealthLibrary.fields(entry)
-                return [HealthLibrary.firstLine(entry), HealthLibrary.number(fields["severity"]).map { "\(Int($0))/10" } ?? "",
+                return [HealthLibrary.firstLine(entry), HealthLibrary.severityText(fields["severity"]),
                         HealthLibrary.string(fields["allergen"]), HealthLibrary.string(fields["reaction"]), HealthLibrary.string(fields["notes"]),
                         ExportParser.parseISO(entry.createdAt).map(shortDate) ?? ""]
             }

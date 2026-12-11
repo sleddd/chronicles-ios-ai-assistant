@@ -145,7 +145,7 @@ public struct NewsTool: LocalTool {
     }
     public var name: String { "news" }
     /// Headlines are written by people outside this conversation.
-    public var readsWeb: Bool { true }
+    public var readsUntrustedText: Bool { true }
     public var description: String {
         "Today's news headlines with a line about each, from BBC News and NPR, newest first and with how long ago each was "
             + "published: the top stories, a section, or a sport (Formula 1, football, tennis, golf, cricket). Words narrow it "

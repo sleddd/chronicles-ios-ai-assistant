@@ -32,10 +32,10 @@ struct AppShell: View {
             }
             if let importMessage = app.importMessage { banner(importMessage) }
         }
-        .sheet(isPresented: $model.showEntryEditor) { EntryEditorView().environment(app) }
-        .sheet(isPresented: $model.showAddTask) { AddTaskSheet().environment(app) }
-        .sheet(isPresented: $model.showMore) { MoreMenu().environment(app) }
-        .sheet(item: $model.openTask) { opened in TaskDetailSheet(taskID: opened.id).environment(app) }
+        .sheet(isPresented: $model.showEntryEditor) { EntryEditorView().smithSheet().environment(app) }
+        .sheet(isPresented: $model.showAddTask) { AddTaskSheet().smithSheet().environment(app) }
+        .sheet(isPresented: $model.showMore) { MoreMenu().smithSheet().environment(app) }
+        .sheet(item: $model.openTask) { openedTask in TaskDetailSheet(taskID: openedTask.id).smithSheet().environment(app) }
         .fileImporter(isPresented: $isImporting, allowedContentTypes: [.json]) { result in
             if case .success(let url) = result { app.openURL(url) }
         }

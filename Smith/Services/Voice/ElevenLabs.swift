@@ -48,15 +48,16 @@ nonisolated enum ElevenLabs {
     static let base = URL(string: "https://api.elevenlabs.io")!
 
     static var apiKey: String? {
-        get { Keychain.data("elevenlabs-api-key").flatMap { String(data: $0, encoding: .utf8) } }
+        get { Keychain.data("elevenlabs-api-key").flatMap { keyData in String(data: keyData, encoding: .utf8) } }
         set { Keychain.set(newValue.flatMap { key in key.isEmpty ? nil : Data(key.utf8) }, for: "elevenlabs-api-key") }
     }
 
     enum Failure: LocalizedError {
-        case noKey, http(Int, String)
+        case noKey, http(Int, String), badAddress
         var errorDescription: String? {
             switch self {
             case .noKey: "Add your ElevenLabs key in Settings."
+            case .badAddress: "Smith couldn’t make the address to reach ElevenLabs."
             case .http(let status, let message): status == 401 ? "ElevenLabs didn’t accept that key." : "ElevenLabs answered \(status): \(message)"
             }
         }
@@ -67,10 +68,9 @@ nonisolated enum ElevenLabs {
         var voices: [Voice] = []
         var token: String?
         repeat {
-            var components = URLComponents(url: base.appendingPathComponent("/v2/voices"), resolvingAgainstBaseURL: false)!
-            components.queryItems = [.init(name: "page_size", value: "100"), .init(name: "sort", value: "name")]
-                + (token.map { [.init(name: "next_page_token", value: $0)] } ?? [])
-            var request = URLRequest(url: components.url!)
+            let queryItems = [URLQueryItem(name: "page_size", value: "100"), URLQueryItem(name: "sort", value: "name")]
+                + (token.map { pageToken in [URLQueryItem(name: "next_page_token", value: pageToken)] } ?? [])
+            var request = URLRequest(url: try address("/v2/voices", queryItems: queryItems))
             request.setValue(key, forHTTPHeaderField: "xi-api-key")
             let (data, response) = try await URLSession.shared.data(for: request)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -89,9 +89,7 @@ nonisolated enum ElevenLabs {
     /// One piece of speech as MP3. `previous` is what was just said, so the
     /// voice carries on in the same tone instead of starting fresh.
     static func speech(_ text: String, voice: String, model: Model, expression: Expression = .natural, previous: String?, key: String) async throws -> Data {
-        var components = URLComponents(url: base.appendingPathComponent("/v1/text-to-speech/\(voice)"), resolvingAgainstBaseURL: false)!
-        components.queryItems = [.init(name: "output_format", value: "mp3_44100_128")]
-        var request = URLRequest(url: components.url!)
+        var request = URLRequest(url: try address("/v1/text-to-speech/\(voice)", queryItems: [URLQueryItem(name: "output_format", value: "mp3_44100_128")]))
         request.httpMethod = "POST"
         request.timeoutInterval = 30
         request.setValue(key, forHTTPHeaderField: "xi-api-key")
@@ -114,6 +112,15 @@ nonisolated enum ElevenLabs {
             }
             return try check(data, status)
         }
+    }
+
+    /// An address on ElevenLabs' API, with its query. A voice id that can't make a valid
+    /// address is an error, never a crash.
+    private static func address(_ path: String, queryItems: [URLQueryItem]) throws -> URL {
+        guard var components = URLComponents(url: base.appendingPathComponent(path), resolvingAgainstBaseURL: false) else { throw Failure.badAddress }
+        components.queryItems = queryItems
+        guard let url = components.url else { throw Failure.badAddress }
+        return url
     }
 
     private static func check(_ data: Data, _ status: Int) throws -> Data {

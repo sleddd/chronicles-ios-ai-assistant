@@ -197,7 +197,16 @@ public struct WeatherTool: LocalTool {
 /// Smith's memory, his own: what he knows of them and of himself, in sections he names.
 /// He adds to it, rewrites, rearranges and clears it.
 public struct MemoryTool: LocalTool {
+    /// It can change something (create, update, associate, remove); each call says for itself.
     public var changesData: Bool { true }
+    /// Smith's own notes, written from the conversation. Recall output is already marked as
+    /// data, not instructions, and the outside text that could reach a note is gated where it
+    /// is read (web, journal, entries). Gating reads here too would make every "search first,
+    /// then save" turn wait for a yes.
+    public var readsUntrustedText: Bool { false }
+    /// The operations that only look: they change nothing.
+    static let lookingOperations: Set<String> = ["search", "read"]
+    public func changesData(for input: JSONValue) -> Bool { !Self.lookingOperations.contains(input["operation"]?.string ?? "") }
     /// A new memory.
     public struct Save: Sendable {
         public var text: String
@@ -393,6 +402,9 @@ public struct FreshRead: LocalTool {
     public var description: String { base.description }
     public var inputSchema: JSONValue { base.inputSchema }
     public var changesData: Bool { base.changesData }
+    public var readsUntrustedText: Bool { base.readsUntrustedText }
+    public func changesData(for input: JSONValue) -> Bool { base.changesData(for: input) }
+    public func readsUntrustedText(for input: JSONValue) -> Bool { base.readsUntrustedText(for: input) }
     public func run(_ input: JSONValue) async throws -> String {
         let head = await before()
         let body = try await base.run(input)

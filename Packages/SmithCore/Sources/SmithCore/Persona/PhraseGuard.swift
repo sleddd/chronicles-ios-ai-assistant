@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// Words and phrases Smith never says. Chronicles' `BANNED_PHRASES`
 /// (client/src/utils/chatStyle.ts) plus the ones added for Smith.
@@ -56,10 +57,30 @@ public struct PhraseGuard: Sendable {
 
     public init(phrases: [String] = BannedPhrases.all) {
         self.phrases = phrases
+        self.ordered = Self.compiled(phrases)
+    }
+
+    /// Each phrase list's expressions, compiled once and shared: a guard is made for every
+    /// turn and letter, and compiling a hundred expressions each time is wasted work.
+    private static let compiledByPhrases = Mutex<[[String]: [(phrase: String, regex: NSRegularExpression)]]>([:])
+
+    /// The most phrase lists kept compiled at once.
+    private static let maxCachedLists = 8
+
+    private static func compiled(_ phrases: [String]) -> [(phrase: String, regex: NSRegularExpression)] {
+        if let known = compiledByPhrases.withLock({ cache in cache[phrases] }) { return known }
         // Longest first so "I'm here for you" wins over "I'm here", "hahaha" over "ha".
-        self.ordered = phrases
-            .sorted { $0.count > $1.count }
-            .compactMap { phrase in (try? NSRegularExpression(pattern: Self.pattern(for: phrase), options: [.caseInsensitive])).map { (phrase, $0) } }
+        let ordered = phrases
+            .sorted { firstPhrase, secondPhrase in firstPhrase.count > secondPhrase.count }
+            .compactMap { phrase in
+                (try? NSRegularExpression(pattern: pattern(for: phrase), options: [.caseInsensitive])).map { regex in (phrase: phrase, regex: regex) }
+            }
+        compiledByPhrases.withLock { cache in
+            // A list changes only when they edit it in Settings: the old ones are let go, never piled up
+            if cache.count >= maxCachedLists { cache.removeAll() }
+            cache[phrases] = ordered
+        }
+        return ordered
     }
 
     /// The banned phrases used in `text` (lower-cased, unique). Text in `code` spans is ignored.

@@ -268,13 +268,19 @@ public enum SmithRecord: Equatable, Sendable {
             savedLetter.updatedAt = updatedAt
             return .letter(savedLetter)
         case "conversation":
-            let day = customFields["day"]?.string ?? String(Self.iso.string(from: created).prefix(10))
+            let day = customFields["day"]?.string ?? Day.key(for: created, in: .current)
             let noteIDs = customFields["noteIds"]?.array.map { $0.compactMap { $0.string.flatMap(UUID.init(uuidString:)) } }
             return .conversation(ConversationSummary(id: id, day: day, text: text, at: updatedAt, noteIDs: noteIDs))
         default:
+            // Where a memory came from, and whether they confirmed it, is believed only from one
+            // Smith saved itself (it carries smithKind). One without it was written outside Smith's
+            // memory (in Chronicles, or by any other writer to the topic), so it is not taken as
+            // "they added it and confirmed it": it waits, unconfirmed, like something noticed.
+            let savedBySmith = customFields["smithKind"]?.string != nil
+            let source = savedBySmith ? customFields["source"]?.string.flatMap(Fact.Source.init(rawValue:)) ?? .addedByYou : .noticed
+            let confirmed = savedBySmith ? customFields["confirmed"]?.bool ?? true : false
             var savedFact = Fact(id: id, text: text, category: customFields["category"]?.string.flatMap(Fact.Category.init(rawValue:)) ?? .aboutYou,
-                         source: customFields["source"]?.string.flatMap(Fact.Source.init(rawValue:)) ?? .addedByYou,
-                         confirmed: customFields["confirmed"]?.bool ?? true, at: created)
+                         source: source, confirmed: confirmed, at: created)
             savedFact.updatedAt = updatedAt
             savedFact.lastSeen = date(customFields["lastSeen"]) ?? updatedAt
             savedFact.section = customFields["section"]?.string.flatMap { $0.isEmpty ? nil : $0 }

@@ -3,7 +3,9 @@ import Foundation
 // Writes to Chronicles, the same shapes Chronicles itself saves
 // (client/src/utils/chatSaveFields.ts, services/api.ts doses, utils/habits.ts,
 // utils/finance.ts markBillPaid). Every update re-reads the record first:
-// Chronicles keeps whichever save comes last.
+// Chronicles keeps whichever save comes last. And every read-change-save on one
+// record takes its turn in `WriteQueue.shared`, so two on the same record (here, from
+// another screen, from a tool) never start from the same copy.
 
 /// How to put something back, within the server's undo window for new entries.
 public enum UndoAction: Sendable, Equatable {
@@ -51,10 +53,16 @@ public struct UndoIncomplete: LocalizedError, Equatable, Sendable {
 }
 
 public struct WriteResult: Sendable, Equatable {
+    /// How long an Undo stays good unless the change says otherwise: Chronicles lets the AI
+    /// app take back what it did for two minutes, and Smith stops offering it a little
+    /// before then, so an Undo that is shown is one Chronicles still takes. (What Smith
+    /// says to them and to the model rounds this to "two minutes".)
+    public static let defaultUndoWindow: TimeInterval = 115
+
     /// What happened, for Smith to say ("Logged oatmeal for breakfast.")
     public var summary: String
     public var undo: UndoAction?
-    /// How long the Undo stays good; nil = the usual two minutes.
+    /// How long the Undo stays good; nil = `defaultUndoWindow`.
     public var keepFor: TimeInterval?
     public init(summary: String, undo: UndoAction?, keepFor: TimeInterval? = nil) { self.summary = summary; self.undo = undo; self.keepFor = keepFor }
 }
@@ -92,19 +100,21 @@ public struct ChroniclesWriter: Sendable {
         return (current.content, current.metadata)
     }
 
-    /// Fresh read, change, save. Returns the entry as it was (for undo).
+    /// Fresh read, change, save, in the entry's turn (see `WriteQueue`). Returns the entry as it was (for undo).
     public func updateEntry(id: Int, change: (inout String, inout [String: JSONValue]) throws -> Void) async throws -> (content: String, metadata: JSONValue) {
-        let current = try await readEntry(id: id)
-        var content = current.content
-        var metadataFields = current.metadata.object ?? [:]
-        try change(&content, &metadataFields)
-        let sealedPost = try ChroniclesCrypto.encryptPost(content: content, metadata: .object(metadataFields), id: id, key: session.key)
-        try await client.call("PUT", "/api/entries/\(id)", [
-            "format": 3,
-            "contentEncrypted": .string(sealedPost.contentEncrypted), "contentIv": .string(sealedPost.contentIv),
-            "metadataEncrypted": .string(sealedPost.metadataEncrypted), "metadataIv": .string(sealedPost.metadataIv),
-        ], session)
-        return (current.content, current.metadata)
+        try await WriteQueue.shared.run(WriteQueue.entryKey(id)) {
+            let current = try await readEntry(id: id)
+            var content = current.content
+            var metadataFields = current.metadata.object ?? [:]
+            try change(&content, &metadataFields)
+            let sealedPost = try ChroniclesCrypto.encryptPost(content: content, metadata: .object(metadataFields), id: id, key: session.key)
+            try await client.call("PUT", "/api/entries/\(id)", [
+                "format": 3,
+                "contentEncrypted": .string(sealedPost.contentEncrypted), "contentIv": .string(sealedPost.contentIv),
+                "metadataEncrypted": .string(sealedPost.metadataEncrypted), "metadataIv": .string(sealedPost.metadataIv),
+            ], session)
+            return (current.content, current.metadata)
+        }
     }
 
     /// An entry edited in the quick entry's form: read fresh, the form put over it
@@ -307,7 +317,7 @@ public struct ChroniclesWriter: Sendable {
 
     /// A day's dose records, read afresh and opened.
     func doseRecords(date: String) async throws -> [(uuid: String, record: JSONValue)] {
-        let response = try await client.call("GET", "/api/doses?date=\(date)", nil, session)
+        let response = try await client.call("GET", chroniclesPath("/api/doses", query: [("date", date)]), nil, session)
         return (response.body["records"]?.array ?? []).compactMap { row in
             guard let id = row["id"]?.string, let payload = row["payload"]?.string, let iv = row["iv"]?.string,
                   let recordID = try? ChroniclesCrypto.doseRecordID(uuid: id, date: date),
@@ -343,14 +353,17 @@ public struct ChroniclesWriter: Sendable {
 
     /// A scheduled dose taken or skipped (one record per medication, time and day — Chronicles' rule).
     public func logDose(medicationID: Int, scheduledTime: String, date: String, status: String, takenAt: String?) async throws -> UndoAction {
-        let existing = try await existingDose(medicationID: medicationID, scheduledTime: scheduledTime, date: date)
-        let uuid = existing?.uuid ?? UUID().uuidString.lowercased()
-        let record: JSONValue = [
-            "medicationPostId": .number(Double(medicationID)), "scheduledTime": .string(scheduledTime), "status": .string(status),
-            "takenAt": status == "taken" ? .string(takenAt ?? Self.takenAtText(Date())) : .null,
-        ]
-        try await putDose(uuid: uuid, date: date, record: record)
-        return .restoreDose(uuid: uuid, date: date, previous: existing?.record)
+        // In the day's turn: two ticks of the same dose must find the same record, not make two
+        try await WriteQueue.shared.run(WriteQueue.dosesKey(day: date)) {
+            let existing = try await existingDose(medicationID: medicationID, scheduledTime: scheduledTime, date: date)
+            let uuid = existing?.uuid ?? UUID().uuidString.lowercased()
+            let record: JSONValue = [
+                "medicationPostId": .number(Double(medicationID)), "scheduledTime": .string(scheduledTime), "status": .string(status),
+                "takenAt": status == "taken" ? .string(takenAt ?? Self.takenAtText(Date())) : .null,
+            ]
+            try await putDose(uuid: uuid, date: date, record: record)
+            return .restoreDose(uuid: uuid, date: date, previous: existing?.record)
+        }
     }
 
     /// An as-needed dose: its own record every time, timed to the second.
@@ -379,38 +392,54 @@ public struct ChroniclesWriter: Sendable {
     /// The log is one setting holding every habit's history, saved whole. So it is never
     /// started afresh on a guess:
     /// - habits kept from AI: refused (the server may not send the log at all, and a log
-    ///   saved from nothing would replace years of check-ins with this one);
-    /// - `logExpected` (the app has seen check-ins before) and no log comes back: refused.
+    ///   saved from nothing would replace years of check-ins with this one). Privacy choices
+    ///   that are there but won't open count as keeping habits from AI (fail closed);
+    /// - `logExpected` (the app has seen check-ins before) and no log comes back: refused;
+    /// - a log that is there but won't open: refused (thrown), never saved over.
     public func checkHabit(habitID: Int, day: String, logExpected: Bool = false) async throws -> UndoAction {
         guard Day.isReal(day) else { throw ChroniclesError.refused("That isn’t a day.") }
-        let rows = try await client.call("GET", "/api/settings", nil, session).body.array ?? []
-        var privacy: [String: JSONValue] = [:]
-        for key in [ChroniclesClient.sealedPrivacyKey, ChroniclesClient.readablePrivacyKey] {
-            guard let value = rows.first(where: { $0["key"]?.string == key })?["value"] else { continue }
-            privacy[key] = value["ciphertext"] != nil ? (try? ChroniclesCrypto.openSetting(key: key, sealed: value, keys: session.keys)) : value
+        return try await WriteQueue.shared.run(WriteQueue.habitLogKey) {
+            let previous = try await habitLogToChange(logExpected: logExpected) ?? .object([:])
+            try await putHabitLog(Self.incrementHabit(previous, habitID: habitID, day: day, by: 1))
+            return .uncheckHabit(habitID: habitID, day: day)
         }
-        if ChroniclesLiveSync.keptFromAI(privacy).features.contains("habits") {
+    }
+
+    /// Takes one check-in back off a habit's day, read afresh: putting the whole log back as
+    /// it was would also wipe every check-in made since (here or in Chronicles). The same
+    /// refusals as `checkHabit`; with no log at all, nothing is saved (rather than a log made
+    /// from nothing).
+    public func uncheckHabit(habitID: Int, day: String) async throws {
+        try await WriteQueue.shared.run(WriteQueue.habitLogKey) {
+            guard let log = try await habitLogToChange(logExpected: false) else { throw ChroniclesError.notFound("The habit log wasn’t found.") }
+            try await putHabitLog(Self.incrementHabit(log, habitID: habitID, day: day, by: -1))
+        }
+    }
+
+    /// The habit log as it is now, opened, for a change to it; nil when Chronicles has none.
+    /// Refused when habits are kept from AI (or the choices can't be opened), when the log
+    /// is expected and missing, or when it is there and won't open.
+    func habitLogToChange(logExpected: Bool) async throws -> JSONValue? {
+        let opened = try await client.openedSettings(session)
+        let privacyUnreadable = opened.unreadableKeys.contains(ChroniclesClient.sealedPrivacyKey)
+        if privacyUnreadable || ChroniclesLiveSync.keptFromAI(opened.values).features.contains("habits") {
             throw ChroniclesError.refused("Habits are kept from AI in Chronicles, so they can only be checked off there.")
         }
-        let sealed = rows.first { $0["key"]?.string == "habitLog" }?["value"]
-        if sealed == nil, logExpected {
+        if opened.unreadableKeys.contains(Self.habitLogSetting) {
+            throw ChroniclesError.refused("The habit log couldn’t be opened, so nothing was changed.")
+        }
+        let log = opened.values[Self.habitLogSetting]
+        if log == nil, logExpected {
             throw ChroniclesError.refused("Chronicles didn’t send the habit log, so nothing was changed.")
         }
-        let previous = try sealed.map { try ChroniclesCrypto.openSetting(key: "habitLog", sealed: $0, keys: session.keys) } ?? .object([:])
-        try await putHabitLog(Self.incrementHabit(previous, habitID: habitID, day: day, by: 1))
-        return .uncheckHabit(habitID: habitID, day: day)
+        return log
     }
 
-    /// The habit log as it is now, opened. Nil when Chronicles has none (or didn't send it).
-    func habitLog() async throws -> JSONValue? {
-        let rows = try await client.call("GET", "/api/settings", nil, session).body.array ?? []
-        let sealed = rows.first { $0["key"]?.string == "habitLog" }?["value"]
-        return try sealed.map { try ChroniclesCrypto.openSetting(key: "habitLog", sealed: $0, keys: session.keys) }
-    }
+    static let habitLogSetting = "habitLog"
 
     func putHabitLog(_ value: JSONValue) async throws {
-        let sealed = try ChroniclesCrypto.sealSetting(key: "habitLog", value: value, masterKey: session.key)
-        try await client.call("PUT", "/api/settings", ["key": "habitLog", "value": sealed], session)
+        let sealed = try ChroniclesCrypto.sealSetting(key: Self.habitLogSetting, value: value, masterKey: session.key)
+        try await client.call("PUT", "/api/settings", ["key": .string(Self.habitLogSetting), "value": sealed], session)
     }
 
     static func incrementHabit(_ log: JSONValue, habitID: Int, day: String, by delta: Int) -> JSONValue {
@@ -436,6 +465,10 @@ public struct ChroniclesWriter: Sendable {
     /// The amount is read here, in memory, to record the payment, and goes nowhere else.
     /// `named: false` for a bill marked private: the summary (which the model reads) says "A bill".
     public func markBillPaid(billID: String, today: String, named: Bool = true) async throws -> (summary: String, undo: UndoAction) {
+        try await WriteQueue.shared.run(WriteQueue.billKey(billID)) { try await markBillPaidInTurn(billID: billID, today: today, named: named) }
+    }
+
+    private func markBillPaidInTurn(billID: String, today: String, named: Bool) async throws -> (summary: String, undo: UndoAction) {
         guard var bill = try await billRecord(billID) else { throw ChroniclesError.notFound("That bill wasn’t found.") }
         let schedule = ExportParser.bills(from: ["bills": [.object(bill.merging(["id": .string(billID)]) { existing, _ in existing })]]).first
         guard let schedule, let dueDate = schedule.nextUnpaidDue(today: today) else {
@@ -456,19 +489,15 @@ public struct ChroniclesWriter: Sendable {
 
     /// One bill, read afresh and opened; the list comes in pages, so every page is looked through.
     func billRecord(_ billID: String) async throws -> [String: JSONValue]? {
-        var offset = 0
-        var pages = 0
-        while true {
-            pages += 1
-            guard pages <= ChroniclesClient.maxPages else { return nil }
-            let response = try await client.call("GET", "/api/finance/bills?v=2&offset=\(offset)", nil, session)
-            let rows = response.body["records"]?.array ?? []
-            if let row = rows.first(where: { $0["id"]?.string == billID }), let payload = row["payload"]?.string, let iv = row["iv"]?.string {
-                return try ChroniclesCrypto.openRecord(kind: "bills", id: billID, payload: payload, iv: iv, keys: session.keys).object
+        var found: [String: JSONValue]?
+        _ = try await client.readPages("/api/finance/bills", query: [("v", "2")], rowsKey: "records", session) { _, rows in
+            guard let row = rows.first(where: { $0["id"]?.string == billID }), let payload = row["payload"]?.string, let iv = row["iv"]?.string else {
+                return .readMore
             }
-            offset += rows.count
-            if response.body["more"]?.bool != true || rows.isEmpty { return nil }
+            found = try ChroniclesCrypto.openRecord(kind: "bills", id: billID, payload: payload, iv: iv, keys: session.keys).object
+            return .stop
         }
+        return found
     }
 
     func putBill(_ id: String, _ record: JSONValue) async throws {
@@ -476,33 +505,32 @@ public struct ChroniclesWriter: Sendable {
     }
 
     /// One finance record, sealed to its kind and id as Chronicles seals them.
-    func putFinanceRecord(kind: String, id: String, record: JSONValue) async throws {
+    /// `create` says it is a new record: without it Chronicles only changes one that is
+    /// there, so a payment on a bill deleted meanwhile can't make the bill again.
+    func putFinanceRecord(kind: String, id: String, record: JSONValue, create: Bool = false) async throws {
         let sealed = try ChroniclesCrypto.sealRecord(kind: kind, id: id, record: record, key: session.key)
-        try await client.call("PUT", "/api/finance/\(kind)/\(id)", ["payload": .string(sealed.payload), "iv": .string(sealed.iv)], session)
+        var body: [String: JSONValue] = ["payload": .string(sealed.payload), "iv": .string(sealed.iv)]
+        if create { body["create"] = .bool(true) }
+        try await client.call("PUT", "/api/finance/\(kind)/\(id)", .object(body), session)
     }
 
     /// A new bill or spending line from the quick entry, under a new id. Returns its id.
     public func addFinanceRecord(_ finance: QuickFinance, record: JSONValue) async throws -> String {
         let id = UUID().uuidString.lowercased()
-        try await putFinanceRecord(kind: finance.recordKind, id: id, record: record)
+        try await putFinanceRecord(kind: finance.recordKind, id: id, record: record, create: true)
         return id
     }
 
     /// Budget & bills' categories, to file a new bill or spending under.
     public func budgetCategories() async throws -> [QuickFinance.Category] {
         var records: [(id: String, record: JSONValue)] = []
-        var offset = 0, pages = 0
-        while pages < ChroniclesClient.maxPages {
-            pages += 1
-            let response = try await client.call("GET", "/api/finance/budget?v=2&offset=\(offset)", nil, session)
-            let rows = response.body["records"]?.array ?? []
+        _ = try await client.readPages("/api/finance/budget", query: [("v", "2")], rowsKey: "records", session) { _, rows in
             for row in rows {
                 guard let id = row["id"]?.string, let payload = row["payload"]?.string, let iv = row["iv"]?.string,
                       let opened = try? ChroniclesCrypto.openRecord(kind: "budget", id: id, payload: payload, iv: iv, keys: session.keys) else { continue }
                 records.append((id, opened))
             }
-            offset += rows.count
-            if response.body["more"]?.bool != true || rows.isEmpty { break }
+            return .readMore
         }
         return QuickFinance.categories(records)
     }
@@ -533,18 +561,16 @@ public struct ChroniclesWriter: Sendable {
             _ = try await updateEntry(id: id) { entryContent, entryFields in entryContent = content; entryFields = metadata.object ?? [:] }
         case .restoreDose(let uuid, let date, let previous):
             // Back to what it was, or to "not taken" (the AI app never deletes a dose)
-            var doseRecord = previous?.object ?? [:]
-            if previous == nil {
-                doseRecord = try await doseRecords(date: date).first { $0.uuid == uuid }?.record.object ?? [:]
-                doseRecord["status"] = "pending"; doseRecord["takenAt"] = .null
+            try await WriteQueue.shared.run(WriteQueue.dosesKey(day: date)) {
+                var doseRecord = previous?.object ?? [:]
+                if previous == nil {
+                    doseRecord = try await doseRecords(date: date).first { $0.uuid == uuid }?.record.object ?? [:]
+                    doseRecord["status"] = "pending"; doseRecord["takenAt"] = .null
+                }
+                try await putDose(uuid: uuid, date: date, record: .object(doseRecord))
             }
-            try await putDose(uuid: uuid, date: date, record: .object(doseRecord))
         case .uncheckHabit(let habitID, let day):
-            // Read afresh and take one off: putting the whole log back as it was would
-            // also wipe every check-in made since (here or in Chronicles)
-            // (No log to read: nothing is saved, rather than a log made from nothing)
-            guard let log = try await habitLog() else { throw ChroniclesError.notFound("The habit log wasn’t found.") }
-            try await putHabitLog(Self.incrementHabit(log, habitID: habitID, day: day, by: -1))
+            try await uncheckHabit(habitID: habitID, day: day)
         case .restoreFields(let id, let fields):
             _ = try await updateEntry(id: id) { _, metadataFields in
                 var customFields = metadataFields["_customFields"]?.object ?? [:]
@@ -552,9 +578,11 @@ public struct ChroniclesWriter: Sendable {
                 metadataFields["_customFields"] = .object(customFields)
             }
         case .removeBillPayment(let billID, let paymentID):
-            guard var bill = try await billRecord(billID) else { return }
-            bill["payments"] = .array((bill["payments"]?.array ?? []).filter { $0["id"]?.string != paymentID })
-            try await putBill(billID, .object(bill))
+            try await WriteQueue.shared.run(WriteQueue.billKey(billID)) {
+                guard var bill = try await billRecord(billID) else { return }
+                bill["payments"] = .array((bill["payments"]?.array ?? []).filter { $0["id"]?.string != paymentID })
+                try await putBill(billID, .object(bill))
+            }
         case .restoreDeleted(let changeID):
             try await client.call("POST", "/api/assistant-changes/\(changeID)/restore", [:], session)
         }
@@ -774,7 +802,7 @@ public enum ChroniclesShapes {
         [
             "Item: \(item)",
             mealType.map { "Logged as: \($0)" } ?? "",
-            (ingredients?.isEmpty == false) ? "Ingredients: \(ingredients!)" : "",
+            ingredients.flatMap { listed in listed.isEmpty ? nil : "Ingredients: \(listed)" } ?? "",
             "Estimate these and reply with JSON using exactly these keys: \(nutrientLimits.map(\.unit).joined(separator: ", ")).",
         ].filter { !$0.isEmpty }.joined(separator: "\n")
     }

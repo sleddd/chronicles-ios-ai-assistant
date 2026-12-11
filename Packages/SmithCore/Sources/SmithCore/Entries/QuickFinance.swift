@@ -55,11 +55,16 @@ public enum QuickFinance: String, CaseIterable, Sendable {
         }
     }
 
+    /// The most whole-currency digits an amount may have (under a trillion): far past any
+    /// bill, and a 30-digit amount is a typing slip, not money.
+    static let maxWholeDigits = 12
+
     /// "15.99", "$1,250" → cents; nil when it isn't an amount (Chronicles' parseMoney).
     public static func cents(_ text: String) -> Int? {
-        let cleaned = text.filter { $0 != "$" && $0 != "," && !$0.isWhitespace }
-        guard cleaned.range(of: #"^-?(\d+\.?\d{0,2}|\.\d{1,2})$"#, options: .regularExpression) != nil, let amount = Double(cleaned) else { return nil }
-        return Int((amount * 100).rounded())
+        let cleaned = text.filter { character in character != "$" && character != "," && !character.isWhitespace }
+        let amountPattern = #"^-?(\d{1,\#(maxWholeDigits)}\.?\d{0,2}|\.\d{1,2})$"#
+        guard cleaned.range(of: amountPattern, options: .regularExpression) != nil, let amount = Double(cleaned) else { return nil }
+        return Int(safelyRounding: amount * 100)
     }
 
     /// The record to save, or why it can't be saved yet (Chronicles' own checks and words).

@@ -11,6 +11,10 @@ struct WallpaperHero: View {
     var server: String
     /// Their own photo (a JPEG), shown instead when they've made it their background.
     var ownPhoto: Data? = nil
+    @Environment(\.displayScale) private var displayScale
+
+    /// The longest side the photo is decoded at, in points: the widest screen Smith fills.
+    private static let photoLongestSide: CGFloat = 1366
 
     private var photoAddress: URL? {
         guard let wallpaperID, let base = URL(string: server), base.scheme == "https" || base.host == "localhost" else { return nil }
@@ -20,7 +24,7 @@ struct WallpaperHero: View {
     var body: some View {
         ZStack {
             SunriseHero()
-            if let ownPhoto, let picture = Self.picture(ownPhoto) {
+            if let ownPhoto, let picture = DownsampledImage.image(ownPhoto, longestSidePixels: Self.photoLongestSide * displayScale) {
                 filling(picture)
             } else if let photoAddress {
                 AsyncImage(url: photoAddress) { phase in
@@ -43,14 +47,6 @@ struct WallpaperHero: View {
             .overlay { photo.resizable().scaledToFill() }
             .clipped()
             .overlay(shade)
-    }
-
-    private static func picture(_ jpeg: Data) -> Image? {
-        #if os(macOS)
-        NSImage(data: jpeg).map { Image(nsImage: $0) }
-        #else
-        UIImage(data: jpeg).map { Image(uiImage: $0) }
-        #endif
     }
 
     /// Into the page below: the picture thins out smoothly over its whole height (a long eased

@@ -27,14 +27,15 @@ public enum ExportParser {
         public var journal: [TransientJournalEntry]
     }
 
-    public static func parse(_ data: Data, now: Date = Date()) throws -> Result {
+    public static func parse(_ data: Data, now: Date = Date(), timeZone: TimeZone = .current) throws -> Result {
         guard let root = try? JSONValue.parse(data) else { throw ParseError.notJSON }
-        return try parse(root, now: now)
+        return try parse(root, now: now, timeZone: timeZone)
     }
 
     /// The same, from a document already in memory (the live connection builds one
     /// in the export's shape, so the same privacy filters apply to it).
-    public static func parse(_ root: JSONValue, now: Date = Date()) throws -> Result {
+    /// `timeZone`: where "today" is, and which local day an entry made at a moment belongs to.
+    public static func parse(_ root: JSONValue, now: Date = Date(), timeZone: TimeZone = .current) throws -> Result {
         guard root["app"]?.string == "chronicles", root["kind"]?.string == "full-export" else {
             throw ParseError.notChroniclesExport
         }
@@ -68,194 +69,31 @@ public enum ExportParser {
         }
         snapshot.topicFields = fieldsByTopic.isEmpty ? nil : fieldsByTopic
 
-        let habitLog = settings["habitLog"]?.object ?? [:]
-        var journal: [TransientJournalEntry] = []
-        var newestPriorities: (created: String, list: PriorityList)?
-        var newestWins: (created: String, list: WinsList)?
-        var openShopping: [(created: String, list: ShoppingList)] = []
-        var menuDays: [String: [PlannedMeal]] = [:]
-        var trainingCategories: [String] = []
-
+        let today = Day.key(for: now, in: timeZone)
+        var reading = EntryReading(snapshot: snapshot, habitLog: settings["habitLog"]?.object ?? [:],
+                                   weekAgo: Day.addDays(today, -recentDays))
         for entry in root["entries"]?.array ?? [] {
             guard let id = idString(entry["id"]) else { continue }
             let metadata = entry["metadata"] ?? [:]
             // Hidden from AI (the entry's own switch or a topic on the list): never taken
             if metadata["_aiHidden"]?.bool == true { continue }
             if let entryTopic = topicNumber(metadata), keptFromAI.topics.contains(entryTopic) { continue }
-            let customFields = metadata["_customFields"] ?? [:]
             let topicID = idString(metadata["_taxonomyId"])
-            let topicName = topicID.flatMap { snapshot.topics[$0] }
             let created = entry["createdAt"]?.string ?? metadata["_createdAt"]?.string ?? ""
-            let createdDay = created.count >= 10 ? String(created.prefix(10)) : nil
-            let content = entry["content"]?.string ?? ""
-            let widget = metadata["_widgetType"]?.string
-
-            // Saved chats aren't used at all. Wellness check-ins: the last week's
-            // numbers and choices (the wellness card), never their notes.
-            if widget == "saved-chat" { continue }
-            if widget == "wellness-checkin" {
-                if let wellnessDay = WellnessDay(entryID: id, fields: customFields), wellnessDay.date >= Day.addDays(Day.key(for: now), -7) { snapshot.wellness.append(wellnessDay) }
-                continue
-            }
-
-            switch kind(of: topicName) {
-            case "task":
-                let status: PlanTask.Status = customFields["isCompleted"]?.bool == true ? .done
-                    : (customFields["isInProgress"]?.bool == true || customFields["isInReview"]?.bool == true) ? .inProgress
-                    : customFields["isBacklog"]?.bool == true ? .backlog : .todo
-                snapshot.tasks.append(PlanTask(
-                    id: id, title: name(customFields["taskDescription"], content), status: status,
-                    scheduledDate: day(customFields["scheduledDate"]), scheduledTime: nonEmpty(customFields["scheduledTime"]),
-                    scheduledPart: nonEmpty(customFields["scheduledPart"]), deadline: day(customFields["deadline"]),
-                    deadlineTime: nonEmpty(customFields["deadlineTime"]), priority: customFields["priority"]?.string ?? "none",
-                    goalID: idString(customFields["parentGoalId"]), milestoneID: idString(customFields["parentMilestoneId"]),
-                    openChecklistItems: customFields["taskFormat"]?.string == "list"
-                        ? (customFields["checklist"]?.array ?? []).filter { $0["done"]?.bool != true }.count : 0,
-                    createdDay: createdDay, taskType: nonEmpty(customFields["taskType"]),
-                    blockerList: { let blockers = TaskBlocker.list(from: customFields["blockers"]); return blockers.isEmpty ? nil : blockers }()))
-            case "goal":
-                var status = customFields["goalStatus"]?.string ?? "new"
-                if status == "active" || status == "archived" { status = "new" }
-                snapshot.goals.append(Goal(id: id, title: name(customFields["goalObjective"], content), status: status,
-                                       longTerm: customFields["goalType"]?.string == "long_term",
-                                       category: nonEmpty(customFields["goalCategory"]), startOn: day(customFields["startOn"]),
-                                       targetDate: day(customFields["targetDate"])))
-            case "milestone":
-                let status = customFields["isCompleted"]?.bool == true ? "completed" : (customFields["milestoneStatus"]?.string ?? "not_started")
-                snapshot.milestones.append(Milestone(id: id, title: name(customFields["milestoneObjective"], content), status: status,
-                                                 goalID: idString(customFields["parentGoalId"]), startOn: day(customFields["startOn"]),
-                                                 targetDate: day(customFields["targetDate"])))
-            case "event", "meeting":
-                let meeting = kind(of: topicName) == "meeting"
-                guard let start = day(customFields["startDate"]) ?? createdDay else { continue }
-                snapshot.calendar.append(CalendarItem(
-                    id: id, isMeeting: meeting,
-                    title: name(meeting ? customFields["meetingName"] : (customFields["eventName"] ?? customFields["calendarTitle"]), content),
-                    startDate: start, startTime: nonEmpty(customFields["startTime"]), endDate: day(customFields["endDate"]),
-                    endTime: nonEmpty(customFields["endTime"]), allDay: customFields["allDay"]?.bool ?? false,
-                    location: nonEmpty(customFields["location"]), attendees: meeting ? nonEmpty(customFields["attendees"]) : nil,
-                    repeatRule: RepeatRule(fields: customFields)))
-            case "habit":
-                var log: [String: String] = [:]
-                for (month, monthValue) in habitLog[id]?.object ?? [:] { if let monthMarks = monthValue.string { log[month] = monthMarks } }
-                snapshot.habits.append(Habit(
-                    id: id, name: name(customFields["habitName"], content), targetCount: max(1, customFields["targetCount"]?.int ?? 1),
-                    targetPeriod: customFields["targetPeriod"]?.string ?? "day",
-                    days: (customFields["days"]?.array ?? []).compactMap(\.int), isActive: customFields["isActive"]?.bool != false,
-                    goalID: idString(customFields["parentGoalId"]), log: log))
-            case "routine":
-                guard customFields["isActive"]?.bool != false else { continue }
-                let items = (customFields["items"]?.array ?? []).filter { !(($0["name"]?.string ?? "").trimmingCharacters(in: .whitespaces).isEmpty) }
-                let typedMinutes = Double((customFields["duration"]?.string ?? customFields["duration"]?.double.map { String($0) } ?? "").trimmingCharacters(in: .whitespaces)) ?? 0
-                let summedMinutes = items.reduce(0.0) { total, item in total + amountMinutes(item["amount"]?.string ?? "") }
-                let times = (customFields["scheduleTimes"]?.array ?? []).compactMap(\.string).filter { !$0.isEmpty }
-                let routine = Routine(id: id, name: nonEmpty(customFields["routineName"]) ?? String(plainText(fromHTML: content).prefix(120)).ifEmpty("Exercise"),
-                                      exerciseType: nonEmpty(customFields["exerciseType"]) ?? "yoga",
-                                      minutes: Int((typedMinutes > 0 ? typedMinutes : summedMinutes).rounded()),
-                                      itemIDs: items.compactMap { $0["id"]?.string },
-                                      days: (customFields["days"]?.array ?? []).compactMap(\.int),
-                                      times: customFields["scheduleTimes"]?.array == nil ? ["07:00"] : times,
-                                      trainingCategory: nonEmpty(customFields["trainingCategory"]) ?? "")
-                snapshot.routines = (snapshot.routines ?? []) + [routine]
-            case "exercise":
-                // Only which routine slot a session was logged for (never its notes)
-                if let link = metadata["_routineLink"]?.string, link.split(separator: "|").count == 3,
-                   let day = link.split(separator: "|").dropFirst().first.map(String.init), day >= Day.addDays(Day.key(for: now), -7) {
-                    var sessionsByLink = snapshot.routineSessions ?? [:]
-                    sessionsByLink[link] = id
-                    snapshot.routineSessions = sessionsByLink
-                }
-            case "media":
-                let rating = customFields["rating"]?.double ?? Double(customFields["rating"]?.string ?? "") ?? 0
-                let progress = customFields["progress"]?.int ?? Int(customFields["progress"]?.string ?? "") ?? 0
-                let item = MediaItem(id: id, title: name(customFields["mediaTitle"], content), type: nonEmpty(customFields["mediaType"]) ?? "book",
-                                     creator: nonEmpty(customFields["creator"]) ?? "", album: nonEmpty(customFields["album"]) ?? "",
-                                     season: nonEmpty(customFields["season"]) ?? "", year: nonEmpty(customFields["year"]) ?? customFields["year"]?.int.map(String.init) ?? "",
-                                     genre: nonEmpty(customFields["genre"]) ?? "", rating: max(0, min(5, rating)), shelf: customFields["shelf"]?.string ?? "",
-                                     progress: max(0, min(100, progress)), notes: nonEmpty(customFields["notes"], max: maxText) ?? "",
-                                     tags: EntryTags.of(customFields))
-                snapshot.media = (snapshot.media ?? []) + [item]
-            case "recipe":
-                let recipeName = name(customFields["recipeName"], content).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !recipeName.isEmpty { snapshot.recipes = (snapshot.recipes ?? []) + [RecipeRef(id: id, name: recipeName)] }
-            case "allergy":
-                let allergen = name(customFields["allergen"], content).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !allergen.isEmpty { snapshot.allergyList = (snapshot.allergyList ?? []) + [allergen] }
-            case "medication":
-                snapshot.medications.append(Medication(
-                    id: id, name: name(customFields["medicationName"], content), dosage: String((customFields["dosage"]?.string ?? "").prefix(maxName)),
-                    frequency: customFields["frequency"]?.string ?? "custom",
-                    scheduleTimes: (customFields["scheduleTimes"]?.array ?? []).compactMap(\.string),
-                    isActive: customFields["isActive"]?.bool != false))
-            case "priorities":
-                let items = PriorityList.items(from: customFields["priorities"]).map { priority in
-                    PriorityList.Item(text: String(priority.text.prefix(maxText)), done: priority.done, id: priority.id)
-                }
-                if created > (newestPriorities?.created ?? "") {
-                    newestPriorities = (created, PriorityList(day: createdDay ?? "", items: items, entryID: id))
-                }
-            case "wins":
-                let items = (customFields["wins"]?.array ?? []).compactMap { win -> WinsList.Item? in
-                    guard let id = win["id"]?.string, let winText = win["text"]?.string, !winText.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
-                    return .init(id: id, text: String(winText.prefix(maxText)))
-                }
-                if created > (newestWins?.created ?? "") {
-                    newestWins = (created, WinsList(entryID: id, day: createdDay ?? "", items: items))
-                }
-            case "shopping_list":
-                let items = (customFields["items"]?.array ?? []).compactMap { shoppingItem -> ShoppingList.Item? in
-                    guard let id = shoppingItem["id"]?.string, let itemName = shoppingItem["name"]?.string, !itemName.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
-                    return .init(id: id, name: String(itemName.prefix(maxName)), category: String((shoppingItem["category"]?.string ?? "other").prefix(maxName)), checked: shoppingItem["checked"]?.bool ?? false)
-                }
-                // Active, as Chronicles counts it: empty, or something still to get
-                if items.isEmpty || items.contains(where: { !$0.checked }) {
-                    let title = plainText(fromHTML: content).split(separator: "\n").first.map(String.init) ?? ""
-                    openShopping.append((created, ShoppingList(entryID: id, title: title.isEmpty ? "Shopping list" : String(title.prefix(80)), items: items)))
-                }
-            case "menu_plan":
-                // Every planned day across the saved weekly menus (a later week's plan for a day wins)
-                for (day, plan) in customFields["days"]?.object ?? [:] where Day.isValid(day) {
-                    let meals = PlannedMeal.slots.compactMap { slot -> PlannedMeal? in
-                        let meal = plan[slot]
-                        let name = (meal?["mealName"]?.string).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
-                            ?? meal?["recipeName"]?.string ?? ""
-                        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                        return trimmed.isEmpty ? nil : PlannedMeal(slot: slot, name: String(trimmed.prefix(maxName)))
-                    }
-                    if !meals.isEmpty { menuDays[String(day.prefix(10))] = meals }
-                }
-            case nil:
-                // A text entry: the journal, or a plain topic of the person's own. Private.
-                let text = plainText(fromHTML: content)
-                if content == "[Decryption failed]" { continue }
-                journal.append(TransientJournalEntry(id: id, day: createdDay ?? "", topicIDs: topicID.map { [$0] } ?? [], text: text,
-                                                     tags: EntryTags.of(customFields)))
-            case "training_plan":
-                // Its categories' names, each once (Chronicles' categoryNames)
-                for category in customFields["categories"]?.array ?? [] {
-                    let name = (category["name"]?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !name.isEmpty, !trainingCategories.contains(where: { $0.lowercased() == name.lowercased() }) {
-                        trainingCategories.append(String(name.prefix(maxName)))
-                    }
-                }
-            default:
-                continue // meals, symptoms, wins… not used
-            }
+            read(EntryFields(id: id, metadata: metadata, customFields: metadata["_customFields"] ?? [:], topicID: topicID,
+                             topicName: topicID.flatMap { reading.snapshot.topics[$0] }, created: created,
+                             createdDay: localDay(created, timeZone: timeZone), content: entry["content"]?.string ?? ""),
+                 into: &reading)
         }
-        snapshot.priorities = newestPriorities?.list
-        snapshot.wins = newestWins?.list
-        let openLists = openShopping.sorted { $0.created > $1.created }.map(\.list)
-        snapshot.shoppingLists = openLists.isEmpty ? nil : openLists
-        snapshot.menuDays = menuDays.isEmpty ? nil : menuDays
-        snapshot.trainingCategories = trainingCategories.isEmpty ? nil : Array(trainingCategories.prefix(50))
+        snapshot = reading.finished()
 
         // Dose logs from the last 60 days.
-        let cutoff = Day.addDays(Day.key(for: now), -60)
+        let cutoff = Day.addDays(today, -doseLogDays)
         for doseLog in keptFromAI.features.contains("doses") ? [] : root["medicationDoseLogs"]?.array ?? [] {
             guard let date = day(doseLog["date"]), date >= cutoff, let medicationID = idString(doseLog["medicationPostId"]) else { continue }
             snapshot.doseLogs.append(DoseLog(date: date, medicationID: medicationID,
-                                         scheduledTime: String((doseLog["scheduledTime"]?.string ?? "").prefix(5)),
-                                         status: doseLog["status"]?.string ?? "pending", asNeeded: doseLog["asNeeded"]?.bool ?? false))
+                                             scheduledTime: DoseSchedule.clockTime(doseLog["scheduledTime"]?.string ?? ""),
+                                             status: doseLog["status"]?.string ?? "pending", asNeeded: doseLog["asNeeded"]?.bool ?? false))
         }
         snapshot.doseLogs.sort { ($0.date, $0.scheduledTime) < ($1.date, $1.scheduledTime) }
 
@@ -267,12 +105,294 @@ public enum ExportParser {
         let areas = goalCategories["areas"]?.object ?? [:]
         snapshot.vision = Vision(
             overall: nonEmpty(goalCategories["vision"]),
-            areas: (builtIns + added).filter { !hidden.contains($0.lowercased()) }.map {
-                VisionArea(name: $0, vision: nonEmpty(areas[$0.lowercased()]?["vision"]))
+            areas: (builtIns + added).filter { !hidden.contains($0.lowercased()) }.map { areaName in
+                VisionArea(name: areaName, vision: nonEmpty(areas[areaName.lowercased()]?["vision"]))
             })
 
         snapshot.bills = keptFromAI.features.contains("bills") ? [] : bills(from: root["finance"] ?? [:])
-        return Result(snapshot: snapshot, journal: journal)
+        return Result(snapshot: snapshot, journal: reading.journal)
+    }
+
+    /// How far back wellness check-ins and logged routine sessions are read, in days.
+    static let recentDays = 7
+    /// How far back dose logs are read, in days.
+    static let doseLogDays = 60
+
+    /// The local day an entry was made: a timestamp's day where they are (not UTC's), or a
+    /// bare day as written. nil when it is neither.
+    static func localDay(_ created: String, timeZone: TimeZone) -> String? {
+        if let localDay = Day.localDay(fromISO: created, in: timeZone) { return localDay }
+        let leadingDay = String(created.prefix(Day.keyLength))
+        return Day.isValid(leadingDay) ? leadingDay : nil
+    }
+
+    // MARK: reading entries
+
+    /// One entry, as each kind's reader takes it.
+    struct EntryFields {
+        let id: String
+        let metadata: JSONValue
+        let customFields: JSONValue
+        let topicID: String?
+        let topicName: String?
+        /// When it was made, as written (ISO 8601); compared as text to find the newest.
+        let created: String
+        let createdDay: String?
+        let content: String
+    }
+
+    /// What one pass over the entries gathers. The lists are appended to in place, and the
+    /// newest priorities, wins and open shopping lists are chosen once at the end.
+    struct EntryReading {
+        var snapshot: ChroniclesSnapshot
+        let habitLog: [String: JSONValue]
+        let weekAgo: String
+        var journal: [TransientJournalEntry] = []
+        var routines: [Routine] = []
+        var media: [MediaItem] = []
+        var recipes: [RecipeRef] = []
+        var allergies: [String] = []
+        var routineSessions: [String: String] = [:]
+        var newestPriorities: (created: String, list: PriorityList)?
+        var newestWins: (created: String, list: WinsList)?
+        var openShopping: [(created: String, list: ShoppingList)] = []
+        var menuDays: [String: [PlannedMeal]] = [:]
+        var trainingCategories: [String] = []
+
+        init(snapshot: ChroniclesSnapshot, habitLog: [String: JSONValue], weekAgo: String) {
+            self.snapshot = snapshot; self.habitLog = habitLog; self.weekAgo = weekAgo
+        }
+
+        func finished() -> ChroniclesSnapshot {
+            var finishedSnapshot = snapshot
+            if !routines.isEmpty { finishedSnapshot.routines = routines }
+            if !media.isEmpty { finishedSnapshot.media = media }
+            if !recipes.isEmpty { finishedSnapshot.recipes = recipes }
+            if !allergies.isEmpty { finishedSnapshot.allergyList = allergies }
+            if !routineSessions.isEmpty { finishedSnapshot.routineSessions = routineSessions }
+            finishedSnapshot.priorities = newestPriorities?.list
+            finishedSnapshot.wins = newestWins?.list
+            let openLists = openShopping.sorted { firstList, secondList in firstList.created > secondList.created }.map(\.list)
+            finishedSnapshot.shoppingLists = openLists.isEmpty ? nil : openLists
+            finishedSnapshot.menuDays = menuDays.isEmpty ? nil : menuDays
+            finishedSnapshot.trainingCategories = trainingCategories.isEmpty ? nil : Array(trainingCategories.prefix(maxTrainingCategories))
+            return finishedSnapshot
+        }
+    }
+
+    /// The most training-plan categories kept.
+    static let maxTrainingCategories = 50
+
+    /// One entry into what is gathered, by its widget or its topic's kind.
+    static func read(_ entry: EntryFields, into reading: inout EntryReading) {
+        let widget = entry.metadata["_widgetType"]?.string
+        // Saved chats aren't used at all. Wellness check-ins: the last week's
+        // numbers and choices (the wellness card), never their notes.
+        if widget == "saved-chat" { return }
+        if widget == "wellness-checkin" {
+            if let wellnessDay = WellnessDay(entryID: entry.id, fields: entry.customFields), wellnessDay.date >= reading.weekAgo {
+                reading.snapshot.wellness.append(wellnessDay)
+            }
+            return
+        }
+        guard let entryKind = EntryKind.of(topicName: entry.topicName) else {
+            // Smith's own topics (memories, letters, summaries) are neither journal nor plan data
+            if isSmithTopic(entry.topicName) { return }
+            readJournal(entry, into: &reading)
+            return
+        }
+        switch entryKind {
+        case .task: reading.snapshot.tasks.append(task(entry))
+        case .goal: reading.snapshot.goals.append(goal(entry))
+        case .milestone: reading.snapshot.milestones.append(milestone(entry))
+        case .event, .meeting: if let item = calendarItem(entry, isMeeting: entryKind == .meeting) { reading.snapshot.calendar.append(item) }
+        case .habit: reading.snapshot.habits.append(habit(entry, habitLog: reading.habitLog))
+        case .routine: if let routine = routine(entry) { reading.routines.append(routine) }
+        case .exercise: readExerciseSession(entry, into: &reading)
+        case .media: reading.media.append(mediaItem(entry))
+        case .recipe:
+            let recipeName = name(entry.customFields["recipeName"], entry.content).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !recipeName.isEmpty { reading.recipes.append(RecipeRef(id: entry.id, name: recipeName)) }
+        case .allergy:
+            let allergen = name(entry.customFields["allergen"], entry.content).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !allergen.isEmpty { reading.allergies.append(allergen) }
+        case .medication: reading.snapshot.medications.append(medication(entry))
+        case .priorities: readPriorities(entry, into: &reading)
+        case .wins: readWins(entry, into: &reading)
+        case .shoppingList: readShoppingList(entry, into: &reading)
+        case .menuPlan: readMenuPlan(entry, into: &reading)
+        case .trainingPlan: readTrainingPlan(entry, into: &reading)
+        case .food, .symptom, .wellness, .change, .timeTracking:
+            return // meals, symptoms… not used here
+        }
+    }
+
+    /// A text entry: the journal, or a plain topic of the person's own. Private.
+    static func readJournal(_ entry: EntryFields, into reading: inout EntryReading) {
+        if entry.content == "[Decryption failed]" { return }
+        reading.journal.append(TransientJournalEntry(id: entry.id, day: entry.createdDay ?? "", topicIDs: entry.topicID.map { [$0] } ?? [],
+                                                     text: plainText(fromHTML: entry.content), tags: EntryTags.of(entry.customFields)))
+    }
+
+    static func task(_ entry: EntryFields) -> PlanTask {
+        let customFields = entry.customFields
+        let status: PlanTask.Status = customFields["isCompleted"]?.bool == true ? .done
+            : (customFields["isInProgress"]?.bool == true || customFields["isInReview"]?.bool == true) ? .inProgress
+            : customFields["isBacklog"]?.bool == true ? .backlog : .todo
+        let blockers = TaskBlocker.list(from: customFields["blockers"])
+        return PlanTask(
+            id: entry.id, title: name(customFields["taskDescription"], entry.content), status: status,
+            scheduledDate: day(customFields["scheduledDate"]), scheduledTime: nonEmpty(customFields["scheduledTime"]),
+            scheduledPart: nonEmpty(customFields["scheduledPart"]), deadline: day(customFields["deadline"]),
+            deadlineTime: nonEmpty(customFields["deadlineTime"]), priority: customFields["priority"]?.string ?? "none",
+            goalID: idString(customFields["parentGoalId"]), milestoneID: idString(customFields["parentMilestoneId"]),
+            openChecklistItems: customFields["taskFormat"]?.string == "list"
+                ? (customFields["checklist"]?.array ?? []).filter { checklistItem in checklistItem["done"]?.bool != true }.count : 0,
+            createdDay: entry.createdDay, taskType: nonEmpty(customFields["taskType"]),
+            blockerList: blockers.isEmpty ? nil : blockers)
+    }
+
+    static func goal(_ entry: EntryFields) -> Goal {
+        let customFields = entry.customFields
+        var status = customFields["goalStatus"]?.string ?? "new"
+        if status == "active" || status == "archived" { status = "new" }
+        return Goal(id: entry.id, title: name(customFields["goalObjective"], entry.content), status: status,
+                    longTerm: customFields["goalType"]?.string == "long_term",
+                    category: nonEmpty(customFields["goalCategory"]), startOn: day(customFields["startOn"]),
+                    targetDate: day(customFields["targetDate"]))
+    }
+
+    static func milestone(_ entry: EntryFields) -> Milestone {
+        let customFields = entry.customFields
+        let status = customFields["isCompleted"]?.bool == true ? "completed" : (customFields["milestoneStatus"]?.string ?? "not_started")
+        return Milestone(id: entry.id, title: name(customFields["milestoneObjective"], entry.content), status: status,
+                         goalID: idString(customFields["parentGoalId"]), startOn: day(customFields["startOn"]),
+                         targetDate: day(customFields["targetDate"]))
+    }
+
+    static func calendarItem(_ entry: EntryFields, isMeeting: Bool) -> CalendarItem? {
+        let customFields = entry.customFields
+        guard let start = day(customFields["startDate"]) ?? entry.createdDay else { return nil }
+        return CalendarItem(
+            id: entry.id, isMeeting: isMeeting,
+            title: name(isMeeting ? customFields["meetingName"] : (customFields["eventName"] ?? customFields["calendarTitle"]), entry.content),
+            startDate: start, startTime: nonEmpty(customFields["startTime"]), endDate: day(customFields["endDate"]),
+            endTime: nonEmpty(customFields["endTime"]), allDay: customFields["allDay"]?.bool ?? false,
+            location: nonEmpty(customFields["location"]), attendees: isMeeting ? nonEmpty(customFields["attendees"]) : nil,
+            repeatRule: RepeatRule(fields: customFields))
+    }
+
+    static func habit(_ entry: EntryFields, habitLog: [String: JSONValue]) -> Habit {
+        let customFields = entry.customFields
+        var log: [String: String] = [:]
+        for (month, monthValue) in habitLog[entry.id]?.object ?? [:] { if let monthMarks = monthValue.string { log[month] = monthMarks } }
+        return Habit(
+            id: entry.id, name: name(customFields["habitName"], entry.content), targetCount: max(1, customFields["targetCount"]?.int ?? 1),
+            targetPeriod: customFields["targetPeriod"]?.string ?? "day",
+            days: Weekdays.parse(customFields["days"]), isActive: customFields["isActive"]?.bool != false,
+            goalID: idString(customFields["parentGoalId"]), log: log)
+    }
+
+    /// The longest a routine session is counted at, in minutes (a typed "1e400" is not a length).
+    static let maxRoutineMinutes = 24 * 60
+
+    static func routine(_ entry: EntryFields) -> Routine? {
+        let customFields = entry.customFields
+        guard customFields["isActive"]?.bool != false else { return nil }
+        let items = (customFields["items"]?.array ?? []).filter { item in !((item["name"]?.string ?? "").trimmingCharacters(in: .whitespaces).isEmpty) }
+        let typedMinutes = Double((customFields["duration"]?.string ?? customFields["duration"]?.double.map { String($0) } ?? "").trimmingCharacters(in: .whitespaces)) ?? 0
+        let summedMinutes = items.reduce(0.0) { total, item in total + amountMinutes(item["amount"]?.string ?? "") }
+        let chosenMinutes = typedMinutes.isFinite && typedMinutes > 0 ? typedMinutes : summedMinutes
+        let minutes = Int(safelyRounding: min(Double(maxRoutineMinutes), max(0, chosenMinutes))) ?? 0
+        let times = (customFields["scheduleTimes"]?.array ?? []).compactMap(\.string).filter { !$0.isEmpty }
+        return Routine(id: entry.id, name: nonEmpty(customFields["routineName"]) ?? String(plainText(fromHTML: entry.content).prefix(120)).ifEmpty("Exercise"),
+                       exerciseType: nonEmpty(customFields["exerciseType"]) ?? "yoga",
+                       minutes: minutes,
+                       itemIDs: items.compactMap { item in item["id"]?.string },
+                       days: Weekdays.parse(customFields["days"]),
+                       times: customFields["scheduleTimes"]?.array == nil ? ["07:00"] : times,
+                       trainingCategory: nonEmpty(customFields["trainingCategory"]) ?? "")
+    }
+
+    /// Only which routine slot a session was logged for (never its notes).
+    static func readExerciseSession(_ entry: EntryFields, into reading: inout EntryReading) {
+        guard let link = entry.metadata["_routineLink"]?.string else { return }
+        let linkParts = link.split(separator: "|")
+        guard linkParts.count == 3, String(linkParts[1]) >= reading.weekAgo else { return }
+        reading.routineSessions[link] = entry.id
+    }
+
+    static func mediaItem(_ entry: EntryFields) -> MediaItem {
+        let customFields = entry.customFields
+        let rating = customFields["rating"]?.double ?? Double(customFields["rating"]?.string ?? "") ?? 0
+        let progress = customFields["progress"]?.int ?? Int(customFields["progress"]?.string ?? "") ?? 0
+        return MediaItem(id: entry.id, title: name(customFields["mediaTitle"], entry.content), type: nonEmpty(customFields["mediaType"]) ?? "book",
+                         creator: nonEmpty(customFields["creator"]) ?? "", album: nonEmpty(customFields["album"]) ?? "",
+                         season: nonEmpty(customFields["season"]) ?? "", year: nonEmpty(customFields["year"]) ?? customFields["year"]?.int.map(String.init) ?? "",
+                         genre: nonEmpty(customFields["genre"]) ?? "", rating: rating.isFinite ? max(0, min(5, rating)) : 0, shelf: customFields["shelf"]?.string ?? "",
+                         progress: max(0, min(100, progress)), notes: nonEmpty(customFields["notes"], max: maxText) ?? "",
+                         tags: EntryTags.of(customFields))
+    }
+
+    static func medication(_ entry: EntryFields) -> Medication {
+        let customFields = entry.customFields
+        return Medication(
+            id: entry.id, name: name(customFields["medicationName"], entry.content), dosage: String((customFields["dosage"]?.string ?? "").prefix(maxName)),
+            frequency: customFields["frequency"]?.string ?? "custom",
+            scheduleTimes: (customFields["scheduleTimes"]?.array ?? []).compactMap(\.string),
+            isActive: customFields["isActive"]?.bool != false)
+    }
+
+    static func readPriorities(_ entry: EntryFields, into reading: inout EntryReading) {
+        guard entry.created > (reading.newestPriorities?.created ?? "") else { return }
+        let items = PriorityList.items(from: entry.customFields["priorities"]).map { priority in
+            PriorityList.Item(text: String(priority.text.prefix(maxText)), done: priority.done, id: priority.id)
+        }
+        reading.newestPriorities = (entry.created, PriorityList(day: entry.createdDay ?? "", items: items, entryID: entry.id))
+    }
+
+    static func readWins(_ entry: EntryFields, into reading: inout EntryReading) {
+        guard entry.created > (reading.newestWins?.created ?? "") else { return }
+        let items = (entry.customFields["wins"]?.array ?? []).compactMap { win -> WinsList.Item? in
+            guard let winID = win["id"]?.string, let winText = win["text"]?.string, !winText.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+            return .init(id: winID, text: String(winText.prefix(maxText)))
+        }
+        reading.newestWins = (entry.created, WinsList(entryID: entry.id, day: entry.createdDay ?? "", items: items))
+    }
+
+    static func readShoppingList(_ entry: EntryFields, into reading: inout EntryReading) {
+        let items = (entry.customFields["items"]?.array ?? []).compactMap { shoppingItem -> ShoppingList.Item? in
+            guard let itemID = shoppingItem["id"]?.string, let itemName = shoppingItem["name"]?.string, !itemName.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+            return .init(id: itemID, name: String(itemName.prefix(maxName)), category: String((shoppingItem["category"]?.string ?? "other").prefix(maxName)), checked: shoppingItem["checked"]?.bool ?? false)
+        }
+        // Active, as Chronicles counts it: empty, or something still to get
+        guard items.isEmpty || items.contains(where: { item in !item.checked }) else { return }
+        let title = plainText(fromHTML: entry.content).split(separator: "\n").first.map(String.init) ?? ""
+        reading.openShopping.append((entry.created, ShoppingList(entryID: entry.id, title: title.isEmpty ? "Shopping list" : String(title.prefix(80)), items: items)))
+    }
+
+    /// Every planned day across the saved weekly menus (a later week's plan for a day wins).
+    static func readMenuPlan(_ entry: EntryFields, into reading: inout EntryReading) {
+        for (plannedDay, plan) in entry.customFields["days"]?.object ?? [:] where Day.isValid(plannedDay) {
+            let meals = PlannedMeal.slots.compactMap { slot -> PlannedMeal? in
+                let meal = plan[slot]
+                let typedName = (meal?["mealName"]?.string).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
+                    ?? meal?["recipeName"]?.string ?? ""
+                let trimmed = typedName.trimmingCharacters(in: .whitespacesAndNewlines)
+                return trimmed.isEmpty ? nil : PlannedMeal(slot: slot, name: String(trimmed.prefix(maxName)))
+            }
+            if !meals.isEmpty { reading.menuDays[String(plannedDay.prefix(Day.keyLength))] = meals }
+        }
+    }
+
+    /// A training plan's categories' names, each once (Chronicles' categoryNames).
+    static func readTrainingPlan(_ entry: EntryFields, into reading: inout EntryReading) {
+        for category in entry.customFields["categories"]?.array ?? [] {
+            let categoryName = (category["name"]?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !categoryName.isEmpty, !reading.trainingCategories.contains(where: { known in known.lowercased() == categoryName.lowercased() }) {
+                reading.trainingCategories.append(String(categoryName.prefix(maxName)))
+            }
+        }
     }
 
     /// Bill schedules. Reads `amountCents` only to decide whether part payments
@@ -312,26 +432,18 @@ public enum ExportParser {
         return quantity
     }
 
-    /// Chronicles' `topicKind`: the built-in kind a topic name holds, nil for a text topic.
+    /// Chronicles' `topicKind`: the built-in kind a topic name holds (`EntryKind`'s raw value),
+    /// "smith" for Smith's own topics, nil for a text topic.
     public static func kind(of topicName: String?) -> String? {
-        guard let normalizedName = topicName?.trimmingCharacters(in: .whitespaces).lowercased(), !normalizedName.isEmpty else { return nil }
-        let kindsByName: [String: String] = [
-            "task": "task", "tasks": "task", "goal": "goal", "milestone": "milestone",
-            "event": "event", "events": "event", "meeting": "meeting", "meetings": "meeting",
-            "meals": "food", "medication": "medication", "symptom": "symptom", "exercise": "exercise",
-            "allergy": "allergy", "shopping list": "shopping_list", "shopping lists": "shopping_list", "recipe": "recipe", "recipes": "recipe",
-            "priorities": "priorities", "wins": "wins", "wellness": "wellness", "menu plan": "menu_plan",
-            "change": "change", "changes": "change", "routine": "routine", "routines": "routine", "exercise routines": "routine", "exercise schedules": "routine",
-            "exercise schedule": "routine", "exercise routine": "routine", "training plan": "training_plan",
-            "training plans": "training_plan", "media": "media", "media journal": "media", "media library": "media",
-            "habit": "habit", "habits": "habit",
-        ]
-        if let builtInKind = kindsByName[normalizedName] { return builtInKind }
-        // Smith's own topics (memories, letters, summaries): not journal, not plan data
-        // (The old "Letters" name too: never summarized as journal, whoever wrote in it)
-        if SmithTopics.which(normalizedName) != nil || SmithTopics.isLegacyLetters(normalizedName) { return "smith" }
-        if normalizedName.contains("time track") || normalizedName.hasPrefix("timesheet") || normalizedName == "time log" || normalizedName == "time tracker" { return "time_tracking" }
-        return nil
+        if let entryKind = EntryKind.of(topicName: topicName) { return entryKind.rawValue }
+        return isSmithTopic(topicName) ? "smith" : nil
+    }
+
+    /// Smith's own topics (memories, letters, summaries): not journal, not plan data.
+    /// (The old "Letters" name too: never summarized as journal, whoever wrote in it.)
+    static func isSmithTopic(_ topicName: String?) -> Bool {
+        guard let normalizedName = topicName?.trimmingCharacters(in: .whitespaces).lowercased(), !normalizedName.isEmpty else { return false }
+        return SmithTopics.which(normalizedName) != nil || SmithTopics.isLegacyLetters(normalizedName)
     }
 
     /// The topic an entry is in, from its metadata. Chronicles saves the id as a number;
@@ -390,13 +502,7 @@ public enum ExportParser {
         return text
     }
 
-    static func parseISO(_ text: String) -> Date? {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = formatter.date(from: text) { return date }
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter.date(from: text)
-    }
+    static func parseISO(_ text: String) -> Date? { Day.moment(fromISO: text) }
 }
 
 extension String {

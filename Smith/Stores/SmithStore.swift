@@ -50,8 +50,16 @@ final class SmithStore {
     /// Memories, letters or summaries are on the disk but couldn't be opened. Smith's
     /// copy in Chronicles must then be taken as it is, never "tidied" to match an empty device.
     private(set) var smithRecordsUnreadable = false
+    /// The saved copy of the day's picture or the journal summaries is on the disk but won't
+    /// open. It is never saved over (an empty one would replace it) until it is removed
+    /// (Remove Chronicles data, or Erase everything).
+    private(set) var chroniclesDataUnreadable = false
     /// After a late load, for the parts that read the settings when they were made.
     var onLoaded: (() -> Void)?
+    /// Smith was unlocked and the personal files are open (drafts kept at the lock come back).
+    var onVaultOpened: (() -> Void)?
+    /// Smith is locking and the vault key is still here: the last chance to seal what is in memory.
+    var onBeforeVaultCloses: (() -> Void)?
     /// After "Erase everything": the agreement with Chronicles goes too.
     var onErased: (() -> Void)?
 
@@ -89,6 +97,9 @@ final class SmithStore {
         case .unreadable: return
         }
         loaded = true
+        EncryptedFile.acceptsLegacyDeviceKey = !settings.vaultFilesNameBound
+        // Settings (or another device-key file) in the form from before files were bound to their names
+        resealLegacyFiles()
         RequestLogStore.start()
         // Everything personal waits for Smith to be unlocked (`openVault`)
     }
@@ -100,7 +111,7 @@ final class SmithStore {
         let wasLoaded = loaded
         loaded = false   // loading is not a change: nothing is saved back from here
         applyingFromChronicles = true
-        defer { applyingFromChronicles = false; loaded = wasLoaded; resealLegacyFiles() }
+        defer { applyingFromChronicles = false; loaded = wasLoaded; resealLegacyFiles(); onVaultOpened?() }
         // Each of Smith's own files is read once. One that is there but won't open or
         // decode is "unreadable", never "empty": an empty list here would be sent to
         // Chronicles as "everything was deleted".
@@ -117,8 +128,11 @@ final class SmithStore {
         let savedLetters = opened(Records<Letter>.self, "letters.smith")
         let savedReminders = opened([Reminder].self, "reminders.smith")
         smithRecordsUnreadable = unreadable
-        snapshot = EncryptedFile.read(ChroniclesSnapshot.self, "chronicles.smith")
-        journal = EncryptedFile.read([JournalRecord].self, "journal-vault.smith") ?? []
+        // The Chronicles copy the same way: one that won't open is flagged, and never saved over
+        unreadable = false
+        snapshot = opened(ChroniclesSnapshot.self, "chronicles.smith")
+        journal = opened([JournalRecord].self, "journal-vault.smith") ?? []
+        chroniclesDataUnreadable = unreadable
         aboutYou = savedAboutYou ?? AboutYouStore()
         conversations = savedConversations?.items ?? []; conversationTombstones = savedConversations?.tombstones ?? []
         letters = savedLetters?.items ?? []; letterTombstones = savedLetters?.tombstones ?? []
@@ -128,21 +142,36 @@ final class SmithStore {
         RequestLogStore.open()
     }
 
-    /// Files from before the vault key were sealed under the device key: once read,
-    /// they are saved again under the vault key, so the device key no longer opens them.
+    /// Files read in an older form (personal ones under the old device key, or any sealed
+    /// before files were bound to their names) are sealed again as they are written now, with
+    /// the same contents, so the older form is no longer needed to open them. Once every
+    /// personal file on the disk opens in the new form under the vault key, the old device
+    /// key is no longer accepted for personal files.
     private func resealLegacyFiles() {
-        let legacy = EncryptedFile.takeLegacyReads()
-        guard loaded, !legacy.isEmpty else { return }
-        if legacy.contains("chronicles.smith"), let snapshot { save(snapshot, "chronicles.smith") }
-        if legacy.contains("journal-vault.smith") { save(journal, "journal-vault.smith") }
-        if legacy.contains("about-you.smith") { save(aboutYou, "about-you.smith") }
-        if legacy.contains("conversations.smith") { save(Records(items: conversations, tombstones: conversationTombstones), "conversations.smith") }
-        if legacy.contains("letters.smith") { save(Records(items: letters, tombstones: letterTombstones), "letters.smith") }
-        if legacy.contains("reminders.smith") { save(reminders, "reminders.smith") }
+        guard loaded else { return }
+        var names = EncryptedFile.takeLegacyReads()
+        let migrating = !settings.vaultFilesNameBound && EncryptedFile.vaultIsOpen
+        // Until the migration is done, every personal file is checked (some are read elsewhere, later)
+        if migrating { names.formUnion(EncryptedFile.personalFiles) }
+        var everyPersonalFileBound = true
+        for name in names.sorted() where EncryptedFile.exists(name) {
+            let bound = EncryptedFile.resealRaw(name)
+            // drafts.smith is only ever written in the new form; one that won't open was
+            // left by another account and must not hold the migration open for good
+            if !bound, EncryptedFile.personalFiles.contains(name), name != LockedDrafts.file { everyPersonalFileBound = false }
+        }
+        if migrating, everyPersonalFileBound {
+            updateLocalSettings { updated in updated.vaultFilesNameBound = true }
+            EncryptedFile.acceptsLegacyDeviceKey = false
+        }
     }
 
     /// Smith locked: the key goes, and so does everything personal held in memory.
     func closeVault() {
+        // What is being written is sealed while the key is still here
+        onBeforeVaultCloses?()
+        // A request-log save still waiting is written now, while it can still be sealed
+        RequestLogStore.close()
         // The key first, so clearing the values below can't write empty files over the real ones
         EncryptedFile.setVaultKey(nil)
         applyingFromChronicles = true
@@ -154,8 +183,8 @@ final class SmithStore {
         // The list leaves memory; notifications already set still arrive while Smith is locked
         reminders = []
         memorySummary = MemorySummary.Cache()
-        RequestLogStore.close()
         smithRecordsUnreadable = false
+        chroniclesDataUnreadable = false
     }
 
     struct Records<T: Codable>: Codable { var items: [T]; var tombstones: [Tombstone] }
@@ -185,16 +214,24 @@ final class SmithStore {
 
     /// Only what changed is written: a refresh that brought nothing new (most of them)
     /// doesn't encode, seal and rewrite the whole journal vault.
+    ///
+    /// While the saved copy won't open (`chroniclesDataUnreadable`), the new data is used in
+    /// memory but not saved over it; that is said once.
     func replaceChronicles(_ newSnapshot: ChroniclesSnapshot, journal records: [JournalRecord]) {
+        if chroniclesDataUnreadable, !toldChroniclesDataUnreadable, newSnapshot != snapshot || records != journal {
+            toldChroniclesDataUnreadable = true
+            onSaveFailed?("Smith’s saved copy of your Chronicles data won’t open, so it isn’t being replaced. To start it afresh, use Remove Chronicles data from this device.")
+        }
         if newSnapshot != snapshot {
             snapshot = newSnapshot
-            save(newSnapshot, "chronicles.smith")
+            if !chroniclesDataUnreadable { save(newSnapshot, "chronicles.smith") }
         }
         if records != journal {
             journal = records
-            save(records, "journal-vault.smith")
+            if !chroniclesDataUnreadable { save(records, "journal-vault.smith") }
         }
     }
+    private var toldChroniclesDataUnreadable = false
 
     var journalDigestText: String? {
         let today = Day.key()
@@ -217,7 +254,7 @@ final class SmithStore {
     }
 
     func editConversation(_ conversationID: UUID, text: String, noteIDs: [UUID]? = nil) {
-        guard let conversationIndex = conversations.firstIndex(where: { $0.id == conversationID }) else { return }
+        guard let conversationIndex = conversations.firstIndex(where: { conversation in conversation.id == conversationID }) else { return }
         conversations[conversationIndex].text = text
         if let noteIDs { conversations[conversationIndex].noteIDs = Array(Set((conversations[conversationIndex].noteIDs ?? []) + noteIDs)) }
         conversations[conversationIndex].updatedAt = Date()
@@ -230,7 +267,7 @@ final class SmithStore {
         // A duplicate merged into another isn't gone from memory: its summaries stay as they are
         let marked = Set(aboutYou.erased.map(\.id))
         let present = Set(aboutYou.facts.map(\.id))
-        let gone = previous.facts.filter { marked.contains($0.id) && !present.contains($0.id) }
+        let gone = previous.facts.filter { fact in marked.contains(fact.id) && !present.contains(fact.id) }
         guard !gone.isEmpty else { return }
         let linked = SummaryLinks.link(conversations, toDeleted: gone)
         guard linked != conversations else { return }
@@ -242,13 +279,13 @@ final class SmithStore {
     }
 
     func deleteConversation(_ conversationID: UUID) {
-        conversations.removeAll { $0.id == conversationID }
+        conversations.removeAll { conversation in conversation.id == conversationID }
         conversationTombstones.append(Tombstone(id: conversationID, deletedAt: Date()))
         saveConversations()
     }
 
     func clearConversations() {
-        conversationTombstones += conversations.map { Tombstone(id: $0.id, deletedAt: Date()) }
+        conversationTombstones += conversations.map { conversation in Tombstone(id: conversation.id, deletedAt: Date()) }
         conversations = []
         saveConversations()
     }
@@ -262,12 +299,12 @@ final class SmithStore {
 
     /// Adds a reminder, or replaces the one with the same id.
     func saveReminder(_ reminder: Reminder) {
-        if let reminderIndex = reminders.firstIndex(where: { $0.id == reminder.id }) { reminders[reminderIndex] = reminder } else { reminders.append(reminder) }
+        if let reminderIndex = reminders.firstIndex(where: { saved in saved.id == reminder.id }) { reminders[reminderIndex] = reminder } else { reminders.append(reminder) }
         saveReminders()
     }
 
     func deleteReminder(_ reminderID: UUID) {
-        reminders.removeAll { $0.id == reminderID }
+        reminders.removeAll { reminder in reminder.id == reminderID }
         saveReminders()
     }
 
@@ -286,14 +323,14 @@ final class SmithStore {
 
     /// Heart a letter, or un-heart it.
     func setFavorite(_ letterID: UUID, _ favorite: Bool) {
-        guard let letterIndex = letters.firstIndex(where: { $0.id == letterID }) else { return }
+        guard let letterIndex = letters.firstIndex(where: { letter in letter.id == letterID }) else { return }
         letters[letterIndex].favorite = favorite
         letters[letterIndex].updatedAt = Date()
         saveLetters()
     }
 
     func deleteLetter(_ letterID: UUID) {
-        letters.removeAll { $0.id == letterID }
+        letters.removeAll { letter in letter.id == letterID }
         letterTombstones.append(Tombstone(id: letterID, deletedAt: Date()))
         saveLetters()
     }
@@ -325,9 +362,9 @@ final class SmithStore {
         var updatedAboutYou = aboutYou
         updatedAboutYou.applySyncedFacts(records.compactMap { record in if case .fact(let fact) = record { fact } else { nil } })
         if updatedAboutYou != aboutYou { aboutYou = updatedAboutYou }
-        let newLetters = records.compactMap { record in if case .letter(let letter) = record { letter } else { nil } }.sorted { $0.date < $1.date }
+        let newLetters = records.compactMap { record in if case .letter(let letter) = record { letter } else { nil } }.sorted { earlier, later in earlier.date < later.date }
         if newLetters != letters { letters = newLetters; saveLetters() }
-        let newConversations = records.compactMap { record in if case .conversation(let conversation) = record { conversation } else { nil } }.sorted { $0.day < $1.day }
+        let newConversations = records.compactMap { record in if case .conversation(let conversation) = record { conversation } else { nil } }.sorted { earlier, later in earlier.day < later.day }
         if newConversations != conversations { conversations = newConversations; saveConversations() }
         // The summaries just read may not be linked yet to a note deleted in this same sync
         linkSummaries(toDeletedSince: before)
@@ -343,6 +380,7 @@ final class SmithStore {
         EncryptedFile.delete("chronicles.smith")
         EncryptedFile.delete("journal-vault.smith")
         snapshot = nil; journal = []
+        chroniclesDataUnreadable = false; toldChroniclesDataUnreadable = false
         updateLocalSettings { settings in settings.chroniclesHome = nil; settings.chroniclesWallpaper = nil }
     }
 
@@ -357,16 +395,18 @@ final class SmithStore {
         onRemindersChanged?()
         // Last, so the saves the lines above trigger don't put files back
         for fileName in ["chronicles.smith", "journal-vault.smith", "about-you.smith", "conversations.smith", "letters.smith",
-                  "reminders.smith", "settings.smith", "smith-cloud.smith", "memory-summary.smith"] {
+                  "reminders.smith", "settings.smith", "smith-cloud.smith", "memory-summary.smith", LockedDrafts.file] {
             EncryptedFile.delete(fileName)
         }
         RequestLogStore.erase()
         smithRecordsUnreadable = false
+        chroniclesDataUnreadable = false; toldChroniclesDataUnreadable = false
         // Every saved secret goes: the AI keys, the quick-unlock copy, and the storage key
         // (a fresh one is made at the next save; also the way out when the old one won't open)
         Keychain.eraseAll()
         for key in ["lastSync", "requestLogOn", "todayShoppingList", "fahrenheit"] { UserDefaults.standard.removeObject(forKey: key) }
         EncryptedFile.setVaultKey(nil)
+        EncryptedFile.acceptsLegacyDeviceKey = true
         loaded = true
         onErased?()
     }

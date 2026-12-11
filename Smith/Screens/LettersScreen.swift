@@ -75,10 +75,12 @@ struct LettersScreen: View {
                 #if os(macOS)
                 .frame(minWidth: 520, minHeight: 600)
                 #endif
+                .smithSheet()
         }
         // Letters have their own writing: no message box for the companion under them
         .onAppear { app.hidesMessageBar = true }
-        .onDisappear { writingTask = nil; app.voice.stopSpeaking(); app.hidesMessageBar = false }
+        // A letter being written is finished and kept even if they leave the page meanwhile
+        .onDisappear { app.voice.stopSpeaking(); app.hidesMessageBar = false }
     }
 
     private var settings: SmithSettings { app.store.settings }
@@ -352,7 +354,7 @@ struct LettersScreen: View {
             do {
                 let written = try await HenryWriter.write(store: app.store, message: message, writer: chosen)
                 let text = written.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                // Stopped part-way, or locked meanwhile: no whole letter, so nothing is kept
+                // Replaced by a newer letter, or locked meanwhile: this one is not kept
                 guard !Task.isCancelled, app.chronicles.isUnlocked else { return }
                 guard !text.isEmpty else { problem = "The letter didn’t come through. Please try once more."; return }
                 risk = written.risk.isRisk ? written.risk : nil

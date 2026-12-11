@@ -23,9 +23,19 @@ final class ReminderNotifier: NSObject, UNUserNotificationCenterDelegate {
     /// The system keeps at most 64 waiting; Smith schedules the soonest of these.
     private static let maxScheduled = 60
 
+    /// The kind every Smith notification is sent as. With previews set to show only when
+    /// the device is unlocked (the system's setting), a locked screen shows the title and
+    /// this placeholder instead of what the reminder says.
+    private static let categoryID = "smith-private"
+    private static let hiddenPreviewPlaceholder = "Unlock to see it."
+
     /// So a reminder also shows while Smith is the app in front.
     func start() {
-        UNUserNotificationCenter.current().delegate = self
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        center.setNotificationCategories([UNNotificationCategory(identifier: Self.categoryID, actions: [], intentIdentifiers: [],
+                                                                 hiddenPreviewsBodyPlaceholder: Self.hiddenPreviewPlaceholder,
+                                                                 options: [.hiddenPreviewsShowTitle])])
         Task { await readPermission() }
     }
 
@@ -52,14 +62,15 @@ final class ReminderNotifier: NSObject, UNUserNotificationCenterDelegate {
     private func schedule() {
         let now = Date()
         let calendar = Calendar.current
+        // No medicine's name: a notification can be read by anyone who glances at the screen
         let doseItems = doses.map { dose in
-            (title: "Medication", text: "\(dose.name) was due at \(dose.dueText) and isn't logged yet.", id: "dose-" + dose.id,
+            (title: "Medication", text: "A dose due at \(dose.dueText) isn’t logged yet.", id: "dose-" + dose.id,
              at: dose.due.addingTimeInterval(DoseSchedule.grace))
-        }.filter { $0.at > now }
-        let reminderItems = reminders.filter { !$0.done }
+        }.filter { item in item.at > now }
+        let reminderItems = reminders.filter { reminder in !reminder.done }
             .compactMap { reminder in reminder.fireDate(calendar: calendar).map { fireDate in (title: "Reminder", text: reminder.text, id: "reminder-" + reminder.id.uuidString, at: fireDate) } }
-            .filter { $0.at > now }
-        let due = (doseItems + reminderItems).sorted { $0.at < $1.at }.prefix(Self.maxScheduled)
+            .filter { item in item.at > now }
+        let due = (doseItems + reminderItems).sorted { earlier, later in earlier.at < later.at }.prefix(Self.maxScheduled)
             .map { notice in (title: notice.title, text: notice.text, id: notice.id, when: calendar.dateComponents([.year, .month, .day, .hour, .minute], from: notice.at)) }
         let previous = running
         running = Task {
@@ -79,6 +90,7 @@ final class ReminderNotifier: NSObject, UNUserNotificationCenterDelegate {
                 content.title = item.title
                 content.body = item.text
                 content.sound = .default
+                content.categoryIdentifier = Self.categoryID
                 let trigger = UNCalendarNotificationTrigger(dateMatching: item.when, repeats: false)
                 try? await center.add(UNNotificationRequest(identifier: "smith-" + item.id, content: content, trigger: trigger))
             }

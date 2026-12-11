@@ -41,7 +41,7 @@ struct SmithApp: App {
             }
         }
 
-        MenuBarExtra(isInserted: Binding(get: { app.store.settings.showMenuBarIcon }, set: { shown in app.store.updateLocalSettings { $0.showMenuBarIcon = shown } })) {
+        MenuBarExtra(isInserted: Binding(get: { app.store.settings.showMenuBarIcon }, set: { shown in app.store.updateLocalSettings { settings in settings.showMenuBarIcon = shown } })) {
             MenuBarContent().environment(app)
         } label: {
             Image(systemName: "circle.circle")
@@ -55,6 +55,13 @@ struct SmithApp: App {
     }
 
     #if os(macOS)
+    /// Fewer characters than this after the wake phrase is a stray sound, not a request.
+    private static let minimumSpokenRequestLength = 3
+    /// After the wake word fires, how long before checking whether the conversation is over.
+    private static let wakeWordRearmDelay = Duration.seconds(1.5)
+    /// How often to check whether the conversation is over, to listen for the wake word again.
+    private static let conversationCheckInterval = Duration.seconds(0.5)
+
     @MainActor static func macStartup() async {
         let app = AppModel.shared
         #if DEBUG
@@ -78,7 +85,7 @@ struct SmithApp: App {
             return true
         }
         WakeWatcher.shared.start { AppModel.shared.store.settings.lastGreetingDay }
-        WakeWordListener.shared.onWake = { after in
+        WakeWordListener.shared.onWake = { requestAfterWake in
             let app = AppModel.shared
             // Ready to talk: just the orb in the corner. Locked, or something to answer first
             // (the safety check, consent): the panel, which shows it; what was said is not sent
@@ -87,21 +94,22 @@ struct SmithApp: App {
             if ready {
                 // A conversation by voice: after each reply Sam listens again by itself
                 app.handsFree = true
-                if after.count > 3 { app.typedSpoken(after) } else { app.listenOnce() }
+                if requestAfterWake.count > SmithApp.minimumSpokenRequestLength { app.typedSpoken(requestAfterWake) } else { app.listenOnce() }
             }
             Task {
                 // Listening for the wake word again as soon as the conversation is over (not
-                // while Sam listens or talks: one microphone)
-                try? await Task.sleep(for: .seconds(1.5))
-                while app.handsFree || app.voice.state != .idle || app.brain.isThinking { try? await Task.sleep(for: .seconds(0.5)) }
-                if app.store.settings.macWakeWord { WakeWordListener.shared.start() }
+                // while Sam listens or talks: one microphone). A lock, or listening that couldn't
+                // start, ends a hands-free conversation too (see AppModel), so this always ends.
+                try? await Task.sleep(for: SmithApp.wakeWordRearmDelay)
+                while app.handsFree || app.voice.state != .idle || app.brain.isThinking { try? await Task.sleep(for: SmithApp.conversationCheckInterval) }
+                if app.store.settings.macWakeWord { WakeWordListener.shared.startUnlessPaused() }
             }
         }
         // One microphone: the wake word lets go of it while Smith listens or speaks
         app.voice.onBusyChanged = { busy in
             if busy { WakeWordListener.shared.hold() } else { WakeWordListener.shared.release() }
         }
-        if app.store.settings.macWakeWord { WakeWordListener.shared.start() }
+        if app.store.settings.macWakeWord { WakeWordListener.shared.startUnlessPaused() }
     }
     #endif
 }

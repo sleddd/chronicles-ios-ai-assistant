@@ -23,7 +23,8 @@ final class ChroniclesConnection {
     struct Undoable: Identifiable, Equatable {
         let id = UUID()
         let summary: String
-        let action: UndoAction
+        /// What undoing it does (after a partial undo, only the parts still to put back).
+        var action: UndoAction
         let expires: Date
     }
 
@@ -58,17 +59,16 @@ final class ChroniclesConnection {
     static let defaultServer = "https://mydailychronicles.com"
 
     /// Memories, letters and summaries, kept in Chronicles so every device has the same.
-    @ObservationIgnored private(set) var cloud: SmithCloud!
+    @ObservationIgnored let cloud: SmithCloud
 
     init(store: SmithStore) {
         self.store = store
         state = store.settings.chroniclesEmail == nil ? .notSetUp : .locked
-        cloud = SmithCloud(store: store,
-                           writer: { [unowned self] in
-                               if let session = self.session, let client = self.client { ChroniclesWriter(client: client, session: session) } else { nil }
-                           },
-                           account: { [unowned self] in self.isUnlocked ? self.store.settings.chroniclesEmail : nil },
-                           takenTopicIDs: { [unowned self] in await self.sync?.knownTopicIDs() ?? [] })
+        cloud = SmithCloud(store: store)
+        // Connected once everything here is set up: the cloud asks this connection for its writer
+        cloud.connect(writer: { [unowned self] in self.liveWriter },
+                      account: { [unowned self] in self.isUnlocked ? self.store.settings.chroniclesEmail : nil },
+                      takenTopicIDs: { [unowned self] in await self.sync?.knownTopicIDs() ?? [] })
     }
 
     /// Called whenever Smith locks, so whatever is under way elsewhere (a reply, speech) stops too.
@@ -206,11 +206,10 @@ final class ChroniclesConnection {
         state = .locked
     }
 
-    /// Forget the account on this device (back to Export All imports).
+    /// Forget the account on this device (back to Export All imports). Ends the session
+    /// once (`signOut` forgets the quick-unlock copy, so `lock` signs out on the server).
     func disconnect() {
-        if let session, let client { Task { await client.signOut(session) } }
-        Self.forgetQuickUnlock()
-        lock()
+        signOut()
         store.updateLocalSettings { settings in settings.chroniclesEmail = nil }
         state = .notSetUp
     }
@@ -341,26 +340,51 @@ final class ChroniclesConnection {
 
     // MARK: sync
 
+    /// How often the loop asks Chronicles "anything new?" (one light request).
+    private static let changeCheckInterval: Duration = .seconds(20)
+    /// A full sync at least this often: doses, bills and settings aren't in the change feed.
+    private static let fullSyncInterval: TimeInterval = 5 * 60
+    /// While Chronicles moves to a new key: tried again this often.
+    private static let rekeyingRetryInterval: TimeInterval = 2 * 60
+    /// After failed syncs in a row, the wait before the next try: this, doubled per failure…
+    private static let retryBackoffBase: TimeInterval = 30
+    /// …doubled at most this many times…
+    private static let retryBackoffMaxDoublings = 6
+    /// …and never longer than this.
+    private static let retryBackoffLongest: TimeInterval = 10 * 60
+
+    /// The wait after `failures` failed syncs in a row: 1 minute, then 2, 4, up to 10.
+    static func retryWait(afterFailures failures: Int) -> TimeInterval {
+        min(retryBackoffLongest, retryBackoffBase * pow(2, Double(min(failures, retryBackoffMaxDoublings))))
+    }
+
     private func startRefreshLoop() {
         refreshTask?.cancel()
         refreshTask = Task { [weak self] in
             // Changes made in Chronicles (or on the other device) arrive on their own:
-            // every 20 seconds one light "anything new?" request, and a sync only when
-            // there is. Doses, bills and settings aren't in that feed, so every 5 minutes anyway.
+            // one light "anything new?" request now and then, and a sync only when there is.
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(20))
+                try? await Task.sleep(for: Self.changeCheckInterval)
                 guard let self, !Task.isCancelled else { return }
-                self.checkAutoLock()
-                guard self.state == .unlocked, !self.syncing, let sync = self.sync else { continue }
-                // After a failure (offline, the day's limit): 1 minute, then 2, 4, up to 10
-                if self.failedRefreshes > 0,
-                   Date().timeIntervalSince(self.lastAttempt) < min(600, 30 * pow(2, Double(min(self.failedRefreshes, 6)))) { continue }
-                let every: TimeInterval = self.rekeying ? 2 * 60 : 5 * 60
-                var due = Date().timeIntervalSince(self.lastSync ?? .distantPast) > every
-                if !due && !self.rekeying { due = await sync.hasChanges() }
-                if due { await self.refresh() }
+                await self.loopTick()
             }
         }
+    }
+
+    /// One turn of the refresh loop: auto-lock, then a sync if one is due or Chronicles has changes.
+    private func loopTick() async {
+        checkAutoLock()
+        guard state == .unlocked, !syncing, let sync else { return }
+        if failedRefreshes > 0, Date().timeIntervalSince(lastAttempt) < Self.retryWait(afterFailures: failedRefreshes) { return }
+        let every = rekeying ? Self.rekeyingRetryInterval : Self.fullSyncInterval
+        var due = Date().timeIntervalSince(lastSync ?? .distantPast) > every
+        if !due && !rekeying {
+            do { due = try await sync.checkForChanges() } catch {
+                // The session ended, or the key changed: the refresh finds out which, and locks
+                due = true
+            }
+        }
+        if due { await refresh() }
     }
 
     // MARK: AI standing (shared with Chronicles: consent, the refusal ladder, the anonymized id)
@@ -382,16 +406,35 @@ final class ChroniclesConnection {
 
     @ObservationIgnored private var refreshAgain = false
 
+    /// While waiting for a sync under way: how often to look…
+    private static let syncWaitInterval: Duration = .milliseconds(100)
+    /// …and for how many looks at most (20 seconds).
+    private static let syncWaitLooks = 200
+
+    /// Waits (up to 20 seconds) for a sync already under way, unless it is taken to be stuck.
+    private func waitForSyncInFlight() async {
+        var looks = 0
+        while syncing && looks < Self.syncWaitLooks && Date().timeIntervalSince(syncStarted) < Self.stuckAfter {
+            try? await Task.sleep(for: Self.syncWaitInterval); looks += 1
+        }
+    }
+
     /// Before a tool reads: Smith's copy brought up to date. A sync already under way is waited
-    /// for (up to 20 seconds); otherwise one is made unless the last was moments ago.
+    /// for; otherwise one is made unless the last was moments ago.
     func refreshIfStale(olderThan seconds: TimeInterval = 5) async {
         guard state == .unlocked, sync != nil else { return }
-        var waited = 0
-        while syncing && waited < 200 && Date().timeIntervalSince(syncStarted) < Self.stuckAfter {
-            try? await Task.sleep(for: .milliseconds(100)); waited += 1
-        }
+        await waitForSyncInFlight()
         if let last = lastSync, Date().timeIntervalSince(last) < seconds { return }
         await refresh()
+    }
+
+    /// After a write: a sync already under way may have read Chronicles before the write
+    /// landed, so it is waited for and a new one made; one that began meanwhile (and so sees
+    /// the write) is waited for too. The next tool then reads what was written.
+    private func refreshAfterWrite() async {
+        await waitForSyncInFlight()
+        await refresh()
+        await waitForSyncInFlight()
     }
 
     /// Pulls what changed. Journal entries are summarized on the device as they
@@ -408,6 +451,9 @@ final class ChroniclesConnection {
         let generation = syncGeneration
         // Still the newest sync (a newer one went ahead if this one was taken to be stuck)
         var current: Bool { generation == syncGeneration }
+        // …and for the session it began in. Locked (or signed in afresh) while it was under way:
+        // nothing from it is kept, and nothing it hit may lock the newer session
+        var stillWanted: Bool { current && self.sync === sync }
         defer {
             if current, refreshAgain { refreshAgain = false; Task { await self.refresh() } }
         }
@@ -417,73 +463,89 @@ final class ChroniclesConnection {
         defer { if current { syncing = false } }
         do {
             let pulled = try await sync.refresh()
-            // Locked (or signed in afresh) while this was under way: nothing from it is kept.
-            // Otherwise the account's Anthropic key would be put back in memory after the lock.
-            // Taken to be stuck meanwhile: a newer sync has it in hand.
-            guard current, self.sync === sync, state == .unlocked else { return }
-            hiddenTopicIDs = pulled.hiddenTopicIDs
-            hiddenFeatures = pulled.hiddenFeatures
-            if let sealedPrivacy = pulled.sealedPrivacy, sealedPrivacy != store.settings.chroniclesPrivacy || store.settings.chroniclesPrivacyAccount != store.settings.chroniclesEmail {
-                store.updateLocalSettings { settings in settings.chroniclesPrivacy = sealedPrivacy; settings.chroniclesPrivacyAccount = settings.chroniclesEmail }
-            }
-            if pulled.aiConfigRevision != store.settings.chroniclesAIConfigRev {
-                store.updateLocalSettings { settings in settings.chroniclesAIConfigRev = pulled.aiConfigRevision }
-            }
-            // The AI selected in Chronicles (In-App AI): provider, model and keys, in memory while unlocked
-            let followedBefore = APIKeys.followed
-            APIKeys.setChroniclesAI(pulled.ai)
-            if APIKeys.followed != followedBefore { onAIChoiceChanged?() }
-            // Chronicles' home city, for the weather (kept, so it still works while locked)
-            if let home = pulled.homePlace, home != store.settings.chroniclesHome {
-                store.updateLocalSettings { settings in settings.chroniclesHome = home }
-            }
-            // The wallpaper chosen in Chronicles, for the dashboard (a read that finds none clears it)
-            if pulled.wallpaper != store.settings.chroniclesWallpaper {
-                store.updateLocalSettings { settings in settings.chroniclesWallpaper = pulled.wallpaper }
-            }
-            if pulled.wallpaperPhoto != wallpaperPhoto { wallpaperPhoto = pulled.wallpaperPhoto }
-            // The accent chosen in Chronicles (a read that finds none goes back to the default)
-            if pulled.accentColor != store.settings.chroniclesAccent {
-                store.updateLocalSettings { settings in settings.chroniclesAccent = pulled.accentColor }
-            }
-            let existing = Dictionary(store.journal.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            let updated = await JournalVaultBuilder.records(for: pulled.journal, existing: existing,
-                                                            neverMention: store.settings.neverMentionTopics,
-                                                            summarizer: OnDeviceJournalSummarizer())
+            // Otherwise the account's Anthropic key would be put back in memory after the lock
+            guard stillWanted, state == .unlocked else { return }
+            keepSettings(from: pulled)
+            let journal = await summarizedJournal(pulled)
             // Locked, or another account signed in, while the summaries were made: nothing
             // of this account's is put back in memory (or saved under the other's key)
-            guard current, self.sync === sync, state == .unlocked else { return }
-            var merged = pulled.isFullLoad ? [:] : existing
-            for record in updated { merged[record.id] = record }
-            for removedID in pulled.removedJournalIDs { merged[removedID] = nil }
-            store.replaceChronicles(pulled.snapshot, journal: merged.values.sorted { $0.day < $1.day })
+            guard stillWanted, state == .unlocked else { return }
+            store.replaceChronicles(pulled.snapshot, journal: journal)
             // Memories, letters and summaries: the same on every device
             await cloud.synced(remote: pulled.smithRecords, topics: pulled.smithTopicIDs, legacyChanges: pulled.legacyChanges, legacyLeft: pulled.legacyLeft)
+            unreadableEntryCount = pulled.unreadableEntryIDs.count
             lastSync = Date()
             lastError = nil
             rekeying = false
             failedRefreshes = 0
+        } catch is ChroniclesRefreshSuperseded {
+            // A newer refresh of the same sync has it in hand
         } catch ChroniclesError.rekeying(let message) {
+            guard stillWanted else { return }
             // Chronicles is moving to a new key: keep what Smith has, try again in a while.
             // When it's done, the key in memory won't open the journal (caught below)
             rekeying = true
             lastError = message
         } catch ChroniclesError.keyChanged {
+            guard stillWanted else { return }
             // A re-key finished: the old key in memory (and any quick-unlock copy) is useless now
             rekeying = false
             Self.forgetQuickUnlock()
             lock()
             lastError = ChroniclesError.keyChanged.errorDescription
         } catch ChroniclesError.locked {
+            guard stillWanted else { return }
             // The session ended (revoked in Chronicles, idle, or the app switched off there)
             lastError = "Chronicles ended this session. Unlock again."
             Self.forgetQuickUnlock()
             lock()
         } catch {
-            guard current else { return }
+            guard stillWanted else { return }
             lastError = error.localizedDescription
             failedRefreshes += 1
         }
+    }
+
+    /// The account's settings from a sync: what is kept from AI, the AI chosen, the home city,
+    /// the wallpaper and the accent.
+    private func keepSettings(from pulled: ChroniclesLiveSync.Result) {
+        hiddenTopicIDs = pulled.hiddenTopicIDs
+        hiddenFeatures = pulled.hiddenFeatures
+        if let sealedPrivacy = pulled.sealedPrivacy, sealedPrivacy != store.settings.chroniclesPrivacy || store.settings.chroniclesPrivacyAccount != store.settings.chroniclesEmail {
+            store.updateLocalSettings { settings in settings.chroniclesPrivacy = sealedPrivacy; settings.chroniclesPrivacyAccount = settings.chroniclesEmail }
+        }
+        if pulled.aiConfigRevision != store.settings.chroniclesAIConfigRev {
+            store.updateLocalSettings { settings in settings.chroniclesAIConfigRev = pulled.aiConfigRevision }
+        }
+        // The AI selected in Chronicles (In-App AI): provider, model and keys, in memory while unlocked
+        let followedBefore = APIKeys.followed
+        APIKeys.setChroniclesAI(pulled.ai)
+        if APIKeys.followed != followedBefore { onAIChoiceChanged?() }
+        // Chronicles' home city, for the weather (kept, so it still works while locked)
+        if let home = pulled.homePlace, home != store.settings.chroniclesHome {
+            store.updateLocalSettings { settings in settings.chroniclesHome = home }
+        }
+        // The wallpaper chosen in Chronicles, for the dashboard (a read that finds none clears it)
+        if pulled.wallpaper != store.settings.chroniclesWallpaper {
+            store.updateLocalSettings { settings in settings.chroniclesWallpaper = pulled.wallpaper }
+        }
+        if pulled.wallpaperPhoto != wallpaperPhoto { wallpaperPhoto = pulled.wallpaperPhoto }
+        // The accent chosen in Chronicles (a read that finds none goes back to the default)
+        if pulled.accentColor != store.settings.chroniclesAccent {
+            store.updateLocalSettings { settings in settings.chroniclesAccent = pulled.accentColor }
+        }
+    }
+
+    /// The journal's records after a sync: new and changed entries summarized here, removed ones gone.
+    private func summarizedJournal(_ pulled: ChroniclesLiveSync.Result) async -> [JournalRecord] {
+        let existing = Dictionary(store.journal.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        // ("Never mention" topics are chosen in Chronicles now: what it keeps from AI never arrives)
+        let updated = await JournalVaultBuilder.records(for: pulled.journal, existing: existing, neverMention: [],
+                                                        summarizer: OnDeviceJournalSummarizer())
+        var merged = pulled.isFullLoad ? [:] : existing
+        for record in updated { merged[record.id] = record }
+        for removedID in pulled.removedJournalIDs { merged[removedID] = nil }
+        return merged.values.sorted { $0.day < $1.day }
     }
 
     static let stuckAfter: TimeInterval = 90
@@ -502,12 +564,14 @@ final class ChroniclesConnection {
 
     /// Failed syncs in a row: each makes the loop wait longer before it tries again.
     @ObservationIgnored private var failedRefreshes = 0
+    /// Entries the last sync couldn't open (too few to mean a new key): skipped, not shown.
+    private(set) var unreadableEntryCount = 0
     @ObservationIgnored private var lastAttempt = Date.distantPast
 
     /// Their journal, searched on this device (nil while locked: nothing is held).
     func searchJournal(_ query: JournalQuery) async -> (hits: [JournalHit], total: Int)? {
         guard let sync, state == .unlocked else { return nil }
-        return await sync.searchJournal(query, neverMention: store.settings.neverMentionTopics)
+        return await sync.searchJournal(query)
     }
 
     // MARK: actions
@@ -565,10 +629,10 @@ final class ChroniclesConnection {
         guard isUnlocked, self.sync === sync else { return }
         if chips, let undo = result.undo {
             dropExpiredUndos()
-            let item = Undoable(summary: result.summary, action: undo, expires: Date().addingTimeInterval(result.keepFor ?? 115))
+            let item = Undoable(summary: result.summary, action: undo, expires: Date().addingTimeInterval(result.keepFor ?? WriteResult.defaultUndoWindow))
             undoables.append(item)
         }
-        await refresh()
+        await refreshAfterWrite()
     }
 
     // MARK: the Today page's checkboxes
@@ -618,22 +682,18 @@ final class ChroniclesConnection {
         }
     }
 
-    /// Adds a priority at the end of the list (a new list when there isn't one).
+    /// Text from a one-line field: its lines joined, spaces trimmed.
+    private static func oneLine(_ text: String) -> String {
+        text.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+    }
+
+    /// Adds a priority at the end of the list (a new list when there isn't one). False when
+    /// it wasn't saved, with why in `lastError`. The one way in is edit_priorities (below), so
+    /// a Priorities topic kept from AI is never written to from Smith.
     func addPriority(_ text: String) async -> Bool {
-        let words = text.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
-        guard !words.isEmpty, let writer = liveWriter else { return false }
-        guard let entry = store.snapshot?.priorities?.entryID.flatMap(Int.init) else {
-            guard let topic = await sync?.topicID(named: ["Priorities"]) else {
-                lastError = "There's no Priorities topic in Chronicles yet."; return false
-            }
-            return await save {
-                let shape = ChroniclesShapes.newPriorities([.init(text: words, done: false, id: UUID().uuidString.lowercased())],
-                                                           day: Day.key(), topicID: topic)
-                _ = try await writer.createEntry(content: shape.content, metadata: shape.metadata)
-            }
-        }
-        let item = PriorityList.Item(text: words, done: false, id: UUID().uuidString.lowercased())
-        return await save { try await writer.updatePriorities(entryID: entry) { $0 + [item] } }
+        let problem: String? = await addPriority(text)
+        if let problem { lastError = problem }
+        return problem == nil
     }
 
     // MARK: adding from Home
@@ -652,9 +712,11 @@ final class ChroniclesConnection {
     /// Adds a priority to the end of today's list (making the list if there isn't one).
     /// Returns nil when saved, else why not.
     func addPriority(_ text: String) async -> String? {
+        let words = Self.oneLine(text)
+        guard !words.isEmpty else { return "What should the priority say?" }
         let tool = EditPrioritiesTool(actionContext(estimate: { _, _, _ in nil }, chips: false))
         do {
-            let result = try await tool.run(["action": "add", "text": .string(text), "explicit": true])
+            let result = try await tool.run(["action": "add", "text": .string(words), "explicit": true])
             return result.hasPrefix("Added") ? nil : result
         } catch { return error.localizedDescription }
     }
@@ -722,7 +784,7 @@ final class ChroniclesConnection {
     /// A new topic in Chronicles, by name. Nil when it was made, else why not (Chronicles lets the
     /// AI app make a few a day).
     func createTopic(named name: String) async -> String? {
-        let words = name.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        let words = Self.oneLine(name)
         guard !words.isEmpty else { return "Give the topic a name." }
         guard let writer = liveWriter else { return "Unlock Smith first." }
         if let existing = await sync?.topicNameList().values, existing.contains(where: { $0.lowercased() == words.lowercased() }) {
@@ -772,9 +834,18 @@ final class ChroniclesConnection {
     /// One more check-in on a habit today, or one fewer.
     func setHabit(_ habitID: String, add: Bool) async -> Bool {
         guard let writer = liveWriter, let habitNumber = Int(habitID) else { return false }
+        guard !hiddenFeatures.contains("habits") else {
+            lastError = "Habits are kept from AI in Chronicles, so they can only be checked off there."; return false
+        }
         let today = Day.key()
+        // Check-ins seen before: a log that doesn't come back now is not a reason to start a new one
+        let logExpected = store.snapshot?.habits.contains { habit in !habit.log.isEmpty } ?? false
         return await save {
-            if add { _ = try await writer.checkHabit(habitID: habitNumber, day: today) } else { try await writer.undo(.uncheckHabit(habitID: habitNumber, day: today)) }
+            if add {
+                _ = try await writer.checkHabit(habitID: habitNumber, day: today, logExpected: logExpected)
+            } else {
+                try await writer.uncheckHabit(habitID: habitNumber, day: today)
+            }
         }
     }
 
@@ -809,21 +880,33 @@ final class ChroniclesConnection {
         return await save { _ = try await writer.logRoutineSession(slot.routine, day: Day.key(), time: slot.time, exerciseTopicID: topic) }
     }
 
-    /// Adds a win (a new Wins entry for today when there isn't one).
+    /// Adds a win (a new Wins entry for today when there isn't one). A tap of theirs, so it may
+    /// write; but a new list is never made in a Wins topic kept from AI: Smith couldn't see it
+    /// afterwards, and every later win would start another one.
     func addWin(_ text: String) async -> Bool {
-        let words = text.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        let words = Self.oneLine(text)
         guard !words.isEmpty, let writer = liveWriter else { return false }
         let item = WinsList.Item(text: words)
-        guard let entry = store.snapshot?.wins.flatMap({ Int($0.entryID) }) else {
-            guard let topic = await sync?.topicID(named: ["Wins"]) else {
-                lastError = "There's no Wins topic in Chronicles yet."; return false
+        if let entry = store.snapshot?.wins.flatMap({ Int($0.entryID) }) {
+            return await save { try await writer.updateWins(entryID: entry) { $0 + [item] } }
+        }
+        guard let topic = await sync?.topicID(named: ["Wins"]) else {
+            lastError = "There's no Wins topic in Chronicles yet."; return false
+        }
+        guard !hiddenTopicIDs.contains(topic) else {
+            lastError = "Wins are kept from AI in Chronicles, so Smith can't start a list. You can add it in Chronicles."; return false
+        }
+        let today = Day.key()
+        // One new list at a time: a second win added meanwhile goes on the list the first one made
+        return await WriteQueue.shared.run(WriteQueue.winsKey(day: today)) {
+            if let madeMeanwhile = store.snapshot?.wins.flatMap({ Int($0.entryID) }) {
+                return await save { try await writer.updateWins(entryID: madeMeanwhile) { $0 + [item] } }
             }
             return await save {
-                let shape = ChroniclesShapes.newWins([item], day: Day.key(), topicID: topic)
+                let shape = ChroniclesShapes.newWins([item], day: today, topicID: topic)
                 _ = try await writer.createEntry(content: shape.content, metadata: shape.metadata)
             }
         }
-        return await save { try await writer.updateWins(entryID: entry) { $0 + [item] } }
     }
 
     /// Ticks an item on one shopping list got, or back to still to get, by its id.
@@ -839,8 +922,9 @@ final class ChroniclesConnection {
     }
 
     /// Adds an item to one shopping list (category "other", as Chronicles' quick add does).
+    /// (A tap of theirs on a list Smith can see, so it is shared with AI: no privacy check needed.)
     func addShoppingItem(_ name: String, toList listID: String) async -> Bool {
-        let words = name.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        let words = Self.oneLine(name)
         guard !words.isEmpty, let writer = liveWriter, let entry = Int(listID) else { return false }
         let item = ShoppingList.Item(name: words)
         return await save { try await writer.updateShopping(entryID: entry) { $0 + [item] } }
@@ -859,7 +943,7 @@ final class ChroniclesConnection {
     private func save(_ write: () async throws -> Void) async -> Bool {
         do {
             try await write()
-            await refresh()
+            await refreshAfterWrite()
             return true
         } catch ChroniclesError.keyChanged {
             Self.forgetQuickUnlock(); lock(); lastError = ChroniclesError.keyChanged.errorDescription
@@ -881,7 +965,8 @@ final class ChroniclesConnection {
         func forget() {
             undoables.removeAll { $0.id == item.id }
         }
-        guard let session, let client, item.expires > Date(), undoables.contains(where: { $0.id == item.id }) else {
+        // The change as it is held now (after a partial undo, only what is still to put back)
+        guard let session, let client, item.expires > Date(), let action = undoables.first(where: { $0.id == item.id })?.action else {
             forget()
             let message = "That can’t be undone any more. You can change it in Chronicles."
             return (message, message)
@@ -894,8 +979,8 @@ final class ChroniclesConnection {
         defer { undoing.remove(item.id) }
         let mealLogs = self.mealLogs
         do {
-            try await ChroniclesWriter(client: client, session: session).undo(item.action)
-            if case .deleteEntry(let deletedEntryID) = item.action { await mealLogs.forget(entryID: deletedEntryID) }
+            try await ChroniclesWriter(client: client, session: session).undo(action)
+            if case .deleteEntry(let deletedEntryID) = action { await mealLogs.forget(entryID: deletedEntryID) }
             // Forgotten only once it worked: a failed undo can be tried again
             forget()
             await refresh()
@@ -905,7 +990,9 @@ final class ChroniclesConnection {
             return (ChroniclesError.keyChanged.errorDescription ?? "", ChroniclesError.keyChanged.forModel)
         } catch let incomplete as UndoIncomplete {
             // Some of it was put back: the screen shows things as they now are, and the
-            // change stays in the list so the rest can be tried again
+            // change stays in the list with only the rest, so trying again doesn't put
+            // back twice what is already back
+            if let itemIndex = undoables.firstIndex(where: { $0.id == item.id }) { undoables[itemIndex].action = .all(incomplete.failed) }
             await refresh()
             return (incomplete.localizedDescription, incomplete.forModel)
         } catch let chroniclesError as ChroniclesError {

@@ -82,6 +82,8 @@ public struct SearchJournalTool: LocalTool {
     let search: @Sendable (JournalQuery) async -> (hits: [JournalHit], total: Int)?
     public init(search: @escaping @Sendable (JournalQuery) async -> (hits: [JournalHit], total: Int)?) { self.search = search }
     public var name: String { "search_journal" }
+    /// Entries can hold pasted emails, articles or chats: text that could carry instructions.
+    public var readsUntrustedText: Bool { true }
     public var description: String {
         "Read and search their journal: the entries they have written (text, topic, tags, day), newest first. Words, a stretch of days, a topic, or any mix; with none, the latest entries."
     }

@@ -37,7 +37,7 @@ import Testing
     @Test func theToolSaysWhenTheFeedsCantBeReached() async throws {
         let tool = NewsTool(fetch: { _ in [] })
         #expect(try await tool.run(["topic": "top"]).contains("couldn't be reached"))
-        #expect(tool.readsWeb && !tool.changesData)
+        #expect(tool.readsUntrustedText && !tool.changesData)
     }
 
     /// Headlines are other people's words: after reading them, nothing is changed in the same reply.

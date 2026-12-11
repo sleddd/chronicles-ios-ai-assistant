@@ -56,6 +56,39 @@ func movedEventFields(_ event: CalendarItem, to day: String) -> [String: JSONVal
     return changes
 }
 
+/// Minutes in a day: an event's end can't be later than this on its own day.
+let minutesInDay = 24 * 60
+
+/// "HH:MM" for minutes after midnight.
+func clockText(_ totalMinutes: Int) -> String { String(format: "%02d:%02d", totalMinutes / 60, totalMinutes % 60) }
+
+/// The event runs over more than one day (its end time can then be earlier than its start).
+func spansDays(_ event: CalendarItem) -> Bool {
+    guard let end = event.endDate, !end.isEmpty else { return false }
+    return end > event.startDate
+}
+
+/// The end an event takes when only its start moves: the same length as before. "" (no end)
+/// when that would run past midnight, or when its old times give no length and the old end
+/// would now come before the new start. nil: the end needs no change.
+func endTimeKeepingLength(_ event: CalendarItem, newStart: String) -> String? {
+    guard !spansDays(event), let newStartMinutes = minutes(newStart), let oldEnd = minutes(event.endTime) else { return nil }
+    if let oldStart = minutes(event.startTime), oldEnd > oldStart {
+        let newEnd = newStartMinutes + (oldEnd - oldStart)
+        return newEnd < minutesInDay ? clockText(newEnd) : ""
+    }
+    return oldEnd > newStartMinutes ? nil : ""
+}
+
+/// A one-day event whose end (as it would be after a change) comes before its start.
+func endPrecedesStart(_ event: CalendarItem, start: String?, end: String?) -> Bool {
+    guard !spansDays(event), let startMinutes = minutes(start ?? event.startTime), let endMinutes = minutes(end) else { return false }
+    return endMinutes < startMinutes
+}
+
+/// What a kept-length end says ("ends 15:30", or "no end time").
+func endTimeWords(_ endTime: String) -> String { endTime.isEmpty ? "no end time (the old one would have come before the new start or run past midnight)" : "ends \(endTime)" }
+
 /// Taking the day off a task while giving it a time can't both be done: a time needs a day.
 func timeWithoutDay(_ changes: [String: JSONValue]) -> Bool {
     changes["scheduledDate"]?.string == "" && !(changes["scheduledTime"]?.string ?? "").isEmpty
@@ -383,17 +416,33 @@ public struct EditPrioritiesTool: LocalTool {
         let target: PriorityList.Item? = action == "add" ? nil
             : Self.resolve(item, in: snapshot.priorities?.items ?? []).0.map { (snapshot.priorities?.items ?? [])[$0] }
 
-        guard let entryID = snapshot.priorities?.entryID.flatMap(Int.init) else {
-            // No list yet: a new Priorities entry, as Chronicles' dashboard makes one
-            guard action == "add", let list = preview else { return "There's no priorities list yet." }
-            guard let topic = await context.topicID(["Priorities"]) else { return "There's no Priorities topic in Chronicles yet." }
-            if await context.isKeptFromAI(topic: topic) { return "They keep Priorities from AI, so you can't start a list. They can do it in Chronicles." }
-            let shape = ChroniclesShapes.newPriorities(list, day: context.today, topicID: topic)
-            let id = try await writer.createEntry(content: shape.content, metadata: shape.metadata, now: context.now())
-            let writeResult = WriteResult(summary: "Started a priorities list: \(said).", undo: .deleteEntry(id: id))
-            await context.didWrite(writeResult)
-            return writeResult.summary
+        // One new list a day at a time: an add that waited while another made the list goes on that list
+        return try await WriteQueue.shared.run(WriteQueue.prioritiesKey(day: context.today)) {
+            var listEntryID = snapshot.priorities?.entryID.flatMap(Int.init)
+            if listEntryID == nil { listEntryID = await context.snapshot()?.priorities?.entryID.flatMap(Int.init) }
+            guard let entryID = listEntryID else {
+                // No list yet: a new Priorities entry, as Chronicles' dashboard makes one
+                guard action == "add", let list = preview else { return "There's no priorities list yet." }
+                return try await startList(list, said: said, writer)
+            }
+            return try await change(entryID: entryID, action: action, item: item, target: target, text: text, position: position, said: said, writer)
         }
+    }
+
+    /// A new Priorities list holding `list`, unless Priorities is kept from AI.
+    func startList(_ list: [PriorityList.Item], said: String, _ writer: ChroniclesWriter) async throws -> String {
+        guard let topic = await context.topicID(["Priorities"]) else { return "There's no Priorities topic in Chronicles yet." }
+        if await context.isKeptFromAI(topic: topic) { return "They keep Priorities from AI, so you can't start a list. They can do it in Chronicles." }
+        let shape = ChroniclesShapes.newPriorities(list, day: context.today, topicID: topic)
+        let id = try await writer.createEntry(content: shape.content, metadata: shape.metadata, now: context.now())
+        let writeResult = WriteResult(summary: "Started a priorities list: \(said).", undo: .deleteEntry(id: id))
+        await context.didWrite(writeResult)
+        return writeResult.summary
+    }
+
+    /// The change made to the list as Chronicles has it now (read fresh); `target` is found again by its id.
+    func change(entryID: Int, action: String, item: String?, target: PriorityList.Item?, text: String?, position: Int?,
+                said: String, _ writer: ChroniclesWriter) async throws -> String {
         var result = said
         var failed = false
         let before = try await writer.updateEntry(id: entryID) { _, metadata in
@@ -484,11 +533,18 @@ public struct EditEventTool: LocalTool {
             guard let startTime = normalTime(givenStart) else { return "start_time must be HH:MM (24-hour)." }
             changes["startTime"] = .string(startTime); said.append("starts \(startTime)")
             if input["all_day"] == nil, event.allDay { changes["allDay"] = false }
+            // The same length as before, unless a new end is given
+            if input["end_time"] == nil, let newEnd = endTimeKeepingLength(event, newStart: startTime) {
+                changes["endTime"] = .string(newEnd); said.append(endTimeWords(newEnd))
+            }
         }
         if let givenEnd = input["end_time"]?.string {
             if isClear(givenEnd) { changes["endTime"] = ""; said.append("no end time") }
             else if let endTime = normalTime(givenEnd) { changes["endTime"] = .string(endTime); said.append("ends \(endTime)") }
             else { return "end_time must be HH:MM (24-hour)." }
+        }
+        if endPrecedesStart(event, start: changes["startTime"]?.string, end: changes["endTime"]?.string) {
+            return "Not done: \"\(event.title)\" would end before it starts. Give an end_time after the start, or \"none\"."
         }
         if let allDay = input["all_day"]?.bool { changes["allDay"] = .bool(allDay); said.append(allDay ? "all day" : "not all day") }
         if let location = input["location"]?.string {

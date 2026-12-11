@@ -21,7 +21,6 @@ extension EnvironmentValues {
 /// full-width page under the tabs; presented on its own (an editor) it's a glass sheet.
 struct GlassSheet<Content: View>: View {
     let title: String
-    @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @Environment(\.pageClose) private var pageClose
     @Environment(\.hidesPageTitle) private var hidesPageTitle
@@ -68,9 +67,8 @@ struct GlassSheet<Content: View>: View {
             #if os(macOS)
             .frame(minWidth: 460, minHeight: 560)
             #endif
-            .privacyCover()
             // Locked while a sheet is open: it closes with everything else
-            .onChange(of: app.chronicles.isLocked) { _, locked in if locked { dismiss() } }
+            .smithSheet()
         }
     }
 }

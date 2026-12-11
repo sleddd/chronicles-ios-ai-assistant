@@ -33,8 +33,17 @@ public struct URLSessionChroniclesTransport: ChroniclesTransport {
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
         configuration.urlCredentialStorage = nil
-        return URLSession(configuration: configuration)
+        // Redirects are refused: the request carries the session's Bearer token, and a
+        // redirect would send it on to wherever the answer pointed (another host included)
+        return URLSession(configuration: configuration, delegate: RefuseRedirects(), delegateQueue: nil)
     }()
+
+    /// How long one request may take.
+    static let requestTimeout: TimeInterval = 60
+    /// A 429 asking for a wait longer than this is not waited out here.
+    static let longestRetryWait: Double = 5
+    /// The shortest wait before trying again after a 429.
+    static let shortestRetryWait: Double = 0.5
 
     public func send(method: String, path: String, body: JSONValue?, token: String?) async throws -> HTTPResponse {
         try await send(method: method, path: path, body: body, token: token, retriesLeft: 2)
@@ -44,7 +53,7 @@ public struct URLSessionChroniclesTransport: ChroniclesTransport {
         guard let url = URL(string: path, relativeTo: baseURL) else { throw ChroniclesError.badURL }
         var request = URLRequest(url: url)
         request.httpMethod = method
-        request.timeoutInterval = 60
+        request.timeoutInterval = Self.requestTimeout
         request.setValue("application/json", forHTTPHeaderField: "content-type")
         request.setValue("Smith/1.0", forHTTPHeaderField: "user-agent")
         if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "authorization") }
@@ -55,14 +64,37 @@ public struct URLSessionChroniclesTransport: ChroniclesTransport {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         let json = data.isEmpty ? JSONValue.null : ((try? JSONValue.parse(data)) ?? .string(String(data: data, encoding: .utf8) ?? ""))
         if status == 429, let retryAfter = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "retry-after"),
-           let retrySeconds = Double(retryAfter), retrySeconds.isFinite, retrySeconds <= 5, retriesLeft > 0 {
+           let retrySeconds = Double(retryAfter), retrySeconds.isFinite, retrySeconds <= Self.longestRetryWait, retriesLeft > 0 {
             // A short wait at least, and only a couple of tries: a server that keeps
             // answering "retry after 0" must not keep this going for ever
-            try await Task.sleep(for: .seconds(max(0.5, retrySeconds)))
+            try await Task.sleep(for: .seconds(max(Self.shortestRetryWait, retrySeconds)))
             return try await send(method: method, path: path, body: body, token: token, retriesLeft: retriesLeft - 1)
         }
         return HTTPResponse(status: status, body: json)
     }
+}
+
+/// Refuses every redirect, so the Authorization header never follows one: the 3xx answer
+/// itself comes back, and the call fails as a server error.
+final class RefuseRedirects: NSObject, URLSessionTaskDelegate, Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+/// A path with its query, every value percent-encoded (a cursor or a day from the server
+/// or the model can't add parameters of its own, or break the path).
+func chroniclesPath(_ path: String, query: [(name: String, value: String)]) -> String {
+    guard !query.isEmpty else { return path }
+    // RFC 3986's unreserved characters, ASCII only
+    let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+    let encodedQuery = query.map { parameter in
+        let encodedName = parameter.name.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
+        let encodedValue = parameter.value.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
+        return "\(encodedName)=\(encodedValue)"
+    }.joined(separator: "&")
+    return path + "?" + encodedQuery
 }
 
 public enum ChroniclesError: LocalizedError, Equatable {
@@ -237,43 +269,80 @@ extension ChroniclesClient {
                          updatedAt: row["updatedAt"]?.string ?? "")
     }
 
-    /// Rows that should open but don't mean the key changed (a re-key finished):
-    /// never let them silently drop out of Smith's picture of the day.
-    func openAll(_ rows: [JSONValue], _ session: ChroniclesSession) throws -> [LiveEntry] {
-        var openedEntries: [LiveEntry] = []
-        var failed = 0
+    /// Rows that won't open, in numbers that mean the key changed (a re-key finished):
+    /// at least this many of them…
+    static let keyChangeMinimumFailures = 3
+    /// …and at least one row in this many. Fewer is a damaged entry or two, not a new key:
+    /// those are skipped and reported (`OpenedRows.unreadableIDs`), and Smith carries on.
+    /// (A new key also leaves no sealed topic name readable, which `topics` reports.)
+    static let keyChangeFailureShare = 4
+
+    /// The rows that opened, and the ids of those that should have and didn't.
+    public struct OpenedRows: Sendable {
+        public var entries: [LiveEntry] = []
+        public var unreadableIDs: [Int] = []
+    }
+
+    /// Rows that should open but don't, in numbers that mean the key changed: never let
+    /// them silently drop out of Smith's picture of the day (a few are only reported).
+    func openAll(_ rows: [JSONValue], _ session: ChroniclesSession) throws -> OpenedRows {
+        var opened = OpenedRows()
         for row in rows {
-            if let openedEntry = decryptEntry(row, session) { openedEntries.append(openedEntry) } else if row["contentEncrypted"]?.string != nil { failed += 1 }
+            if let openedEntry = decryptEntry(row, session) {
+                opened.entries.append(openedEntry)
+            } else if row["contentEncrypted"]?.string != nil {
+                opened.unreadableIDs.append(row["id"]?.int ?? 0)
+            }
         }
-        if failed > 0, failed * 4 >= rows.count || openedEntries.isEmpty { throw ChroniclesError.keyChanged }
-        return openedEntries
+        let failedCount = opened.unreadableIDs.count
+        if failedCount >= Self.keyChangeMinimumFailures, failedCount * Self.keyChangeFailureShare >= rows.count { throw ChroniclesError.keyChanged }
+        return opened
     }
 
-    public func allEntries(_ session: ChroniclesSession) async throws -> (entries: [LiveEntry], cursor: String?) {
-        let cursor = try await call("GET", "/api/entries/cursor", nil, session).body["cursor"]?.string
-        var loadedEntries: [LiveEntry] = []
+    /// What `readPages` does after each page.
+    enum PageAnswer { case readMore, stop }
+
+    /// Every page of a paged list, in order: `offset` grows by the rows each page brought, until the
+    /// server says there are no more, a page is empty, or `page` says stop. False when the list ran
+    /// past `maxPages` without ending (not a real list).
+    func readPages(_ path: String, query: [(name: String, value: String)], rowsKey: String, _ session: ChroniclesSession,
+                   page: (_ response: HTTPResponse, _ rows: [JSONValue]) throws -> PageAnswer) async throws -> Bool {
         var offset = 0
-        var pages = 0
-        while true {
-            pages += 1
-            guard pages <= Self.maxPages else { throw ChroniclesError.server(0, "Chronicles kept sending more pages than Smith will read.") }
-            let response = try await call("GET", "/api/entries?v=2&limit=2000&offset=\(offset)", nil, session)
-            let rows = response.body["entries"]?.array ?? []
-            loadedEntries += try openAll(rows, session)
+        for _ in 0..<Self.maxPages {
+            let response = try await call("GET", chroniclesPath(path, query: query + [("offset", String(offset))]), nil, session)
+            let rows = response.body[rowsKey]?.array ?? []
+            if try page(response, rows) == .stop { return true }
             offset += rows.count
-            if response.body["more"]?.bool != true || rows.isEmpty { break }
+            if response.body["more"]?.bool != true || rows.isEmpty { return true }
         }
-        return (loadedEntries, cursor)
+        return false
     }
 
-    public enum Changes: Sendable { case reset, changed(entries: [LiveEntry], deleted: [Int], cursor: String) }
+    static var tooManyPages: ChroniclesError { .server(0, "Chronicles kept sending more pages than Smith will read.") }
+
+    public func allEntries(_ session: ChroniclesSession) async throws -> (entries: [LiveEntry], cursor: String?, unreadableIDs: [Int]) {
+        let cursor = try await call("GET", "/api/entries/cursor", nil, session).body["cursor"]?.string
+        var loaded = OpenedRows()
+        let finished = try await readPages("/api/entries", query: [("v", "2"), ("limit", "2000")], rowsKey: "entries", session) { _, rows in
+            let opened = try openAll(rows, session)
+            loaded.entries += opened.entries
+            loaded.unreadableIDs += opened.unreadableIDs
+            return .readMore
+        }
+        guard finished else { throw Self.tooManyPages }
+        return (loaded.entries, cursor, loaded.unreadableIDs)
+    }
+
+    public enum Changes: Sendable { case reset, changed(entries: [LiveEntry], deleted: [Int], cursor: String, unreadableIDs: [Int]) }
 
     public func changes(since cursor: String, _ session: ChroniclesSession) async throws -> Changes {
-        let response = try await call("GET", "/api/entries/changes?since=\(cursor)", nil, session)
+        let response = try await call("GET", chroniclesPath("/api/entries/changes", query: [("since", cursor)]), nil, session)
         if response.body["reset"]?.bool == true { return .reset }
-        return .changed(entries: try openAll(response.body["entries"]?.array ?? [], session),
+        let opened = try openAll(response.body["entries"]?.array ?? [], session)
+        return .changed(entries: opened.entries,
                         deleted: (response.body["deleted"]?.array ?? []).compactMap(\.int),
-                        cursor: response.body["cursor"]?.string ?? cursor)
+                        cursor: response.body["cursor"]?.string ?? cursor,
+                        unreadableIDs: opened.unreadableIDs)
     }
 
     /// One entry, or nil when it's gone or hidden from AI (the server answers 404 for both).
@@ -310,28 +379,50 @@ extension ChroniclesClient {
         return topicList
     }
 
-    /// The settings an assistant session can read, opened. Sealed ones are decrypted; plain ones passed through.
-    public func settings(_ session: ChroniclesSession) async throws -> [String: JSONValue] {
-        let rows = try await call("GET", "/api/settings", nil, session).body.array ?? []
-        var openedSettings: [String: JSONValue] = [:]
+    /// The settings as an assistant session reads them, opened. Sealed ones are decrypted;
+    /// of the readable ones only the accent colour and the server's copy of the privacy
+    /// choices are taken. `unreadableKeys`: sealed settings that are there but won't open
+    /// (a caller deciding something from one of them must fail closed).
+    public struct OpenedSettings: Sendable {
+        public var values: [String: JSONValue] = [:]
+        public var unreadableKeys: Set<String> = []
+    }
+
+    /// The setting rows as Chronicles sends them (`GET /api/settings`), opened.
+    func openSettings(_ rows: [JSONValue], _ session: ChroniclesSession) -> OpenedSettings {
+        var openedSettings = OpenedSettings()
         for row in rows {
             guard let key = row["key"]?.string, let value = row["value"] else { continue }
             if value["ciphertext"] != nil, value["iv"] != nil {
-                if let opened = try? ChroniclesCrypto.openSetting(key: key, sealed: value, keys: session.keys) { openedSettings[key] = opened }
+                if let opened = try? ChroniclesCrypto.openSetting(key: key, sealed: value, keys: session.keys) {
+                    openedSettings.values[key] = opened
+                } else {
+                    openedSettings.unreadableKeys.insert(key)
+                }
             } else if key == "accentColor", let colour = value.string, ChroniclesLiveSync.accentHex(colour) != nil {
                 // The accent colour (Settings → Theme): Chronicles keeps it readable. Only a hex
                 // colour is taken; it decides nothing but how things look
-                openedSettings[key] = value
+                openedSettings.values[key] = value
             } else if key == Self.readablePrivacyKey {
                 // The one setting meant to be readable: the server's own copy of the
                 // "Don't share with AI" choices, which can only add to what is hidden.
                 // Everything else Smith reads (the name, habits, goal categories, the home
                 // city, the AI key) Chronicles stores sealed only, so a readable value
                 // for any of them is the server's own words and is not believed.
-                openedSettings[key] = value
+                openedSettings.values[key] = value
             }
         }
         return openedSettings
+    }
+
+    /// Every setting an assistant session can read, opened (see `openSettings`).
+    func openedSettings(_ session: ChroniclesSession) async throws -> OpenedSettings {
+        openSettings(try await call("GET", "/api/settings", nil, session).body.array ?? [], session)
+    }
+
+    /// The settings an assistant session can read, opened. Sealed ones are decrypted; plain ones passed through.
+    public func settings(_ session: ChroniclesSession) async throws -> [String: JSONValue] {
+        try await openedSettings(session).values
     }
 
     /// A list that is still "not finished" after this many pages isn't a real list.
@@ -360,25 +451,26 @@ extension ChroniclesClient {
     /// Bills (decrypted, with their ids), or [] when bills are kept from AI.
     public func bills(_ session: ChroniclesSession) async throws -> [JSONValue] {
         var billRecords: [JSONValue] = []
-        var offset = 0
-        var pages = 0
-        while true {
-            pages += 1
-            guard pages <= Self.maxPages else { throw ChroniclesError.server(0, "Chronicles kept sending more pages than Smith will read.") }
-            let response: HTTPResponse
-            do { response = try await call("GET", "/api/finance/bills?v=2&offset=\(offset)", nil, session) } catch ChroniclesError.refused { return [] }
-            let rows = response.body["records"]?.array ?? []
-            for row in rows {
-                guard let id = row["id"]?.string, let payload = row["payload"]?.string, let iv = row["iv"]?.string,
-                      var billRecord = try? ChroniclesCrypto.openRecord(kind: "bills", id: id, payload: payload, iv: iv, keys: session.keys).object else { continue }
-                billRecord["id"] = .string(id)
-                billRecords.append(.object(billRecord))
+        let finished: Bool
+        do {
+            finished = try await readPages("/api/finance/bills", query: [("v", "2")], rowsKey: "records", session) { _, rows in
+                for row in rows {
+                    guard let id = row["id"]?.string, let payload = row["payload"]?.string, let iv = row["iv"]?.string,
+                          var billRecord = try? ChroniclesCrypto.openRecord(kind: "bills", id: id, payload: payload, iv: iv, keys: session.keys).object else { continue }
+                    billRecord["id"] = .string(id)
+                    billRecords.append(.object(billRecord))
+                }
+                return .readMore
             }
-            offset += rows.count
-            if response.body["more"]?.bool != true || rows.isEmpty { break }
-        }
+        } catch ChroniclesError.refused { return [] }
+        guard finished else { throw Self.tooManyPages }
         return billRecords
     }
+}
+
+/// A refresh that a newer one overtook: it kept nothing (the newer one has it in hand).
+public struct ChroniclesRefreshSuperseded: Error, Equatable {
+    public init() {}
 }
 
 /// A place from Chronicles' dashboard (Open-Meteo geocoding, like Chronicles).
@@ -508,7 +600,13 @@ public actor ChroniclesLiveSync {
         /// The sealed "Don't share with AI" choices now believed, for the app to keep.
         public var sealedPrivacy: JSONValue?
         public var aiConfigRevision: Double = 0
+        /// Entries that should have opened and didn't, too few to mean the key changed:
+        /// skipped (not held), so the app can say some couldn't be read.
+        public var unreadableEntryIDs: Set<Int> = []
     }
+
+    /// Raised by each refresh as it starts (see `refresh`).
+    var refreshGeneration = 0
 
     var journalIDs: Set<Int> = []
     /// The topics kept from AI as of the last refresh.
@@ -550,16 +648,119 @@ public actor ChroniclesLiveSync {
     /// way leaves them as they were, so the next one is sent the same changes again
     /// (otherwise a journal entry edited, deleted or hidden from AI in between would
     /// never be reported, and its summary would stay on the device).
+    ///
+    /// Two refreshes can overlap (this actor takes other calls at every `await`): one that
+    /// started before a newer one keeps nothing and throws `ChroniclesRefreshSuperseded`,
+    /// so an older picture never lands over a newer one.
     public func refresh(now: Date = Date()) async throws -> Result {
-        var entries = self.entries, journalIDs = self.journalIDs, cursor = self.cursor
-        var journalEntries = self.journalEntries
-        let journalBefore = self.journalIDs
+        refreshGeneration += 1
+        let generation = refreshGeneration
+        let journalBefore = journalIDs
+        let topics = try await loadTopics()
+        // First, so every entry taken below is checked against the account's choices
+        var settings = try await client.settings(session)
+        let privacyChoices = believedPrivacyChoices(&settings)
+        var pass = RefreshPass(entries: entries, journalEntries: journalEntries, journalIDs: journalIDs, cursor: cursor,
+                               hiddenTopics: privacyChoices.topics, topicNames: topicNames)
+        defer { seenTopicIDs.formUnion(pass.seenTopicIDs) }
+        if let lastCursor = pass.cursor { try await takeChanges(since: lastCursor, into: &pass) }
+        // A topic put on the list since: what is held from it goes (the server's
+        // list says so too; this doesn't wait for it)
+        pass.dropTopicsKeptFromAI()
+        if pass.needsFullLoad { try await loadEverything(into: &pass, journalBefore: journalBefore) }
+
+        let doses = privacyChoices.features.contains("doses") ? [] : try await client.doses(session)
+        let bills = privacyChoices.features.contains("bills") ? [] : try await client.bills(session)
+
+        // Everything arrived: now it is kept, unless a newer refresh began meanwhile
+        guard generation == refreshGeneration else { throw ChroniclesRefreshSuperseded() }
+        entries = pass.entries; journalIDs = pass.journalIDs; journalEntries = pass.journalEntries; cursor = pass.cursor
+        hiddenTopics = pass.hiddenTopics
+        lastVisibleIDs = pass.visibleNow
+        return try result(of: pass, topics: topics, settings: settings, privacyChoices: privacyChoices, doses: doses, bills: bills, now: now)
+    }
+
+    /// One refresh's work, on copies of what is held (kept only once it all succeeded).
+    struct RefreshPass {
+        var entries: [Int: LiveEntry]
+        var journalEntries: [Int: LiveEntry]
+        var journalIDs: Set<Int>
+        var cursor: String?
+        let hiddenTopics: Set<Int>
+        let topicNames: [Int: String]
+        var needsFullLoad: Bool
+        /// Journal entries new or changed in this refresh.
+        var changedJournal: [LiveEntry] = []
+        /// Journal ids gone or hidden since.
+        var removed = Set<Int>()
+        /// The ids the AI app could see, when this refresh asked.
+        var visibleNow: Set<Int>?
+        /// Entries that should have opened and didn't (too few to mean a new key): skipped.
+        var unreadableIDs: [Int] = []
+        var seenTopicIDs: Set<Int> = []
+
+        init(entries: [Int: LiveEntry], journalEntries: [Int: LiveEntry], journalIDs: Set<Int>, cursor: String?,
+             hiddenTopics: Set<Int>, topicNames: [Int: String]) {
+            self.entries = entries; self.journalEntries = journalEntries; self.journalIDs = journalIDs; self.cursor = cursor
+            self.hiddenTopics = hiddenTopics; self.topicNames = topicNames
+            needsFullLoad = cursor == nil
+        }
+
+        func isJournal(_ entry: LiveEntry) -> Bool {
+            let widget = entry.metadata["_widgetType"]?.string
+            if widget == "saved-chat" || widget == "wellness-checkin" { return false }
+            let topicID = ExportParser.topicNumber(entry.metadata)
+            return ExportParser.kind(of: topicID.flatMap { topicNames[$0] }) == nil
+        }
+
+        mutating func forget(_ id: Int) {
+            entries[id] = nil; journalEntries[id] = nil
+            if journalIDs.remove(id) != nil { removed.insert(id) }
+        }
+
+        mutating func take(_ entry: LiveEntry) {
+            if let topicID = ExportParser.topicNumber(entry.metadata) { seenTopicIDs.insert(topicID) }
+            // Kept from AI: never held, whatever the server sent
+            if ChroniclesLiveSync.keptFromAI(entry, hiddenTopics: hiddenTopics) { forget(entry.id); return }
+            if isJournal(entry) {
+                journalIDs.insert(entry.id)
+                entries[entry.id] = nil
+                journalEntries[entry.id] = entry
+                changedJournal.append(entry)
+            } else {
+                journalIDs.remove(entry.id)
+                journalEntries[entry.id] = nil
+                entries[entry.id] = entry
+            }
+        }
+
+        /// Hidden from AI since: dropped (the change feed doesn't say so).
+        mutating func keepOnly(_ visible: Set<Int>) {
+            for id in Set(entries.keys).subtracting(visible) { entries[id] = nil }
+            for id in journalIDs.subtracting(visible) { journalIDs.remove(id); journalEntries[id] = nil; removed.insert(id) }
+        }
+
+        mutating func dropTopicsKeptFromAI() {
+            for (id, heldEntry) in entries where ChroniclesLiveSync.keptFromAI(heldEntry, hiddenTopics: hiddenTopics) { entries[id] = nil }
+            for (id, heldEntry) in journalEntries where ChroniclesLiveSync.keptFromAI(heldEntry, hiddenTopics: hiddenTopics) {
+                journalEntries[id] = nil; journalIDs.remove(id); removed.insert(id)
+            }
+        }
+    }
+
+    /// The topics, by name, and which of them were sealed (see `ChroniclesClient.topics`).
+    private func loadTopics() async throws -> [(id: Int, name: String, sealed: Bool, icon: String?)] {
         let topics = try await client.topics(session)
         topicNames = Dictionary(topics.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
         sealedTopicIDs = Set(topics.filter(\.sealed).map(\.id))
         seenTopicIDs.formUnion(topicNames.keys)
-        // First, so every entry taken below is checked against the account's choices
-        var settings = try await client.settings(session)
+        return topics
+    }
+
+    /// The privacy choices and AI key setting as Smith believes them, put back into `settings`,
+    /// and what is kept from AI. Features kept from AI lose their settings here, so their
+    /// records are never asked for or held, whatever the server would send.
+    private func believedPrivacyChoices(_ settings: inout [String: JSONValue]) -> (topics: Set<Int>, features: Set<String>) {
         // The sealed choices fail closed. Missing, unreadable, or older than the copy last
         // opened here: what was hidden then stays hidden (the two are joined, so a
         // genuine newer copy that hides more still counts).
@@ -585,93 +786,76 @@ public actor ChroniclesLiveSync {
             if Self.revision(aiConfig) < aiConfigRevision { settings["aiConfig"] = nil } else { aiConfigRevision = Self.revision(aiConfig) }
         }
         let privacyChoices = Self.keptFromAI(settings)
-        let hiddenTopics = privacyChoices.topics
-        // A feature kept from AI: its records are never asked for or held, whatever the server would send
         if privacyChoices.features.contains("habits") { settings["habitLog"] = nil }
         if privacyChoices.features.contains("vision") { settings["goalCategories"] = nil }
-        var changedJournal: [LiveEntry] = []
-        var removed = Set<Int>()
+        return privacyChoices
+    }
 
-        func isJournal(_ entry: LiveEntry) -> Bool {
-            let widget = entry.metadata["_widgetType"]?.string
-            if widget == "saved-chat" || widget == "wellness-checkin" { return false }
-            let topicID = ExportParser.topicNumber(entry.metadata)
-            return ExportParser.kind(of: topicID.flatMap { topicNames[$0] }) == nil
-        }
-        func take(_ entry: LiveEntry) {
-            if let topicID = ExportParser.topicNumber(entry.metadata) { seenTopicIDs.insert(topicID) }
-            // Kept from AI: never held, whatever the server sent
-            if Self.keptFromAI(entry, hiddenTopics: hiddenTopics) {
-                entries[entry.id] = nil; journalEntries[entry.id] = nil
-                if journalIDs.remove(entry.id) != nil { removed.insert(entry.id) }
-                return
-            }
-            if isJournal(entry) {
-                journalIDs.insert(entry.id)
-                entries[entry.id] = nil
-                journalEntries[entry.id] = entry
-                changedJournal.append(entry)
+    /// What the change feed has since the last refresh, plus whatever was hidden from AI or
+    /// shared again since (the feed says neither).
+    private func takeChanges(since lastCursor: String, into pass: inout RefreshPass) async throws {
+        switch try await client.changes(since: lastCursor, session) {
+        case .reset: pass.needsFullLoad = true
+        case .changed(let changed, let deleted, let nextCursor, let unreadableIDs):
+            changed.forEach { pass.take($0) }
+            pass.unreadableIDs += unreadableIDs
+            for id in deleted { pass.forget(id) }
+            pass.cursor = nextCursor
+            let visible = try await client.visibleIDs(session)
+            pass.visibleNow = visible
+            pass.keepOnly(visible)
+            // Shared with AI again since: the entry itself didn't change, so the
+            // change feed never sends it. Whatever is visible and not held is fetched
+            let missing = visible.subtracting(pass.entries.keys).subtracting(pass.journalIDs)
+            if missing.count > Self.refetchLimit {
+                pass.needsFullLoad = true
             } else {
-                journalIDs.remove(entry.id)
-                journalEntries[entry.id] = nil
-                entries[entry.id] = entry
-            }
-        }
-
-        var needsFullLoad = cursor == nil
-        var visibleNow: Set<Int>?
-        if let lastCursor = cursor {
-            switch try await client.changes(since: lastCursor, session) {
-            case .reset: needsFullLoad = true
-            case .changed(let changed, let deleted, let nextCursor):
-                changed.forEach(take)
-                for id in deleted { entries[id] = nil; journalEntries[id] = nil; if journalIDs.remove(id) != nil { removed.insert(id) } }
-                cursor = nextCursor
-                // Hidden from AI since: drop it (the change feed doesn't say so)
-                let visible = try await client.visibleIDs(session)
-                visibleNow = visible
-                for id in Set(entries.keys).subtracting(visible) { entries[id] = nil }
-                for id in journalIDs.subtracting(visible) { journalIDs.remove(id); journalEntries[id] = nil; removed.insert(id) }
-                // Shared with AI again since: the entry itself didn't change, so the
-                // change feed never sends it. Whatever is visible and not held is fetched
-                let missing = visible.subtracting(entries.keys).subtracting(journalIDs)
-                if missing.count > Self.refetchLimit {
-                    needsFullLoad = true
-                } else {
-                    for id in missing.sorted() {
-                        if let refetched = try await client.entry(id: id, session) { take(refetched) }
-                    }
+                for id in missing.sorted() {
+                    if let refetched = try await client.entry(id: id, session) { pass.take(refetched) }
                 }
             }
         }
-        // A topic put on the list since: what is held from it goes (the server's
-        // list says so too; this doesn't wait for it)
-        for (id, heldEntry) in entries where Self.keptFromAI(heldEntry, hiddenTopics: hiddenTopics) { entries[id] = nil }
-        for (id, heldEntry) in journalEntries where Self.keptFromAI(heldEntry, hiddenTopics: hiddenTopics) { journalEntries[id] = nil; journalIDs.remove(id); removed.insert(id) }
-        if needsFullLoad {
-            let (allLoaded, freshCursor) = try await client.allEntries(session)
-            // Everything is read again: what the change feed gave above is in it too
-            entries = [:]; journalIDs = []; journalEntries = [:]; changedJournal = []
-            allLoaded.forEach(take)
-            removed = journalBefore.subtracting(journalIDs)
-            cursor = freshCursor
-            visibleNow = Set(allLoaded.map(\.id))
-        }
+    }
 
-        let doses = privacyChoices.features.contains("doses") ? [] : try await client.doses(session)
-        let bills = privacyChoices.features.contains("bills") ? [] : try await client.bills(session)
+    /// Everything read again: what the change feed gave is in it too.
+    private func loadEverything(into pass: inout RefreshPass, journalBefore: Set<Int>) async throws {
+        let (allLoaded, freshCursor, unreadableIDs) = try await client.allEntries(session)
+        pass.entries = [:]; pass.journalIDs = []; pass.journalEntries = [:]; pass.changedJournal = []
+        allLoaded.forEach { pass.take($0) }
+        pass.removed = journalBefore.subtracting(pass.journalIDs)
+        pass.cursor = freshCursor
+        pass.visibleNow = Set(allLoaded.map(\.id))
+        pass.unreadableIDs = unreadableIDs
+    }
 
-        // Everything arrived: now it is kept
-        self.entries = entries; self.journalIDs = journalIDs; self.journalEntries = journalEntries; self.cursor = cursor
-        self.hiddenTopics = hiddenTopics
-        self.lastVisibleIDs = visibleNow
+    /// The refresh's answer: everything parsed as an Export All document, then the rest.
+    private func result(of pass: RefreshPass, topics: [(id: Int, name: String, sealed: Bool, icon: String?)], settings: [String: JSONValue],
+                        privacyChoices: (topics: Set<Int>, features: Set<String>), doses: [JSONValue], bills: [JSONValue], now: Date) throws -> Result {
+        let exportDocument = Self.exportDocument(entries: Array(pass.entries.values) + pass.changedJournal, topics: topics,
+                                                 settings: settings, doses: doses, bills: bills, now: now)
+        let parsed = try ExportParser.parse(exportDocument, now: now)
+        var result = Result(snapshot: parsed.snapshot, journal: parsed.journal, removedJournalIDs: Set(pass.removed.map(String.init)),
+                            isFullLoad: pass.needsFullLoad, hiddenTopicIDs: pass.hiddenTopics, hiddenFeatures: privacyChoices.features,
+                            ai: ChroniclesAI.from(settings["aiConfig"]),
+                            homePlace: HomePlace(settings["dashboardConfig"]?["places"]?.array?.first),
+                            wallpaper: Self.wallpaperID(settings["wallpaper"]),
+                            wallpaperPhoto: Self.wallpaperPhoto(settings["wallpaper"], copy: settings["wallpaperCopy"]))
+        result.sealedPrivacy = rememberedPrivacy
+        result.accentColor = settings["accentColor"]?.string.flatMap(Self.accentHex)
+        result.aiConfigRevision = aiConfigRevision
+        result.unreadableEntryIDs = Set(pass.unreadableIDs)
+        addSmithRecords(to: &result)
+        return result
+    }
 
-        // The same document shape as Export All, so the same privacy filters apply
-        let entryJSON: [JSONValue] = (Array(entries.values) + changedJournal).map { entry in
+    /// The same document shape as Export All, so the same privacy filters apply.
+    static func exportDocument(entries: [LiveEntry], topics: [(id: Int, name: String, sealed: Bool, icon: String?)], settings: [String: JSONValue],
+                               doses: [JSONValue], bills: [JSONValue], now: Date) -> JSONValue {
+        let entryJSON: [JSONValue] = entries.map { entry in
             ["id": .number(Double(entry.id)), "content": .string(entry.content), "metadata": entry.metadata,
              "createdAt": .string(entry.createdAt), "updatedAt": .string(entry.updatedAt)]
         }
-        let exportDocument: JSONValue = [
+        return [
             "app": "chronicles", "kind": "full-export", "version": 1,
             "exportedAt": .string(SmithRecord.iso.string(from: now)),
             "entries": .array(entryJSON),
@@ -687,18 +871,11 @@ public actor ChroniclesLiveSync {
             "settings": .object(settings),
             "finance": ["bills": .array(bills)],
         ]
-        let parsed = try ExportParser.parse(exportDocument, now: now)
-        var result = Result(snapshot: parsed.snapshot, journal: parsed.journal, removedJournalIDs: Set(removed.map(String.init)),
-                            isFullLoad: needsFullLoad, hiddenTopicIDs: hiddenTopics, hiddenFeatures: privacyChoices.features, ai: ChroniclesAI.from(settings["aiConfig"]),
-                            homePlace: HomePlace(settings["dashboardConfig"]?["places"]?.array?.first),
-                            wallpaper: Self.wallpaperID(settings["wallpaper"]),
-                            wallpaperPhoto: Self.wallpaperPhoto(settings["wallpaper"], copy: settings["wallpaperCopy"]))
-        // Smith's own topics and what's in them (newest first)
-        // Only a sealed name makes a topic one of Smith's
+    }
+
+    /// Smith's own topics and what's in them (newest first). Only a sealed name makes a topic one of Smith's.
+    private func addSmithRecords(to result: inout Result) {
         for (id, name) in topicNames where sealedTopicIDs.contains(id) { if let smithTopicName = SmithTopics.which(name) { result.smithTopicIDs[smithTopicName] = id } }
-        result.sealedPrivacy = rememberedPrivacy
-        result.accentColor = settings["accentColor"]?.string.flatMap(Self.accentHex)
-        result.aiConfigRevision = aiConfigRevision
         let smithTopic = Dictionary(result.smithTopicIDs.map { ($0.value, $0.key) }, uniquingKeysWith: { first, _ in first })
         let legacyLetters = Set(topicNames.filter { sealedTopicIDs.contains($0.key) && SmithTopics.isLegacyLetters($0.value) }.keys)
         for (name, _) in result.smithTopicIDs where SmithTopics.isLegacy(name) { result.legacyLeft[name] = 0 }
@@ -721,7 +898,6 @@ public actor ChroniclesLiveSync {
             return (updated, RemoteSmithRecord(entryID: entry.id, record: record, owned: owned, misplaced: misplaced,
                                                 oldTopic: misplaced ? (inLetters ? SmithTopics.legacyLetters : topic) : nil))
         }.sorted { $0.0 > $1.0 }.map(\.1)
-        return result
     }
 
     /// Whether Chronicles has anything new since the last refresh: two light requests,
@@ -729,23 +905,38 @@ public actor ChroniclesLiveSync {
     ///
     /// The change feed says what was edited or deleted. It does not say when an entry
     /// was hidden from AI or shared again (the entry itself didn't change), so the list
-    /// of ids the AI app may see is compared with the one seen last time.
-    public func hasChanges() async -> Bool {
+    /// of ids the AI app may see is compared with the one the last refresh saw (only a
+    /// refresh that succeeded moves that list on).
+    ///
+    /// A session that has ended (`locked`) or a new key is thrown, for the app to lock;
+    /// any other failure (offline, busy) is "nothing new" for now.
+    public func checkForChanges() async throws -> Bool {
         guard let lastCursor = cursor else { return true }
-        guard let response = try? await client.call("GET", "/api/entries/changes?since=\(lastCursor)", nil, session) else { return false }
+        let response: HTTPResponse
+        do {
+            response = try await client.call("GET", chroniclesPath("/api/entries/changes", query: [("since", lastCursor)]), nil, session)
+        } catch let error as ChroniclesError where error == .locked || error == .keyChanged {
+            throw error
+        } catch { return false }
         if response.body["reset"]?.bool == true { return true }
         if !(response.body["entries"]?.array ?? []).isEmpty || !(response.body["deleted"]?.array ?? []).isEmpty { return true }
-        guard let visible = try? await client.visibleIDs(session) else { return false }
-        defer { lastVisibleIDs = visible }
+        let visible: Set<Int>
+        do { visible = try await client.visibleIDs(session) } catch ChroniclesError.locked { throw ChroniclesError.locked } catch { return false }
         if let last = lastVisibleIDs { return last != visible }
         return false
+    }
+
+    /// `checkForChanges`, for callers that only want a yes or no: a session that has ended
+    /// says yes, so the refresh that follows finds out and the app locks.
+    public func hasChanges() async -> Bool {
+        do { return try await checkForChanges() } catch { return true }
     }
 
     /// The entries held, with whatever Chronicles has changed since the last refresh
     /// laid over them (read, not kept: the next refresh takes the changes properly).
     /// For "is there one already?" checks made just before creating something.
     private func heldAndChangedSince() async -> [LiveEntry] {
-        guard let lastCursor = cursor, case .changed(let changed, let deleted, _)? = try? await client.changes(since: lastCursor, session) else {
+        guard let lastCursor = cursor, case .changed(let changed, let deleted, _, _)? = try? await client.changes(since: lastCursor, session) else {
             return Array(entries.values)
         }
         var held = entries
@@ -775,9 +966,11 @@ public actor ChroniclesLiveSync {
     func entry(_ id: Int) -> LiveEntry? { entries[id] }
 
     /// Their journal, searched here on the device: the entries held (everything Chronicles
-    /// lets the AI app see), newest first, less any in a "never mention" topic. Returns
-    /// the hits within the query's limit, and how many matched in all.
-    public func searchJournal(_ query: JournalQuery, neverMention: Set<String> = []) -> (hits: [JournalHit], total: Int) {
+    /// lets the AI app see), newest first, less any in a "never mention" topic (Smith's old
+    /// setting; Chronicles' own "Don't share with AI" list has taken its place). Returns the
+    /// hits within the query's limit, and how many matched in all. Each entry's day is its
+    /// local day in `timeZone`.
+    public func searchJournal(_ query: JournalQuery, neverMention: Set<String> = [], timeZone: TimeZone = .current) -> (hits: [JournalHit], total: Int) {
         var matched: [(created: String, hit: JournalHit)] = []
         for entry in journalEntries.values {
             let topicID = ExportParser.topicNumber(entry.metadata)
@@ -786,7 +979,7 @@ public actor ChroniclesLiveSync {
             let tags = EntryTags.of(entry.metadata["_customFields"])
             let text = ExportParser.plainText(fromHTML: entry.content)
             if text == "[Decryption failed]" { continue }
-            let day = entry.createdAt.count >= 10 ? String(entry.createdAt.prefix(10)) : ""
+            let day = Day.localDay(fromISO: entry.createdAt, in: timeZone) ?? ""
             guard JournalSearch.matches(query, day: day, topic: topic, tags: tags, text: text) else { continue }
             matched.append((entry.createdAt, JournalHit(id: entry.id, day: day, topic: topic, tags: tags, text: text)))
         }

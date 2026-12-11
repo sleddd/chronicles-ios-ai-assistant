@@ -35,13 +35,7 @@ struct PrivacyScreen: View {
         }
         .removeChroniclesAlert(isPresented: $confirmRemoveChronicles)
         .alert("Erase everything?", isPresented: $confirmErase) {
-            Button("Erase", role: .destructive) {
-                // Signed out first, so nothing is synced back onto the device just erased
-                app.chronicles.disconnect()
-                app.startOver()
-                app.store.eraseAll()
-                app.brain.refreshHeadline()
-            }
+            Button("Erase", role: .destructive) { app.eraseEverything() }
             Button("Cancel", role: .cancel) {}
         } message: { Text("Deletes \(companion)’s data on this device: Chronicles data, journal summaries, what \(companion) knows about you, conversation summaries, letters and settings.") }
     }
