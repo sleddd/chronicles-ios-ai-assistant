@@ -1,7 +1,7 @@
 # Sam - a voice-first or text input personal assistant for Mac and iPad that integrates with Chronicles life dashboard.
 It knows your day from Chronicles including your tasks, goals, roadmap, vision, priorities, events, meetings, calendar, habits, wellness, doses, and finances. You can talk to it or type, and it answers in text and out loud, warmly, like a friend who knows your schedule. It can also be muted. To udpate chronicles just tell it to log a meal, tick a dose, check off a habit, save a note, add or finish a task, help reorganize your daily agenda, or mark a bill paid. You can also just tickle it to get a smile.
 
-Have not signed up for chronicles life dashboard yet, then head over to [mydailychronicles.com](mydailychronicles.com) to sign-up for free. 
+Have not signed up for chronicles life dashboard yet, then head over to [https://mydailychronicles.com](mydailychronicles.com) to sign-up for free. 
 
 <img width="560" height="auto" alt="Screenshot 2026-12-10 at 7 12 56 PM" src="https://github.com/user-attachments/assets/33f4eef1-f28e-497c-b591-8ce19e421904" />
 <img width="560" height="auto" alt="Screenshot 2026-12-10 at 7 06 04 PM" src="https://github.com/user-attachments/assets/9650dc39-1466-4949-afee-daa5da7e8893" />
