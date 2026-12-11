@@ -1,10 +1,6 @@
 # Smith
 Smith is a voice-first personal assistant for Mac and iPad. It knows your day from Chronicles including your tasks, goals, roadmap, vision, priorities, events, habits, doses, and calendar. You can talk to it or type, and it answers in text and out loud, warmly, like a friend who knows your schedule. It can also act in Chronicles for you to log a meal, tick a dose, check off a habit, save a note, add or finish a task, help reorganize your daily agenda, or mark a bill paid.
 
-<img width="507" height="779" alt="Screenshot 2026-12-10 at 6 54 10 PM" src="https://github.com/user-attachments/assets/30dd272b-d717-4f15-926b-bc575689e0a4" /> <img width="522" height="817" alt="Screenshot 2026-12-10 at 6 45 43 PM" src="https://github.com/user-attachments/assets/96265092-e9f0-4ad3-88bb-8d8f3eec07e2" />
-
-<img width="530" height="793" alt="Screenshot 2026-12-10 at 6 46 54 PM" src="https://github.com/user-attachments/assets/8256c0f6-a8d6-45bc-b875-acb297c90e4b" />
-
 ##
 > [!WARNING]
 > **Smith is under active development and is not ready for beta.** Expect missing pieces, breaking changes and data you may have to re-import. Don't rely on it for anything important yet.
