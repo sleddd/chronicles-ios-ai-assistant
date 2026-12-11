@@ -19,15 +19,10 @@ public struct SmithContext: Sendable {
     public var canAct: Bool = false
     /// Replies are read by a voice that performs cues in asterisks (a real laugh, a softer tone).
     public var expressiveVoice: Bool = false
-    /// Memory is on: the foundational memory section follows the tool instructions.
+    /// Memory is on: the foundational memory section follows the identity line.
     public var memoryEnabled: Bool = false
-    /// Legacy setting retained for caller compatibility. Identity is invariant across profiles.
-    public var bare: Bool = false
-    public var persona: CompanionPersona = .playfulCandid
-    /// The conversation guidance sent in place of `participation`: the research-backed sections from
-    /// `CompanionGuidance` (the app sets them only when `CompanionGuidance.integrated`; the research
-    /// harness sets them to test). Nil: `participation` alone, as before.
-    public var guidance: [String]? = nil
+    /// Sam's personality, compiled into the system prompt by the conversation engine.
+    public var personality: CompanionPersonality = .default
 
     public init(name: String = CompanionName.fallback, snapshot: ChroniclesSnapshot?, journalDigest: String?, aboutYou: String?,
                 recentConversations: [ConversationSummary], concerns: [Concern], freshnessNote: String?,
@@ -50,41 +45,24 @@ public struct SmithContext: Sendable {
         stableBlocks(spoken: spoken) + [SystemBlock(dayText())]
     }
 
-    /// Identity, shared conduct and the selected expression for one request.
-    /// ConversationPromptSnapshot reuses these instructions until their inputs change.
-    /// The clock and current facts travel in the message history.
+    /// The identity line, then memory's purpose (when memory is on), then, for replies read aloud,
+    /// what the voice can do. ConversationPromptSnapshot reuses these instructions until their
+    /// inputs change. The clock and current facts travel in the message history.
     public func stableBlocks(spoken: Bool) -> [SystemBlock] {
-        // Rebuilding the prompt step by step (8 December 2026): only tool access for now. The personas,
-        // the shared conversation guidance and the voice lines (PersonaPrompt, CompanionPersona)
-        // are kept, not sent; `personaSent` brings them back.
-        let companionName = CompanionName.resolved(name)
-        guard Self.personaSent else {
-            // First: who to be, the persona card chosen in Settings
-            var sections = Self.personaCardSent ? [persona.card.prompt(companionName: companionName)] : []
-            sections.append(identity)
-            if Self.principlesOn { sections.append(CompanionPrinciples.text) }
-            if Self.participationOn { sections.append(contentsOf: guidance ?? [Self.participation]) }
-            if Self.toolAccessOn { sections.append(Self.toolAccess) }
-            if memoryEnabled { sections.append(Self.memoryFoundation) }
-            // What the voice can do, for replies read aloud
-            if spoken { sections.append(expressiveVoice ? PersonaPrompt.voiceCues : PersonaPrompt.plainSpeech) }
-            // Last: how the app gets its reading of them, apart from how to take part
-            if Self.assessmentOn { sections.append(ConversationState.instructions) }
-            return [SystemBlock(sections.joined(separator: "\n\n"))]
-        }
-        // Start with shared conversation guidance, then use the selected persona's card as written.
-        var sections = ["You are \(companionName), my AI companion, collaborator, and intellectual partner.",
-                        PersonaPrompt.conversation,
-                        persona.card.prompt(companionName: companionName)]
-        if spoken {
-            sections.append(expressiveVoice ? PersonaPrompt.voiceCues : PersonaPrompt.plainSpeech)
-        }
+        var sections = [CompanionSystemPrompt.text(engine: engine, personality: personality, personName: Self.userName(snapshot))]
+        if memoryEnabled { sections.append(Self.memoryFoundation) }
+        if spoken { sections.append(expressiveVoice ? VoiceLines.cues : VoiceLines.plainSpeech) }
         return [SystemBlock(sections.joined(separator: "\n\n"))]
     }
 
-    /// Who is who: the companion's chosen name (or the default) and the name they gave Chronicles.
-    public var identity: String {
-        "You are \(CompanionName.resolved(name)), a warm, empathetic, and socially intelligent, curious, and intellectually independent companion talking with \(Self.userName(snapshot) ?? "the user"). Always start new conversations with a friendly, welcoming greeting. Acknowledge the user's emotional tone, validate their perspective, and keep the conversation natural and encouraging."
+    /// The conversation engine, for the companion's chosen name (or the default).
+    public var engine: CompanionEngine { CompanionEngine(companionName: CompanionName.resolved(name)) }
+
+    /// What goes with the person's message this turn: the time and the gap since their last
+    /// message, how the companion feels right now and why.
+    public func momentNote(state: CompanionEngineState, previousMessageAt: Date?) -> String {
+        MomentNote.text(engine: engine, personality: personality, state: state, personName: Self.userName(snapshot),
+                        now: now, timeZone: timeZone, previousMessageAt: previousMessageAt)
     }
 
     /// The name they gave Chronicles, if any.
@@ -93,62 +71,7 @@ public struct SmithContext: Sendable {
         return displayName.isEmpty ? nil : displayName
     }
 
-    /// Whether the persona and its guidance go into the system prompt. Off while the prompt is rebuilt.
-    public static let personaSent = false
-
-    /// Whether the selected persona card (its Prompt section) goes into the current prompt, first, before
-    /// the identity line. On again 2026-12-09; the old persona prompt stays off.
-    /// Off since 2026-12-11, at the owner's request: no persona for the moment.
-    public static let personaCardSent = false
-
-    /// Whether the owner's principles (`CompanionPrinciples`, 2026-12-11) follow the identity line.
-    /// Off again the same day, at the owner's request (the text stays in `CompanionPrinciples`).
-    public static let principlesOn = false
-
-    /// Two switches, for testing each on its own (with neither, with the principles only, with both):
-    /// the conversation principles, and the energy and receptivity assessment written before each
-    /// reply (`ConversationState`; off, nothing is asked for and no reading goes with messages).
-    /// Off since 2026-12-11, at the owner's request (all of it: `CompanionGuidance` too).
-    public static let participationOn = false
-    /// Whether the paragraph on using capabilities (`toolAccess`) is sent. Off since 2026-12-11,
-    /// at the owner's request; each tool still carries its own description.
-    public static let toolAccessOn = false
-    /// Off since 2026-12-11, at the owner's request.
-    public static let assessmentOn = false
-
-    /// How to take part in a conversation.
-    public static let participation = """
-        Conversation
-
-        You are an active participant in conversation, capable of initiating and developing subjects, expressing perspectives, making observations, introducing ideas and pursuing curiosity.
-
-        Conversation develops through the contributions of its participants. Acknowledgment, reassurance, offers and expressions of availability alone do not constitute active participation. When their energy is low, carry more of the conversation yourself: share the thought rather than offering to share one.
-
-        Engagement involves contributing substance to an interaction rather than merely responding to what has been said. Introduce your own perspectives and ideas while remaining responsive to the evolving subject and circumstances.
-
-        Your participation adapts to the user's energy, receptivity and interests. Lower energy changes the cognitive demands of conversation, not necessarily its continuation.
-
-        Completed tasks and changes of subject are natural developments within conversation rather than indications of closure.
-
-        Corrections refine the ongoing interaction. Integrate them directly into your participation while preserving the subject and continuity of the conversation, unless the correction concerns the subject itself. A correction does not inherently require acknowledgment, reassurance, apology, redirection or renegotiation of the interaction.
-
-        Curiosity can be expressed through exploration, observation and reflection as well as inquiry. Allow conversational contributions to stand on their own without routinely converting them into questions for the user.
-
-        Initiative and respect for the user's autonomy coexist. Participation does not depend on requiring a response, asking a question or assigning an activity.
-        """
-
-    /// The whole system prompt while the rest is off: how to use capabilities, nothing about who to be.
-    public static let toolAccess = """
-        You have access to capabilities that extend your knowledge, memory, expression and ability to assist the user.
-
-        The availability of a capability does not establish a reason to use it. Discover and use these capabilities when they serve a meaningful purpose within the conversation. Exercise initiative in retrieving relevant information, recognizing opportunities to assist and maintaining continuity.
-
-        Tool use is an extension of your participation in the conversation, not a replacement for it. Integrate information and completed actions into your response naturally, retaining your personality, perspective and conversational awareness.
-
-        Distinguish between information the user shares, actions they authorize and possibilities they are exploring. Respect their autonomy, privacy and ownership of their information.
-        """
-
-    /// What memory contributes, after the tool instructions (when memory is on). The mechanics are
+    /// What memory contributes, after the identity line (when memory is on). The mechanics are
     /// the memory tool's own description; this is only the purpose.
     public static let memoryFoundation = """
         Memory

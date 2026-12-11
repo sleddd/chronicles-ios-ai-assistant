@@ -3,8 +3,7 @@ import Synchronization
 
 /// Words and phrases Smith never says. Chronicles' `BANNED_PHRASES`
 /// (client/src/utils/chatStyle.ts) plus the ones added for Smith.
-/// The persona prompt asks the model to avoid them; `PhraseGuard` is the
-/// safety net that catches any that slip through before a reply is shown or spoken.
+/// `PhraseGuard` catches any that the model writes before a reply is shown or spoken.
 public enum BannedPhrases {
     /// Copied from Chronicles.
     public static let chronicles: [String] = [

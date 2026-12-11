@@ -82,8 +82,7 @@ public enum WrapUp {
             let text: String
             if let contentText = message["content"]?.string { text = contentText }
             else { text = (message["content"]?.array ?? []).filter { $0["type"]?.string == "text" }.compactMap { $0["text"]?.string }.joined(separator: " ") }
-            // The hidden reading stays out of what is summarized
-            let spokenText = StateBlockFilter.strip(text).trimmingCharacters(in: .whitespacesAndNewlines)
+            let spokenText = text.trimmingCharacters(in: .whitespacesAndNewlines)
             return spokenText.isEmpty ? nil : "\(who): \(spokenText)"
         }.joined(separator: "\n")
     }

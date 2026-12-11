@@ -49,9 +49,13 @@ import Testing
         return chatRunner
     }
 
+    /// The system prompt as a typed reply sends it, memory off.
+    static let instructions = SmithContext(snapshot: nil, journalDigest: nil, aboutYou: nil, recentConversations: [], concerns: [],
+                                           freshnessNote: nil, privateBillIDs: []).stableBlocks(spoken: false)
+
     static func request(_ runner: ChatRunner, _ messages: [JSONValue]) -> ClaudeRequest {
         ClaudeRequest(model: .opus, maxTokens: 16000, effort: "low",
-                      system: [SystemBlock(SmithContext.toolAccess)], messages: messages, tools: runner.toolDefinitions(webSearch: true))
+                      system: Self.instructions, messages: messages, tools: runner.toolDefinitions(webSearch: true))
     }
 
     static func names(_ request: ClaudeRequest) -> Set<String> { Set(request.tools.compactMap { $0["name"]?.string }) }
@@ -106,13 +110,13 @@ import Testing
         var everything = ChatRunner(transport: firstTransport, tools: all)
         everything.exposure = nil
         let before = ClaudeRequest(model: .opus, maxTokens: 16000, effort: "low",
-                                   system: [SystemBlock(SmithContext.toolAccess)], messages: first,
+                                   system: Self.instructions, messages: first,
                                    tools: everything.toolDefinitions(webSearch: true))
         for (label, measured) in [("every tool (before)", before), ("new conversation", sent[0]),
                            ("after discovering planning", sent[1]), ("next turn", secondTransport.requests[0])] {
             if label == "new conversation" {
                 for toolDefinition in measured.tools { print("CONTEXT   \(toolDefinition["name"]?.string ?? ""): ~\(toolDefinition.jsonText.count / 4) tokens") }
-                print("CONTEXT   system: ~\(SmithContext.toolAccess.count / 4), messages: ~\(JSONValue.array(measured.messages).jsonText.count / 4)")
+                print("CONTEXT   system: ~\(Self.instructions.map(\.text).joined().count / 4), messages: ~\(JSONValue.array(measured.messages).jsonText.count / 4)")
             }
             print("CONTEXT \(label): \(measured.tools.count) tools sent, \(Self.describedTools(measured, all)) tool descriptions in the body, ~\(Self.tokens(measured)) input tokens")
         }

@@ -185,7 +185,7 @@ final class SafetyCenter {
         safeMode = false; eatingSafe = false; lastKind = nil; pinned = false
     }
 
-    /// Safe mode's own rules (tone and resources), on top of the baseline that every chat's
+    /// Safe mode's own rules (tone and resources), on top of the baseline that a crisis turn's
     /// instructions carry anyway (`ChatSafety.withBaseline`, independent of this switch).
     /// Not sent for now (4 December 2026), at the owner's request, while the model's own way of
     /// talking is studied. Set back to `true` to send them again.

@@ -15,11 +15,6 @@ struct SmithSettings: Codable, Equatable {
     /// Which AI writes Smith's replies; OpenAI and Gemini use the model chosen for each.
     var aiProvider: AIProvider = .anthropic
     var openAIModel = ""
-    /// Experimental, OpenAI only: a separate judgment model reads each moment beside the reply and,
-    /// when it calls for it, the reply is written with a direction (see `Attunement`). Off by default.
-    var attunedReplies = false
-    /// The OpenAI model that makes that judgment; empty: `Attunement.defaultJudgmentModel`.
-    var judgmentModel = ""
     var geminiModel = ""
     var smithVoiceID: String?
     var henryVoiceID: String?
@@ -33,18 +28,6 @@ struct SmithSettings: Codable, Equatable {
     var elevenHenryVoice: String?
     /// Speak replies to typed messages too.
     var speakTypedReplies = true
-    /// Retained for decoding older settings. Identity is now shared across all profiles.
-    var noPersonality = false
-    var persona: CompanionPersona = .playfulCandid
-
-    /// Older Puter identifiers decode to the corresponding expression profile.
-    var selectedPersona: CompanionPersona {
-        get { persona }
-        set {
-            persona = newValue
-            noPersonality = false
-        }
-    }
     var muted = false
     /// Seconds of silence before Smith decides you're done talking.
     /// (Kept under a new name so the earlier 3 seconds, and "until I tap", give way to the shorter wait.)

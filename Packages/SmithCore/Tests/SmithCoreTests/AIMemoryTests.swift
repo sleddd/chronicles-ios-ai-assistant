@@ -19,31 +19,31 @@ import Testing
 
     // MARK: the system prompt
 
-    @Test func memorySectionFollowsToolInstructionsOnlyWhenMemoryIsOn() {
+    @Test func memorySectionFollowsTheEnginePromptOnlyWhenMemoryIsOn() {
         var context = SmithContext(snapshot: nil, journalDigest: nil, aboutYou: nil, recentConversations: [], concerns: [],
                                freshnessNote: nil, privateBillIDs: [])
-        let who = "You are \(CompanionName.fallback), a warm, empathetic, and socially intelligent, curious, and intellectually independent companion talking with the user. Always start new conversations with a friendly, welcoming greeting. Acknowledge the user's emotional tone, validate their perspective, and keep the conversation natural and encouraging."
-        #expect(context.identity == who)
-        // The conversation principles come between who is who and the tools; the assessment comes last
-        let card = SmithContext.personaCardSent ? context.persona.card.prompt(companionName: CompanionName.fallback) + "\n\n" : ""
-        let talk = SmithContext.participationOn ? "\n\n" + SmithContext.participation : ""
-        let reading = SmithContext.assessmentOn ? "\n\n" + ConversationState.instructions : ""
-        let tools = SmithContext.toolAccessOn ? "\n\n" + SmithContext.toolAccess : ""
-        let principles = SmithContext.principlesOn ? "\n\n" + CompanionPrinciples.text : ""
-        #expect(context.stableBlocks(spoken: false).map(\.text) == [card + who + principles + talk + tools + reading])
+        let enginePrompt = CompanionSystemPrompt.text(engine: context.engine, personality: .default, personName: nil)
+        #expect(context.stableBlocks(spoken: false).map(\.text) == [enginePrompt])
         context.memoryEnabled = true
-        #expect(context.stableBlocks(spoken: false).map(\.text) == [card + who + principles + talk + tools + "\n\n" + SmithContext.memoryFoundation + reading])
+        #expect(context.stableBlocks(spoken: false).map(\.text) == [enginePrompt + "\n\n" + SmithContext.memoryFoundation])
     }
 
-    @Test func identityNamesBothCompanionAndUser() {
+    @Test func whoIsWhoNamesBothCompanionAndPersonAndLeadsTheInstructions() {
         var snapshot = ChroniclesSnapshot(exportedAt: now)
         snapshot.displayName = "Alex"
         let context = SmithContext(name: "Nova", snapshot: snapshot, journalDigest: nil, aboutYou: nil, recentConversations: [],
                                concerns: [], freshnessNote: nil, privateBillIDs: [])
-        #expect(context.identity == "You are Nova, a warm, empathetic, and socially intelligent, curious, and intellectually independent companion talking with Alex. Always start new conversations with a friendly, welcoming greeting. Acknowledge the user's emotional tone, validate their perspective, and keep the conversation natural and encouraging.")
-        // The persona card first (when sent), then who is who
-        let card = SmithContext.personaCardSent ? context.persona.card.prompt(companionName: "Nova") + "\n\n" : ""
-        #expect(context.stableBlocks(spoken: false)[0].text.hasPrefix(card + context.identity))
+        let instructions = context.stableBlocks(spoken: false)[0].text
+        // Who is who, and nothing of the conduct rules, identity or expression (not sent)
+        #expect(instructions == "You are Nova, an AI companion, talking with Alex.")
+        #expect(!instructions.contains("You are very hard to rattle"))
+        #expect(!instructions.contains("Your own faults you name"))
+        let note = context.momentNote(state: context.engine.initialState(for: context.personality), previousMessageAt: nil)
+        #expect(note.hasPrefix(EngineTexts.noteOpening))
+        #expect(note.contains("Real-world time for Alex:"))
+        #expect(note.contains("Current reaction:\nNova feels content"))
+        #expect(!note.contains("Expression:"))
+        #expect(note.contains("Nova is fond of Alex"))
     }
 
     @Test func memoryInContextSaysWhomItIsAbout() throws {
@@ -237,8 +237,8 @@ import Testing
     }
 
     @Test func theFoundationalPromptDescribesAIMemory() {
-        #expect(PersonaPrompt.sharedInstructions.contains("You have persistent memory through the AI Memory topic in Chronicles."))
-        #expect(PersonaPrompt.sharedInstructions.contains("rather than information collection for its own sake"))
+        #expect(SmithContext.memoryFoundation.contains("Your memory provides continuity across conversations"))
+        #expect(SmithContext.memoryFoundation.contains("rather than the collection of information for its own sake"))
         // The tool says how, not why
         let description = MemoryTool { _ in "" }.description
         #expect(description.contains("\"associate\" links related memories"))

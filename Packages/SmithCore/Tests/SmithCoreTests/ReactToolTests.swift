@@ -22,10 +22,10 @@ import Testing
 }
 
 @Suite struct PromptReadoutTests {
-    @Test func showsThePromptTheNoteAndEveryToolInFull() {
+    @Test func showsTheNoteFirstThenThePromptAndEveryToolInFull() {
         let text = PromptReadout.text(system: "You are Smith, my AI companion.", afterEachMessage: "Now: Friday",
                                       tools: [ReactTool { _ in true }, CurrentTimeTool()], webSearch: true)
-        #expect(text.hasPrefix("You are Smith, my AI companion.\n\nADDED AFTER EACH MESSAGE\n\nNow: Friday"))
+        #expect(text.hasPrefix("WITH EACH MESSAGE\n\nNow: Friday\n\nSYSTEM PROMPT\n\nYou are Smith, my AI companion."))
         #expect(text.contains("TOOLS (3)"))
         #expect(text.contains("current_time\nThe current local date and time.\nInputs: none."))
         #expect(text.contains("react\nPuts an emoji reaction"))

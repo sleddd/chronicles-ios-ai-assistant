@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import SmithCore
 
-/// The safety baseline in every chat's instructions, how a message reads when the classifier
+/// The safety baseline in a time of crisis only, how a message reads when the classifier
 /// couldn't screen it, and what counts as a plain go-ahead.
 @Suite struct FixSafetyTests {
     private func context() -> SmithContext {
@@ -10,16 +10,19 @@ import Testing
                      freshnessNote: nil, privateBillIDs: [])
     }
 
-    @Test func theBaselineIsInTheBuiltSystemPromptWhateverTheSafeModeSwitch() throws {
+    @Test func theBaselineGoesLastInACrisisAndNeverInEverydayTalk() throws {
         for spoken in [false, true] {
-            let instructions = ChatSafety.withBaseline(ConversationPromptSnapshot(context: context(), spoken: spoken).blocks)
-            #expect(instructions.last?.text == ChatSafety.baseline)
-            let request = ClaudeRequest(model: .sonnet, system: instructions, messages: [["role": "user", "content": "Hi"]])
+            let everyday = ConversationPromptSnapshot(context: context(), spoken: spoken).blocks
+            #expect(ChatSafety.withBaseline(everyday, inCrisis: false) == everyday)
+            let inCrisis = ChatSafety.withBaseline(everyday, inCrisis: true)
+            #expect(inCrisis.last?.text == ChatSafety.baseline)
+            let request = ClaudeRequest(model: .sonnet, system: inCrisis, messages: [["role": "user", "content": "Hi"]])
             let system = try #require(request.body["system"]?.array)
             #expect(system.last?["text"]?.string == ChatSafety.baseline)
         }
-        // The same text every turn: the cached prefix doesn't move
-        #expect(ChatSafety.withBaseline([SystemBlock("a")]) == ChatSafety.withBaseline([SystemBlock("a")]))
+        // A message on the topics is a crisis turn; ordinary talk isn't
+        #expect(ChatSafety.touchesRiskTopics("I don't want to be alive anymore"))
+        #expect(!ChatSafety.touchesRiskTopics("Can you move my dentist appointment to Friday?"))
     }
 
     @Test func anUnscreenedOrdinaryMessageIsNoCrisis() {

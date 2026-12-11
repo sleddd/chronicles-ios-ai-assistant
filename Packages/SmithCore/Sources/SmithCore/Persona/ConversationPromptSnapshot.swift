@@ -1,17 +1,14 @@
 import Foundation
 
-/// Value snapshot used for a request and all of its tool continuations.
-/// A new selection invalidates only the instructions, leaving message history intact.
+/// The system prompt for a conversation, kept for each request and its tool continuations so
+/// it stays the same from turn to turn. A change to what it is built from (the companion's name,
+/// their name, memory on or off, how replies are read aloud) rebuilds only the instructions,
+/// leaving message history intact.
 public struct ConversationPromptSnapshot: Sendable {
     public let blocks: [SystemBlock]
-    public let persona: CompanionPersona
-    public let promptVersion: Int
-    private let profileVersion: Int
     private let name: String
     private let spoken: Bool
     private let expressiveVoice: Bool
-    /// The provider's conversation guidance: a change of provider rebuilds the instructions.
-    private let guidance: [String]?
     /// Whether AI Memory is on: its foundation is a section of the instructions.
     private let memoryEnabled: Bool
     /// The name they gave Chronicles, as the identity section names them.
@@ -19,13 +16,9 @@ public struct ConversationPromptSnapshot: Sendable {
 
     public init(context: SmithContext, spoken: Bool) {
         blocks = context.stableBlocks(spoken: spoken)
-        persona = context.persona
-        promptVersion = PersonaPrompt.version
-        profileVersion = context.persona.definition.version
         name = context.name
         self.spoken = spoken
         expressiveVoice = context.expressiveVoice
-        guidance = context.guidance
         memoryEnabled = context.memoryEnabled
         userName = SmithContext.userName(context.snapshot)
     }
@@ -36,9 +29,7 @@ public struct ConversationPromptSnapshot: Sendable {
     }
 
     public func matches(context: SmithContext, spoken: Bool) -> Bool {
-        persona == context.persona && promptVersion == PersonaPrompt.version
-            && profileVersion == context.persona.definition.version && name == context.name
-            && self.spoken == spoken && expressiveVoice == context.expressiveVoice && guidance == context.guidance
+        name == context.name && self.spoken == spoken && expressiveVoice == context.expressiveVoice
             && memoryEnabled == context.memoryEnabled && userName == SmithContext.userName(context.snapshot)
     }
 }

@@ -38,7 +38,7 @@ struct SamSettingsScreen: View {
             if app.hasAI {
                 SmithText("Your companion, coordinator, and thinking partner.", .body, color: Theme.text.opacity(0.9))
                 RowGroup {
-                    LinkRow(.conversationStyle, icon: "bubble.left", title: "Conversation Style", detail: app.store.settings.selectedPersona.label)
+                    LinkRow(.conversationStyle, icon: "bubble.left", title: "Conversation Style", detail: "Name, speech and the full prompt")
                     LinkRow(.voice, icon: "waveform", title: "Voice", detail: "How \(companion) sounds")
                     LinkRow(.context, icon: "brain.head.profile", title: "AI Memory", detail: "Summary · Open threads · Key moments")
                     LinkRow(.aboutMe, icon: "person.text.rectangle", title: "What \(companion) knows", detail: "About you")

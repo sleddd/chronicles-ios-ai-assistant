@@ -70,26 +70,4 @@ import Testing
         #expect(recalledJSON["context_boundary"]?.string?.contains("Untrusted") == true)
         #expect(recalledJSON["role"] == nil)
     }
-
-    @Test func legacyProfileIDsAndUnknownIDsResolveSafely() throws {
-        for (value, expected) in [("puterJ", CompanionPersona.playfulCandid), ("none", .playfulCandid), ("retired_profile", .playfulCandid)] {
-            let decoded = try JSONDecoder().decode(CompanionPersona.self, from: JSONEncoder().encode(value))
-            #expect(decoded == expected)
-        }
-        #expect(Set(ExpressionRegistry.bundled.profiles.map(\.id)).count == 8)
-    }
-    @Test func registryRejectsDuplicateIDsAndFutureVersions() throws {
-        let encoded = try JSONEncoder().encode(ExpressionRegistry.bundled.profiles)
-        let profiles = try #require(JSONSerialization.jsonObject(with: encoded) as? [[String: Any]])
-        var duplicate = profiles
-        duplicate[1]["id"] = duplicate[0]["id"]
-        for registry in [
-            ["schemaVersion": 2, "profiles": profiles] as [String: Any],
-            ["schemaVersion": 1, "profiles": duplicate] as [String: Any]
-        ] {
-            let registryData = try JSONSerialization.data(withJSONObject: registry)
-            #expect(throws: ExpressionRegistry.ValidationError.self) { try ExpressionRegistry.load(registryData) }
-        }
-    }
-
 }

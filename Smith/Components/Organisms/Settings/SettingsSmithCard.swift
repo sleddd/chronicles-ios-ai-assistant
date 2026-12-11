@@ -9,7 +9,7 @@ struct SettingsSmithCard: View {
         let store = app.store
         let settings = store.settings
         GlassCard(title: "Smith") {
-            // The name first: it is who the companion is, whichever persona is chosen
+            // The name first: it is who the companion is
             // The label, with its field directly under it
             VStack(alignment: .leading, spacing: 8) {
                 Text("Name")
@@ -19,17 +19,6 @@ struct SettingsSmithCard: View {
                     .fieldBox().frame(maxWidth: 360)
             }
             Caption("What your companion is called: how it thinks of itself, and how you can address it.", size: 10, color: Theme.faint)
-            SettingRow("Expression style") { Picker("Expression style", selection: Binding(get: { settings.selectedPersona }, set: { persona in
-                guard persona != settings.selectedPersona else { return }
-                store.updateSettings { $0.selectedPersona = persona }
-            })) {
-                ForEach(CompanionPersona.allCases, id: \.self) { persona in
-                    Text(persona.label).tag(persona)
-                }
-            }.labelsHidden() }
-            Caption("Your selection applies on the next turn of this conversation.", size: 10, color: Theme.faint)
-            PersonaCardView(persona: settings.selectedPersona)
-                .id(settings.selectedPersona)
             VoicePicker(title: "Voice", selection: Binding(get: { settings.smithVoiceID }, set: { voiceID in store.updateLocalSettings { $0.smithVoiceID = voiceID }; app.applyVoiceSettings() }),
                         sample: "Good morning. Here's what's on today.")
             VStack(alignment: .leading, spacing: 12) {
@@ -52,7 +41,6 @@ struct SettingsSmithCard: View {
             Toggle("Temperatures in °F", isOn: Binding(get: { settings.fahrenheit }, set: { inFahrenheit in store.updateSettings { $0.fahrenheit = inFahrenheit }; app.applyVoiceSettings() }))
             Caption("Voices: download Enhanced or Premium voices in System Settings → Accessibility → Spoken Content.", size: 10, color: Theme.faint)
             PromptViewer(title: "See the full chat prompt") { app.brain.chatSystemText() }
-                .id(settings.selectedPersona)
         }
 
         GlassCard(title: "Words \(settings.name) never uses") {

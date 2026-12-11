@@ -78,30 +78,20 @@ public struct ChatTurnResult: Sendable {
     public var readTheWeb = false
     /// A tool that changes something (Chronicles, memory, reminders) ran in this turn.
     public var changedData = false
-    /// The model's assessment of the conversation (`ConversationState`), as the JSON it wrote
-    /// before its reply; nil when it wrote none. Never shown, spoken or kept in `messages`.
-    public var conversationState: String?
     /// How long the parts of the reply took, from the request going out.
     public var timing = ReplyTiming()
 }
 
-/// Where the time went in one reply (for "What was sent"): what the hidden assessment costs
-/// before the first sentence can be shown or spoken.
+/// Where the time went in one reply (for "What was sent"): how long before the first sentence
+/// could be shown or spoken.
 public struct ReplyTiming: Sendable, Equatable {
-    /// The first text from the model (the assessment, when it writes one first).
+    /// The first text from the model.
     public var firstText: Duration?
-    /// The assessment finished.
-    public var assessmentDone: Duration?
     /// The first sentence of the reply ready to show and speak (before speech is made).
     public var firstSentence: Duration?
     /// The whole reply.
     public var total: Duration?
-    /// The assessment's length in characters (about four to a token).
-    public var assessmentCharacters = 0
-    /// The model's own text as it arrived, before anything was taken out (its first 400 characters),
-    /// and how many tool steps came before its first text: when no assessment was found, these show
-    /// whether it wrote none or wrote one the app couldn't read.
-    public var rawStart = ""
+    /// How many tool steps came before the model's first text.
     public var toolStepsBeforeText = 0
 
     public init() {}
@@ -113,12 +103,6 @@ public struct ReplyTiming: Sendable, Equatable {
             return "\(parts.seconds * 1000 + parts.attoseconds / 1_000_000_000_000_000) ms"
         }
         var lines = ["First text from the model: \(milliseconds(firstText))"]
-        if let assessmentDone {
-            lines.append("Assessment finished: \(milliseconds(assessmentDone)) (\(assessmentCharacters) characters, about \(assessmentCharacters / 4) tokens)")
-            if let firstText { lines.append("Time spent on the assessment: \(milliseconds(assessmentDone - firstText))") }
-        } else {
-            lines.append("Assessment: none written")
-        }
         if toolStepsBeforeText > 0 { lines.append("Tool steps before the first text: \(toolStepsBeforeText)") }
         lines.append("First sentence ready to show or speak: \(milliseconds(firstSentence))")
         lines.append("Whole reply: \(milliseconds(total))")
@@ -153,9 +137,6 @@ public struct ChatRunner: Sendable {
     /// When set, only these of `tools` are offered, and the set can grow between steps
     /// (`more_tools`). nil: every tool is offered.
     public var exposure: ToolExposure?
-    /// Awaited before any local tool runs. A speculative reply (`Attunement`) waits here until it is
-    /// chosen; a rejected one throws, and its tools never run.
-    public var beforeTool: (@Sendable () async throws -> Void)?
 
     public init(transport: ClaudeTransport, tools: [LocalTool], phraseGuard: PhraseGuard = PhraseGuard()) {
         self.transport = transport; self.tools = tools; self.phraseGuard = phraseGuard
@@ -197,10 +178,6 @@ public struct ChatRunner: Sendable {
         var request = base
         var shown: [String] = []
         var splitter = SentenceSplitter()
-        // The hidden assessment the reply begins with comes out before anything else sees the text
-        var stateFilter = StateBlockFilter()
-        // The reading goes back into the history once, with the round that wrote it
-        var readingEchoed = false
         let clock = ContinuousClock()
         let began = clock.now
         var timing = ReplyTiming()
@@ -233,9 +210,8 @@ public struct ChatRunner: Sendable {
         func result() -> ChatTurnResult {
             var finalTiming = timing
             finalTiming.total = clock.now - began
-            finalTiming.assessmentCharacters = stateFilter.captured?.count ?? 0
             return ChatTurnResult(text: shown.joined(separator: " "), messages: request.messages, readTheWeb: webOpen, changedData: changedData,
-                                  conversationState: stateFilter.captured, timing: finalTiming)
+                                  timing: finalTiming)
         }
         /// A failure after tools ran keeps the conversation so far; any other is thrown as it is.
         func failure(_ error: any Error) -> any Error {
@@ -258,10 +234,7 @@ public struct ChatRunner: Sendable {
                     switch try accumulator.consume(streamEvent) {
                     case .text(let textChunk):
                         if timing.firstText == nil { timing.firstText = clock.now - began; timing.toolStepsBeforeText = round }
-                        if timing.rawStart.count < 400 { timing.rawStart += textChunk.prefix(400 - timing.rawStart.count) }
-                        let passed = stateFilter.feed(textChunk)
-                        if timing.assessmentDone == nil, stateFilter.captured != nil { timing.assessmentDone = clock.now - began }
-                        splitter.feed(passed).forEach(emit)
+                        splitter.feed(textChunk).forEach(emit)
                     case .blockStarted(let type, let name) where type == "tool_use" || type == "server_tool_use":
                         onEvent(.working(name ?? type))
                     default: break
@@ -275,15 +248,8 @@ public struct ChatRunner: Sendable {
             } catch {
                 throw failure(error)
             }
-            let rest = stateFilter.flush()
-            if timing.assessmentDone == nil, stateFilter.captured != nil { timing.assessmentDone = clock.now - began }
-            splitter.feed(rest).forEach(emit)
             splitter.flush().forEach(emit)
-            // The reply goes back with its reading, tagged, so its own past replies show the model the
-            // reading it writes each time (Luna drops it otherwise; the display never shows it)
-            let reading = readingEchoed ? nil : stateFilter.captured
-            if reading != nil { readingEchoed = true }
-            request.messages.append(["role": "assistant", "content": .array(Self.echo(Self.withStateBlock(accumulator.contentForEcho, reading: reading)))])
+            request.messages.append(["role": "assistant", "content": .array(Self.echo(accumulator.contentForEcho))])
 
             // Web searches: what was searched for (the results go to Claude from the search itself)
             if accumulator.content.contains(where: { block in (block["type"]?.string ?? "").hasPrefix("server_tool_use") || (block["type"]?.string ?? "").hasSuffix("_tool_result") }) {
@@ -318,8 +284,6 @@ public struct ChatRunner: Sendable {
                     }
                     // Stopped, or locked, while an earlier tool ran: the rest are not run
                     do { try Task.checkCancellation() } catch { throw failure(error) }
-                    // A speculative reply's tools run only once the reply is chosen
-                    if let beforeTool { do { try await beforeTool() } catch { throw failure(error) } }
                     do {
                         let toolOutput = try await tool.run(input)
                         if tool.readsUntrustedText(for: input) { readTheWebNow = true }
@@ -400,27 +364,6 @@ public struct ChatRunner: Sendable {
             block["type"]?.string != "text" || !(block["text"]?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
         return hasSomething ? content : [["type": "text", "text": "(No answer.)"]]
-    }
-
-    /// The assistant turn for the history: any reading taken out of its text, however it was
-    /// written, and the reading of this round put back in front, tagged.
-    static func withStateBlock(_ content: [JSONValue], reading: String?) -> [JSONValue] {
-        let rest = withoutStateBlock(content)
-        guard let reading else { return rest }
-        let block: JSONValue = ["type": "text", "text": .string(StateBlockFilter.open + reading + StateBlockFilter.close)]
-        return [block] + rest
-    }
-
-    /// The assistant turn with the hidden assessment taken out of its text. A text block left
-    /// empty goes: the API refuses empty ones.
-    static func withoutStateBlock(_ content: [JSONValue]) -> [JSONValue] {
-        content.compactMap { block in
-            guard block["type"]?.string == "text", let text = block["text"]?.string, text.contains(StateBlockFilter.open) || StateBlockFilter.startsWithAssessment(text) else { return block }
-            let rest = StateBlockFilter.strip(text)
-            guard !rest.isEmpty, case .object(var fields) = block else { return nil }
-            fields["text"] = .string(rest)
-            return .object(fields)
-        }
     }
 
     private func toolResult(_ id: String, _ content: String, error: Bool) -> JSONValue {

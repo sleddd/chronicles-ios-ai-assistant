@@ -14,11 +14,12 @@ public enum PromptRequest {
 }
 
 /// Everything the chat sends the model besides the conversation itself, written out for the
-/// person who asked to see it: the system prompt, the note added after each message, and
-/// every tool as the model sees it (its name, description and inputs).
+/// person who asked to see it: the note that goes with each message first (the time, Sam's
+/// current reaction, memory: what changes turn to turn, and what they most want to see), then
+/// the system prompt, then every tool as the model sees it (its name, description and inputs).
 public enum PromptReadout {
     public static func text(system: String, afterEachMessage: String, tools: [LocalTool], webSearch: Bool) -> String {
-        var sections = [system, "ADDED AFTER EACH MESSAGE", afterEachMessage]
+        var sections = ["WITH EACH MESSAGE", afterEachMessage, "SYSTEM PROMPT", system]
         let sorted = tools.sorted { $0.name < $1.name }
         sections.append("TOOLS (\(sorted.count + (webSearch ? 1 : 0)))")
         sections += sorted.map(describe)

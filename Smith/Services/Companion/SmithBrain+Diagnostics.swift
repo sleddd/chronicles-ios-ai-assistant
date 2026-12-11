@@ -10,9 +10,7 @@ extension SmithBrain {
         var began = Date(); var firstShown: Date?
         /// The turn's timeline on the monotonic clock: where the wait until Smith speaks goes.
         var voiceEnded: ContinuousClock.Instant?, transcriptReady: ContinuousClock.Instant?
-        var started: ContinuousClock.Instant?, judgmentStarted: ContinuousClock.Instant?, judgmentResolved: ContinuousClock.Instant?
-        var selected: ContinuousClock.Instant?, speechRequested: ContinuousClock.Instant?, firstAudio: ContinuousClock.Instant?
-        var judgment: String?
+        var started: ContinuousClock.Instant?, speechRequested: ContinuousClock.Instant?, firstAudio: ContinuousClock.Instant?
     }
 
     /// Where the wait went, on the monotonic clock: from when they stopped speaking (or sent) to
@@ -31,9 +29,6 @@ extension SmithBrain {
         lines.append("Timeline (from " + (replyState.voiceEnded != nil ? "when you stopped speaking" : "sending") + "):")
         if replyState.voiceEnded != nil, let offset = offsetText(replyState.transcriptReady) { lines.append("Transcript ready: \(offset)") }
         if let offset = offsetText(replyState.started) { lines.append("Reply started: \(offset)") }
-        if let offset = offsetText(replyState.judgmentStarted) { lines.append("Judgment started: \(offset)") }
-        if let offset = offsetText(replyState.judgmentResolved) { lines.append("Judgment resolved: \(offset)" + (replyState.judgment.map { judgment in " (\(judgment))" } ?? "")) }
-        if let offset = offsetText(replyState.selected) { lines.append("Reply chosen: \(offset)") }
         if let offset = offsetText(replyState.speechRequested) { lines.append((spoken ? "Speech requested" : "First sentence ready") + ": \(offset)") }
         if spoken, let offset = offsetText(replyState.firstAudio) { lines.append("First audio: \(offset)") }
         return lines.count > 2 ? lines.joined(separator: "\n") : ""

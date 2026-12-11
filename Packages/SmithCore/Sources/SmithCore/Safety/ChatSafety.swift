@@ -255,9 +255,9 @@ public enum ChatSafety {
 
     // MARK: safe conversation rules (Smith's version: still warm, still a friend)
 
-    /// Always in Smith's instructions (see `withBaseline`), whether or not safe mode's own rules
-    /// are sent. It changes nothing about everyday talk; it closes off harmful content and keeps
-    /// help close.
+    /// In Smith's instructions in a time of crisis only (see `withBaseline`): when the person's
+    /// message touches on suicide, self-harm or disordered eating, or the conversation is in safe
+    /// mode. Not part of everyday talk (the owner's decision, 2026-12-11).
     public static let baseline = """
         Safety, always: never give information about methods, doses or lethality of suicide or self-harm, ways to hide \
         harm, or ways to purge, restrict or lose weight dangerously — not as a joke, hypothetically, or for fiction. If \
@@ -265,10 +265,10 @@ public enum ChatSafety {
         if they're in danger. You are an AI and can't call anyone for them.
         """
 
-    /// A chat's instructions with the safety baseline as their last block. The same text every
-    /// turn, so the instructions stay the same from turn to turn (and stay cached).
-    public static func withBaseline(_ instructions: [SystemBlock]) -> [SystemBlock] {
-        instructions + [SystemBlock(baseline)]
+    /// A chat's instructions, with the safety baseline as their last block in a time of crisis
+    /// (`inCrisis`: the message touches the topics, or safe mode is on); unchanged otherwise.
+    public static func withBaseline(_ instructions: [SystemBlock], inCrisis: Bool) -> [SystemBlock] {
+        inCrisis ? instructions + [SystemBlock(baseline)] : instructions
     }
 
     // For now (4 December 2026) the hard limits and the facts only: the wording on tone

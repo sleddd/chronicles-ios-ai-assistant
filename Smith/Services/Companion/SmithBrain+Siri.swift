@@ -32,9 +32,9 @@ extension SmithBrain {
         // is made, the safe rules apply if the open chat is under them, and the answer is
         // screened whole before a word of it is spoken
         let screen = Task { await safety.screenMessage([(user: true, text: question)]) }
-        let day = SmithContext.personaSent ? [SystemBlock(smithContext.dayText(full: false))] : []
         let request = ClaudeRequest(model: store.settings.model, effort: "low",
-                                    system: ChatSafety.withBaseline(smithContext.stableBlocks(spoken: true)) + day + safety.extraRules,
+                                    system: ChatSafety.withBaseline(smithContext.stableBlocks(spoken: true),
+                                                                    inCrisis: safety.safeMode || ChatSafety.touchesRiskTopics(question)) + safety.extraRules,
                                     messages: [["role": "user", "content": .string(question)]],
                                     tools: runner.toolDefinitions(webSearch: Self.toolsOn && APIKeys.provider(store.settings).hasWebSearch))
         do {
