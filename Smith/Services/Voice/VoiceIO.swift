@@ -2,6 +2,7 @@ import Foundation
 import AVFoundation
 import Speech
 import Observation
+import SmithCore
 
 /// Listening (on-device speech recognition) and speaking (Apple voices, or ElevenLabs).
 ///
@@ -492,11 +493,13 @@ final class VoiceIO: NSObject {
     }
 
     /// Queues a sentence (or a paragraph). Emotes in *asterisks*, markdown and emoji are left out of speech.
-    func speak(_ sentence: String, as voice: Speaker? = nil, onStart: (() -> Void)? = nil) {
+    /// `nonverbal`: the linguistic voice and the engine's reaction that shape its laughs, sighs and
+    /// pauses (none: the cues as written).
+    func speak(_ sentence: String, as voice: Speaker? = nil, nonverbal: NonverbalVoice = .unstyled, onStart: (() -> Void)? = nil) {
         let show = onStart.map(Subtitle.init)
         // ElevenLabs v4 voices perform emotes (*laughs* → a real laugh); others leave them silent
         let target = voice ?? smithVoice
-        let clean = Self.speakable(target.performsEmotes ? Self.withAudioTags(sentence) : sentence)
+        let clean = Self.speakable(target.performsEmotes ? Self.withAudioTags(sentence, voice: nonverbal) : sentence, voice: nonverbal)
         guard !clean.isEmpty else { show?.fire(); return }
         // Listening (they tapped the orb while a reply was still arriving): shown, not said.
         // Speaking here would flip the state to .speaking and leave the microphone running unseen.

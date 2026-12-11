@@ -25,7 +25,10 @@ import Testing
         let enginePrompt = CompanionSystemPrompt.text(engine: context.engine, personality: .default, personName: nil)
         #expect(context.stableBlocks(spoken: false).map(\.text) == [enginePrompt])
         context.memoryEnabled = true
-        #expect(context.stableBlocks(spoken: false).map(\.text) == [enginePrompt + "\n\n" + SmithContext.memoryFoundation])
+        #expect(context.stableBlocks(spoken: false).map(\.text) == [enginePrompt, SmithContext.memoryFoundation])
+        // The current moment goes straight after who is who, before the rest of the instructions
+        let withMoment = SmithContext.withMoment(context.stableBlocks(spoken: false), moment: "NOW")
+        #expect(withMoment.map(\.text) == [enginePrompt, "NOW", SmithContext.memoryFoundation])
     }
 
     @Test func whoIsWhoNamesBothCompanionAndPersonAndLeadsTheInstructions() {

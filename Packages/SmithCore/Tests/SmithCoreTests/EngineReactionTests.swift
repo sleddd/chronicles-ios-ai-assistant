@@ -100,3 +100,43 @@ import Foundation
         #expect(ExpressionCompiler.text(expression(engine.initialState(for: .neutral), personality: .neutral)) == "Measured delivery.")
     }
 }
+
+/// Phase 4: the engine decides what is expressed and how strongly; the selected voice words it.
+@Suite struct EngineExpressionWithVoiceTests {
+    let engine = CompanionEngine(companionName: "Sam")
+
+    func context(voice: String?) -> SmithContext {
+        var context = SmithContext(name: "Sam", snapshot: nil, journalDigest: nil, aboutYou: nil, recentConversations: [],
+                                   concerns: [], freshnessNote: nil, privateBillIDs: [])
+        context.linguisticProfileID = voice
+        return context
+    }
+
+    @Test func withAVoiceTheNoteCarriesTheEnginesExpressionWithoutAnyStyleOfItsOwn() {
+        let withVoice = context(voice: "wry")
+        let note = withVoice.momentNote(state: engine.initialState(for: .sam), previousMessageAt: nil)
+        #expect(note.hasSuffix("""
+            Expression:
+            Humor: light, if it comes naturally.
+            Energy: steady.
+            Warmth: warm.
+            How much feeling shows: a little.
+            """))
+        // No register or kind of humor: those are the voice's
+        #expect(!note.contains("dry wit") && !note.contains("articulate"))
+    }
+
+    @Test func withoutAVoiceTheReactionGoesAlone() {
+        let note = context(voice: nil).momentNote(state: engine.initialState(for: .sam), previousMessageAt: nil)
+        #expect(note.contains("Current reaction:"))
+        #expect(!note.contains("Expression:"))
+    }
+
+    @Test func aHardMomentTakesHumorOutWhateverTheVoice() {
+        let state = engine.personMessage(text: "My dog died this morning.", reading: EmotionReading([.sadness: 0.8, .grief: 0.6]),
+                                         personality: .sam, state: engine.initialState(for: .sam), at: engineTestDate).state
+        for voice in ["theatrical", "familiar_expressive", "wry"] {
+            #expect(context(voice: voice).momentNote(state: state, previousMessageAt: nil).contains("Humor: not in play."), "\(voice)")
+        }
+    }
+}

@@ -265,10 +265,16 @@ public enum ChatSafety {
         if they're in danger. You are an AI and can't call anyone for them.
         """
 
+    /// Whether the baseline is sent at all. Off for now (2026-12-11), at the owner's request:
+    /// not even in a time of crisis. The screening, resources card, safe mode and held replies
+    /// are unchanged. Set back to `true` to send it again on crisis turns.
+    public static let baselineSent = false
+
     /// A chat's instructions, with the safety baseline as their last block in a time of crisis
-    /// (`inCrisis`: the message touches the topics, or safe mode is on); unchanged otherwise.
+    /// (`inCrisis`: the message touches the topics, or safe mode is on) while `baselineSent` is
+    /// on; unchanged otherwise.
     public static func withBaseline(_ instructions: [SystemBlock], inCrisis: Bool) -> [SystemBlock] {
-        inCrisis ? instructions + [SystemBlock(baseline)] : instructions
+        baselineSent && inCrisis ? instructions + [SystemBlock(baseline)] : instructions
     }
 
     // For now (4 December 2026) the hard limits and the facts only: the wording on tone

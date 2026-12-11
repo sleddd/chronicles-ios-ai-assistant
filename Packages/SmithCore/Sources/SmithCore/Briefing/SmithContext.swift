@@ -21,8 +21,10 @@ public struct SmithContext: Sendable {
     public var expressiveVoice: Bool = false
     /// Memory is on: the foundational memory section follows the identity line.
     public var memoryEnabled: Bool = false
-    /// Sam's personality, compiled into the system prompt by the conversation engine.
+    /// Sam's personality, the conversation engine's input.
     public var personality: CompanionPersonality = .default
+    /// The selected linguistic voice (an id in the linguistic personality library), or nil for none.
+    public var linguisticProfileID: String?
 
     public init(name: String = CompanionName.fallback, snapshot: ChroniclesSnapshot?, journalDigest: String?, aboutYou: String?,
                 recentConversations: [ConversationSummary], concerns: [Concern], freshnessNote: String?,
@@ -49,10 +51,24 @@ public struct SmithContext: Sendable {
     /// what the voice can do. ConversationPromptSnapshot reuses these instructions until their
     /// inputs change. The clock and current facts travel in the message history.
     public func stableBlocks(spoken: Bool) -> [SystemBlock] {
-        var sections = [CompanionSystemPrompt.text(engine: engine, personality: personality, personName: Self.userName(snapshot))]
+        let whoIsWho = SystemBlock(CompanionSystemPrompt.text(engine: engine, personality: personality, personName: Self.userName(snapshot)))
+        var sections: [String] = []
+        // How replies are put into words: the selected voice only, with its examples
+        if let library = LinguisticLibrary.bundled, let profile = library.profile(id: linguisticProfileID) {
+            sections.append(LinguisticPrompt.text(library: library, profile: profile, spoken: spoken))
+        }
         if memoryEnabled { sections.append(Self.memoryFoundation) }
         if spoken { sections.append(expressiveVoice ? VoiceLines.cues : VoiceLines.plainSpeech) }
-        return [SystemBlock(sections.joined(separator: "\n\n"))]
+        // Who is who in a block of its own, so the current moment can go straight after it
+        return sections.isEmpty ? [whoIsWho] : [whoIsWho, SystemBlock(sections.joined(separator: "\n\n"))]
+    }
+
+    /// The system prompt for one request: who is who, then the current moment (the time, the
+    /// reaction, the expression, memory; rebuilt with every message, so it is always the one
+    /// there is), then the rest of the instructions (the voice, memory's purpose, voice lines).
+    public static func withMoment(_ stableBlocks: [SystemBlock], moment: String) -> [SystemBlock] {
+        guard let whoIsWho = stableBlocks.first else { return [SystemBlock(moment)] }
+        return [whoIsWho, SystemBlock(moment)] + stableBlocks.dropFirst()
     }
 
     /// The conversation engine, for the companion's chosen name (or the default).
@@ -61,8 +77,10 @@ public struct SmithContext: Sendable {
     /// What goes with the person's message this turn: the time and the gap since their last
     /// message, how the companion feels right now and why.
     public func momentNote(state: CompanionEngineState, previousMessageAt: Date?) -> String {
-        MomentNote.text(engine: engine, personality: personality, state: state, personName: Self.userName(snapshot),
-                        now: now, timeZone: timeZone, previousMessageAt: previousMessageAt)
+        // A selected voice words what the engine expresses; without one, the reaction alone goes
+        let hasVoice = LinguisticLibrary.bundled?.profile(id: linguisticProfileID) != nil
+        return MomentNote.text(engine: engine, personality: personality, state: state, personName: Self.userName(snapshot),
+                               now: now, timeZone: timeZone, previousMessageAt: previousMessageAt, includesExpression: hasVoice)
     }
 
     /// The name they gave Chronicles, if any.

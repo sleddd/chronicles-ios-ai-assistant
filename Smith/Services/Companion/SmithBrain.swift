@@ -95,6 +95,7 @@ final class SmithBrain {
         // A voice that performs *laughs* and *warmly*: the prompt asks for them
         smithContext.expressiveVoice = voice.smithVoice.performsEmotes
         smithContext.memoryEnabled = settings.memoryEnabled
+        smithContext.linguisticProfileID = settings.linguisticProfileID
         return smithContext
     }
 
@@ -241,15 +242,15 @@ final class SmithBrain {
     func chatSystemText(spoken: Bool = false) -> String {
         let smithContext = context()
         // What goes with a message: the moment note as it reads at the start of a conversation
-        var after = smithContext.momentNote(state: smithContext.engine.initialState(for: smithContext.personality), previousMessageAt: nil)
-        for rule in safety.extraRules { after += "\n\n" + rule.text }
-        if !safety.safeMode {
-            after += "\n\nOnly in a time of crisis (a message touching on suicide, self-harm or disordered eating, or safe mode "
+        var moment = smithContext.momentNote(state: smithContext.engine.initialState(for: smithContext.personality), previousMessageAt: nil)
+        for rule in safety.extraRules { moment += "\n\n" + rule.text }
+        if ChatSafety.baselineSent, !safety.safeMode {
+            moment += "\n\nOnly in a time of crisis (a message touching on suicide, self-harm or disordered eating, or safe mode "
                 + "on), this goes last in the instructions:\n" + ChatSafety.baseline
         }
         if store.settings.memoryEnabled {
-            after += "\n\nFrom Smith's memory, when there is any: with the first message of a conversation, the memory "
-                + "summary, open threads, meaningful moments and the last few conversation summaries. "
+            moment += "\n\nFrom Smith's memory, when there is any: read at the first message and kept here for the whole conversation, "
+                + "the memory summary, open threads, meaningful moments and the last few conversation summaries. "
                 + "Private notes are never included. Each reply's \"What was sent\" shows exactly what went."
         }
         let web = Self.toolsOn && APIKeys.provider(store.settings).hasWebSearch
@@ -259,9 +260,10 @@ final class SmithBrain {
         let chatRunner = runner(smithContext, exposure: exposure)
         let sent = chatRunner.tools.filter { tool in exposure.contains(tool.name) }
         // The instructions as an everyday reply sends them (the safety baseline only in a crisis)
-        let instructions = ChatSafety.withBaseline(smithContext.stableBlocks(spoken: spoken), inCrisis: safety.safeMode)
+        let instructions = ChatSafety.withBaseline(SmithContext.withMoment(smithContext.stableBlocks(spoken: spoken), moment: moment),
+                                                   inCrisis: safety.safeMode)
         var text = PromptReadout.text(system: instructions.map(\.text).joined(separator: "\n\n"),
-                                      afterEachMessage: after, tools: sent, webSearch: false)
+                                      afterEachMessage: "", tools: sent, webSearch: false)
         let later = chatRunner.tools.map(\.name).filter { toolName in !exposure.contains(toolName) }.sorted() + (web ? ["web_search"] : [])
         if !later.isEmpty {
             text += "\n\nNOT SENT UNTIL DISCOVERED (\(later.count))\n\nEach is sent in full only for the rest of a reply in which discover_tools "
@@ -495,6 +497,7 @@ final class SmithBrain {
         frozen = nil
         engineState = CompanionEngine(companionName: CompanionName.fallback).initialState(for: .default)
         lastPersonMessageAt = nil
+        conversationMemory = nil; conversationMemoryRead = false
         memoryShown = nil; conversationNotes = []
         webRead = false
         safety.endConversation()
@@ -510,6 +513,10 @@ final class SmithBrain {
     @ObservationIgnored private var engineState = CompanionEngine(companionName: CompanionName.fallback).initialState(for: .default)
     /// When they last sent a message in this conversation, for the gap in the moment note.
     @ObservationIgnored private var lastPersonMessageAt: Date?
+    /// Memory's opening block (summary, open threads, meaningful moments, recent conversations),
+    /// read at the first message and kept in the system prompt for the whole conversation.
+    @ObservationIgnored private var conversationMemory: String?
+    @ObservationIgnored private var conversationMemoryRead = false
     /// Notes and summaries from memory already put in front of him in this conversation.
     /// nil: the conversation's opening memory block hasn't gone yet.
     @ObservationIgnored private var memoryShown: Set<UUID>?
@@ -550,7 +557,7 @@ final class SmithBrain {
         // and why (the conversation engine)
         let momentNote = smithContext.momentNote(state: engineState, previousMessageAt: lastPersonMessageAt)
         lastPersonMessageAt = smithContext.now
-        let memorySent = appendTurnNote(momentNote: momentNote, turnInstruction: turnInstruction)
+        let (currentMoment, memorySent) = currentMomentBlock(momentNote: momentNote, turnInstruction: turnInstruction)
         // A message on the topics, or a conversation in safe mode: the reply is held until it has
         // been screened whole; otherwise each sentence is checked on this device as it arrives,
         // and the whole reply afterwards
@@ -560,7 +567,8 @@ final class SmithBrain {
         // baseline goes last in the instructions only in a time of crisis: a message on the
         // topics, or a conversation in safe mode.
         var request = ClaudeRequest(model: store.settings.model, maxTokens: 16000, effort: "low",
-                                    system: ChatSafety.withBaseline(instructions.blocks, inCrisis: holdForScreening),
+                                    system: ChatSafety.withBaseline(SmithContext.withMoment(instructions.blocks, moment: currentMoment),
+                                                                    inCrisis: holdForScreening),
                                     messages: messages, tools: runner.toolDefinitions(webSearch: webSearch))
         // A refusal while they talk about a crisis is never counted toward a pause or a block
         if holdForScreening { request.countsRefusals = false }
@@ -569,7 +577,11 @@ final class SmithBrain {
         var sent = sentRecord(lastUser: lastUser, momentNote: momentNote, memorySent: memorySent)
         let reply = ReplyLine()
         let state = ReplyState()
-        let present = presenter(reply: reply, state: state, speakAloud: speakAloud)
+        // His laughs, sighs and pauses: the selected voice's manner, at the strength the engine's reaction allows
+        let nonverbalVoice = NonverbalVoice(profileID: smithContext.linguisticProfileID,
+                                            reaction: ReactionCompiler.reaction(engine: smithContext.engine,
+                                                                                personality: smithContext.personality, state: engineState))
+        let present = presenter(reply: reply, state: state, speakAloud: speakAloud, nonverbal: nonverbalVoice)
         // Events arrive off the main thread; an ordered stream keeps sentences in order.
         let (events, sink) = AsyncStream<ChatEvent>.makeStream()
         let consumer = consumeReply(events, reply: reply, state: state, holdForScreening: holdForScreening, present: present)
@@ -605,22 +617,21 @@ final class SmithBrain {
         }
     }
 
-    /// The app's note after what they said, added to the conversation once per message: the time,
-    /// a one-off instruction (a greeting, a briefing: what the button asked for), and memory's
-    /// opening block (the summary, open threads, meaningful moments, recent conversations) with the
-    /// first message of a conversation; the rest of memory is reached through the tool. Returns the
-    /// memory that went with it, for "What was sent".
-    private func appendTurnNote(momentNote: String, turnInstruction: String?) -> String? {
-        guard messages.last?["role"]?.string == "user" else { return nil }
-        var memorySent: String?
-        var note = momentNote
-        if let turnInstruction { note += "\n\n" + turnInstruction }
-        if let remembered = memoryForTurn(message: latestMessageText, openingOnly: true) {
-            note += "\n\n" + remembered
-            memorySent = remembered
+    /// The current moment, for the system prompt of this request (rebuilt with every message, never
+    /// added to the conversation): the time and Sam's reaction, a one-off instruction (a greeting, a
+    /// briefing: what the button asked for), and memory's opening block (the summary, open threads,
+    /// meaningful moments, recent conversations), read at the first message and kept for the whole
+    /// conversation; the rest of memory is reached through the tool. Returns the memory that went
+    /// with it, for "What was sent".
+    private func currentMomentBlock(momentNote: String, turnInstruction: String?) -> (block: String, memorySent: String?) {
+        if !conversationMemoryRead {
+            conversationMemory = memoryForTurn(message: latestMessageText, openingOnly: true)
+            conversationMemoryRead = true
         }
-        messages.append(["role": "system", "content": .string(note)])
-        return memorySent
+        var block = momentNote
+        if let turnInstruction { block += "\n\n" + turnInstruction }
+        if let conversationMemory { block += "\n\n" + conversationMemory }
+        return (block, conversationMemory)
     }
 
     /// "What was sent" as the request goes out: their reactions and message, how much of the
@@ -652,7 +663,8 @@ final class SmithBrain {
 
     /// Puts one sentence of the reply on the screen and, when spoken, in his voice: shown like
     /// subtitles, as its audio starts (at once when muted or if speech can't play).
-    private func presenter(reply: ReplyLine, state: ReplyState, speakAloud: Bool) -> (String) -> Void {
+    /// `nonverbal` shapes both his voice and his face for the reply's cues.
+    private func presenter(reply: ReplyLine, state: ReplyState, speakAloud: Bool, nonverbal: NonverbalVoice) -> (String) -> Void {
         let turnID = turns.last?.lineID
         let voice = self.voice
         return { [weak self] sentence in
@@ -666,15 +678,16 @@ final class SmithBrain {
                     // A face chosen before the reply appeared shows now, beside it
                     if self.expressionWaits, let chosen = self.expression { self.expression = (chosen.kind, Date()); self.expressionWaits = false }
                 }
-                // A cue he wrote ("*smiles*", "*nods*"), or a plain yes or no to start, shows on his face as it is said
-                if let cueExpression = OrbExpression.fromCue(sentence) ?? OrbExpression.fromWords(sentence) { self.express(cueExpression) }
+                // A cue he wrote ("*smiles*", "*nods*"), as this voice and moment express it, or a plain
+                // yes or no to start, shows on his face as it is said
+                if let cueExpression = OrbExpression.forPresented(sentence, voice: nonverbal) { self.express(cueExpression) }
                 if let replyID = reply.id, let lineIndex = self.lines.firstIndex(where: { line in line.id == replyID }) {
                     self.headline = self.lines[lineIndex].text
                     if let sent = reply.sent { self.lines[lineIndex].sent = sent }
                 }
             }
             if state.speechRequested == nil { state.speechRequested = ContinuousClock.now }
-            if speakAloud { voice.speak(sentence, onStart: show) } else { show() }
+            if speakAloud { voice.speak(sentence, nonverbal: nonverbal, onStart: show) } else { show() }
         }
     }
 

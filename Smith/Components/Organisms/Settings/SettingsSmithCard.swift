@@ -43,6 +43,8 @@ struct SettingsSmithCard: View {
             PromptViewer(title: "See the full chat prompt") { app.brain.chatSystemText() }
         }
 
+        SettingsVoiceStyleCard()
+
         GlassCard(title: "Words \(settings.name) never uses") {
             Text("Add any word or phrase you never want to hear from \(settings.name), in chat or in letters. It's added to the built-in list (things like \"I'm proud of you\" and \"haha\").")
                 .font(Theme.rounded(13)).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)

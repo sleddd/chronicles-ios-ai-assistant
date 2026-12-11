@@ -18,8 +18,8 @@ struct ScreenTitleBar: View {
             Spacer(minLength: Theme.Space.small)
             // As on Home: the orb at the right, tap to talk
             if app.hasAI {
-                MuteButton()
                 TalkOrb(size: Self.orbSize).frame(width: Self.orbSize, height: Self.orbSize)
+                MuteButton().padding(.leading, MuteButton.gapFromOrb)
             }
         }
     }

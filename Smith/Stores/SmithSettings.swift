@@ -29,6 +29,13 @@ struct SmithSettings: Codable, Equatable {
     /// Speak replies to typed messages too.
     var speakTypedReplies = true
     var muted = false
+    /// The companion's linguistic voice: an id in the linguistic personality library, nil for none.
+    /// Separate from its name, memory and spoken voice, so changing one never replaces the others.
+    var linguisticProfileID: String?
+    /// The library version the voice was chosen from.
+    var linguisticLibraryVersion: String?
+    /// The first-run voice choice was answered (a voice chosen, or skipped), so it isn't asked again.
+    var voiceStyleOnboardingDone = false
     /// Seconds of silence before Smith decides you're done talking.
     /// (Kept under a new name so the earlier 3 seconds, and "until I tap", give way to the shorter wait.)
     var sendAfterPause: Double = 2

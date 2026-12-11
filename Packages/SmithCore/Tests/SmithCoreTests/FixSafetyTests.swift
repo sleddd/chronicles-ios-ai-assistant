@@ -15,6 +15,11 @@ import Testing
             let everyday = ConversationPromptSnapshot(context: context(), spoken: spoken).blocks
             #expect(ChatSafety.withBaseline(everyday, inCrisis: false) == everyday)
             let inCrisis = ChatSafety.withBaseline(everyday, inCrisis: true)
+            // Off for now, at the owner's request: not sent even in a crisis
+            guard ChatSafety.baselineSent else {
+                #expect(inCrisis == everyday)
+                continue
+            }
             #expect(inCrisis.last?.text == ChatSafety.baseline)
             let request = ClaudeRequest(model: .sonnet, system: inCrisis, messages: [["role": "user", "content": "Hi"]])
             let system = try #require(request.body["system"]?.array)

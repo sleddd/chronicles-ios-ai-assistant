@@ -9,7 +9,7 @@ struct HomeHeader<Orb: View, BesideOrb: View>: View {
     var weather: String? = nil
     var city: String? = nil
     @ViewBuilder var orb: Orb
-    /// Shown just before the orb (the mute button), when there is anything.
+    /// Shown just after the orb, to its right (the mute button), when there is anything.
     @ViewBuilder var besideOrb: BesideOrb
 
     var body: some View {
@@ -23,9 +23,9 @@ struct HomeHeader<Orb: View, BesideOrb: View>: View {
                 dayLine
             }
             Spacer(minLength: HomeHeaderMetrics.orbToText)
-            besideOrb
             // Laid out at the orb's own size; its glow spills past it
             orb.frame(width: HomeHeaderMetrics.orbSize, height: HomeHeaderMetrics.orbSize)
+            besideOrb
         }
     }
 }

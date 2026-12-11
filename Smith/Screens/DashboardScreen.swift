@@ -68,7 +68,7 @@ struct DashboardScreen: View {
                           city: app.weather.placeName) {
             if app.hasAI { TalkOrb(size: HomeHeaderMetrics.orbSize) }
         } besideOrb: {
-            if app.hasAI { MuteButton() }
+            if app.hasAI { MuteButton().padding(.leading, MuteButton.gapFromOrb) }
         }
     }
 

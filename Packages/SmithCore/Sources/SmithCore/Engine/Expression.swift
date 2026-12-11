@@ -85,3 +85,46 @@ public enum ExpressionCompiler {
         return sentence + "."
     }
 }
+
+/// What the engine has decided this moment calls for, said without any style of its own, for
+/// when a linguistic voice is selected: the voice decides how it is worded (its register, its
+/// kind of humor, its sounds), the engine decides what is expressed and how strongly. Sent only
+/// with a voice; with none, no expression goes with the message (the owner's choice).
+public enum EngineExpression {
+    public static func text(_ reaction: CompanionReaction) -> String {
+        let humor = "Humor: \(humorPhrase(reaction.playfulness))."
+        let energy = "Energy: \(energyWord(reaction.energy))."
+        let warmth = "Warmth: \(warmthWord(reaction.warmth))."
+        let intensity = "How much feeling shows: \(intensityPhrase(reaction.shownIntensity))."
+        return [EngineTexts.expressionHeading, humor, energy, warmth, intensity].joined(separator: "\n")
+    }
+
+    static func humorPhrase(_ playfulness: CompanionReaction.Playfulness) -> String {
+        switch playfulness {
+        case .earnest: "not in play"
+        case .light: "light, if it comes naturally"
+        case .lively: "welcome"
+        }
+    }
+
+    static func energyWord(_ energy: CompanionReaction.Energy) -> String {
+        switch energy {
+        case .quiet: "quiet"
+        case .steady: "steady"
+        case .animated: "animated"
+        }
+    }
+
+    static func warmthWord(_ warmth: CompanionReaction.Warmth) -> String {
+        switch warmth {
+        case .warm: "warm"
+        case .even: "even"
+        case .reserved: "reserved"
+        }
+    }
+
+    static func intensityPhrase(_ shownIntensity: Double) -> String {
+        if shownIntensity < ReactionCompiler.barelyShows { return "a little" }
+        return shownIntensity >= ReactionCompiler.showsClearly ? "clearly" : "some"
+    }
+}

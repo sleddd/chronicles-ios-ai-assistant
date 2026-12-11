@@ -47,6 +47,23 @@ final class AppModel {
     var entryDraft = EntryDraft()
     /// There is an AI to talk to. Without one Home is a greeting and the day, with no Sam and no message bar.
     var hasAI: Bool { APIKeys.ready(store.settings) }
+    /// The first-run voice choice is still to be asked: there is an AI to speak, no voice is
+    /// chosen, it hasn't been answered or skipped, and the voice library can be read.
+    var needsVoiceStyleOnboarding: Bool {
+        let settings = store.settings
+        return hasAI && settings.linguisticProfileID == nil && !settings.voiceStyleOnboardingDone && LinguisticLibrary.bundled != nil
+    }
+    /// Answers the first-run voice choice: the chosen voice (nil when skipped, which saves no
+    /// voice), and that it was asked, so it isn't asked again on any device.
+    func finishVoiceStyleOnboarding(choosing profileID: String?) {
+        store.updateSettings { settings in
+            if let profileID, let library = LinguisticLibrary.bundled {
+                settings.linguisticProfileID = profileID
+                settings.linguisticLibraryVersion = library.libraryVersion
+            }
+            settings.voiceStyleOnboardingDone = true
+        }
+    }
     /// What fills the main window under the tabs.
     enum Page: Equatable { case home, today, goals, reminders, aboutMe, letters, settings }
     var page: Page = .home { didSet { if page != .letters { lettersBoxOpen = false } } }

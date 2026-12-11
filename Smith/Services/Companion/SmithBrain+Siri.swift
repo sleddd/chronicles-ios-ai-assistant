@@ -33,7 +33,9 @@ extension SmithBrain {
         // screened whole before a word of it is spoken
         let screen = Task { await safety.screenMessage([(user: true, text: question)]) }
         let request = ClaudeRequest(model: store.settings.model, effort: "low",
-                                    system: ChatSafety.withBaseline(smithContext.stableBlocks(spoken: true),
+                                    system: ChatSafety.withBaseline(SmithContext.withMoment(smithContext.stableBlocks(spoken: true),
+                                                                                            moment: smithContext.momentNote(state: smithContext.engine.initialState(for: smithContext.personality),
+                                                                                                                            previousMessageAt: nil)),
                                                                     inCrisis: safety.safeMode || ChatSafety.touchesRiskTopics(question)) + safety.extraRules,
                                     messages: [["role": "user", "content": .string(question)]],
                                     tools: runner.toolDefinitions(webSearch: Self.toolsOn && APIKeys.provider(store.settings).hasWebSearch))

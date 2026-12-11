@@ -19,7 +19,9 @@ public enum PromptRequest {
 /// the system prompt, then every tool as the model sees it (its name, description and inputs).
 public enum PromptReadout {
     public static func text(system: String, afterEachMessage: String, tools: [LocalTool], webSearch: Bool) -> String {
-        var sections = ["WITH EACH MESSAGE", afterEachMessage, "SYSTEM PROMPT", system]
+        // Everything that goes with a message is part of the system prompt now; a separate
+        // section shows only if something still travels outside it
+        var sections = afterEachMessage.isEmpty ? ["SYSTEM PROMPT", system] : ["WITH EACH MESSAGE", afterEachMessage, "SYSTEM PROMPT", system]
         let sorted = tools.sorted { $0.name < $1.name }
         sections.append("TOOLS (\(sorted.count + (webSearch ? 1 : 0)))")
         sections += sorted.map(describe)

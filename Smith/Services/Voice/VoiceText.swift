@@ -23,41 +23,26 @@ extension VoiceIO {
 
     /// Emotes in asterisks → ElevenLabs audio tags, which the v4 models perform:
     /// *laughs* → [laughs], *sighs* → [sighs], *warmly* → [warmly]. A look or a gesture
-    /// becomes how to say it (*grins* → [playfully]); one that can't be heard is dropped.
-    static func withAudioTags(_ reply: String) -> String {
-        let delivery: [String: String] = [
-            "smiles": "warmly", "smiling": "warmly", "grins": "playfully", "grinning": "playfully",
-            "beams": "happily", "beaming": "happily", "laughs softly": "chuckles", "laughing": "laughs",
-            "giggles": "giggles", "winces": "wincing", "rolls eyes": "playfully exasperated",
-            "smirks": "wryly", "winks": "playfully", "shrugs": "lightly", "whispering": "whispers",
-            "pauses": "short pause", "pause": "short pause", "nods": "", "leans in": "", "raises an eyebrow": "wryly",
-        ]
-        var tagged = ""
-        // **bold** is emphasis, not an emote: its words are said; so is *emphasis* in single asterisks
-        let marked = Asterisks.map(reply.replacingOccurrences(of: "**", with: ""), cue: { "*\($0)*" }, emphasis: { $0 })
-        var rest = Substring(marked)
-        while let cueRange = rest.range(of: #"\*[^*\n]{1,40}\*"#, options: .regularExpression) {
-            tagged += rest[..<cueRange.lowerBound]
-            let cue = rest[cueRange].dropFirst().dropLast().trimmingCharacters(in: .whitespaces).lowercased()
-            let tag = delivery[cue] ?? cue
-            // Only words make a tag (nothing that could be read out as something else)
-            if !tag.isEmpty, tag.range(of: #"^[a-z][a-z ,'-]{2,38}$"#, options: .regularExpression) != nil { tagged += "[\(tag)] " }
-            rest = rest[cueRange.upperBound...]
-        }
-        return (tagged + rest).replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression)
+    /// becomes how to say it (*grins* → [playfully]); one that can't be heard is dropped. With a
+    /// voice selected, its manner refines the tag (Wry's laugh is [chuckles softly]), and the
+    /// engine's reaction can rule laughter out (`NonverbalSpeech`).
+    static func withAudioTags(_ reply: String, voice nonverbalVoice: NonverbalVoice = .unstyled) -> String {
+        NonverbalSpeech.elevenLabsText(reply, voice: nonverbalVoice)
     }
 
-    static func speakable(_ reply: String) -> String {
-        // **bold** keeps its words; an *emote* is on one line (two "* " bullets are not one)
-        var spoken = reply.replacingOccurrences(of: "**", with: "")
-        // A voice cue is left out; emphasis keeps its words
-        spoken = Asterisks.map(spoken, cue: { _ in "" }, emphasis: { $0 })
+    /// What a voice reads aloud: Markdown, links' addresses, list marks and emoji left out. Voice
+    /// cues go through the Apple adapter, which can't laugh or sigh: they are left out, and only a
+    /// pause mid-sentence may become a comma. (Text already tagged for ElevenLabs has no cues left
+    /// and keeps its tags.)
+    static func speakable(_ reply: String, voice nonverbalVoice: NonverbalVoice = .unstyled) -> String {
+        // **bold** keeps its words and emphasis keeps its words; an *emote* is on one line (two "* " bullets are not one)
+        var spoken = NonverbalSpeech.appleText(reply, voice: nonverbalVoice)
         // A link is read as its words, never its address; list marks and dividers aren't read
         spoken = spoken.replacingOccurrences(of: #"\[([^\]]+)\]\([^)]*\)"#, with: "$1", options: .regularExpression)
         spoken = spoken.replacingOccurrences(of: #"(?m)^\s*(?:[-+•]|\d{1,4}[.)])\s+"#, with: "", options: .regularExpression)
         spoken = spoken.replacingOccurrences(of: #"(?m)^\s*(?:-{3,}|\*{3,}|_{3,})\s*$"#, with: "", options: .regularExpression)
         spoken = spoken.replacingOccurrences(of: #"[#*_`>]"#, with: "", options: .regularExpression)
-        spoken = spoken.unicodeScalars.filter { !$0.properties.isEmojiPresentation }.map(String.init).joined()
+        spoken = spoken.unicodeScalars.filter { scalar in !scalar.properties.isEmojiPresentation }.map(String.init).joined()
         return spoken.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 

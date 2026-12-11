@@ -12,6 +12,7 @@ struct DesignPreview: View {
             panel { listScreen }
             panel { formScreen }
             panel { replyFormatting }
+            panel { voiceStyleChoice }
         }
         .padding(24)
         .background(Color(red: 0.2, green: 0.2, blue: 0.24))
@@ -37,6 +38,13 @@ struct DesignPreview: View {
             Spacer(minLength: 0)
         }
         .padding(24)
+    }
+
+    /// The first-run voice choice, with the bundled library's own sample replies.
+    @ViewBuilder private var voiceStyleChoice: some View {
+        if let library = LinguisticLibrary.bundled {
+            VoiceStyleOnboardingScreen(library: library, companionName: "Sam", finish: { _ in }, scrolls: false)
+        }
     }
 
     static let sampleReply = """

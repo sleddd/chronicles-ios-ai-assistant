@@ -42,19 +42,23 @@ public enum MomentNote {
         personName: String?,
         now: Date,
         timeZone: TimeZone,
-        previousMessageAt: Date?
+        previousMessageAt: Date?,
+        includesExpression: Bool = false
     ) -> String {
         let companion = engine.companionName
         let reaction = ReactionCompiler.reaction(engine: engine, personality: personality, state: state)
         let feeling = [EngineTexts.reactionHeading, ReactionCompiler.text(reaction, companionName: companion)]
             + FeelingReasons.lines(companionName: companion, personName: personName, state: state)
 
-        return [
+        let sections = [
             EngineTexts.noteOpening,
             TimeNote.text(now: now, timeZone: timeZone, previousMessageAt: previousMessageAt,
                           companionName: companion, personName: personName),
             feeling.joined(separator: "\n"),
-        ].joined(separator: "\n\n")
+        ]
+        // With a linguistic voice: what to express, for the voice to word
+        let expression = includesExpression ? [EngineExpression.text(reaction)] : []
+        return (sections + expression).joined(separator: "\n\n")
     }
 }
 
