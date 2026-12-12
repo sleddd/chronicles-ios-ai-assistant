@@ -21,6 +21,7 @@ struct SettingsView: View {
                 SettingsAICard()
                 SettingsSmithCard()
                 SettingsWeatherCard()
+                SettingsSpeechCard()
                 SettingsElevenLabsCard()
                 SettingsChroniclesCards()
             }

@@ -39,8 +39,8 @@ struct SamSettingsScreen: View {
                 SmithText("Your companion, coordinator, and thinking partner.", .body, color: Theme.text.opacity(0.9))
                 RowGroup {
                     LinkRow(.looks, icon: "face.smiling", title: "How \(companion) looks", detail: "Choose an avatar")
-                    LinkRow(.conversationStyle, icon: "bubble.left", title: "Conversation Style", detail: "Name, speech and the full prompt")
-                    LinkRow(.voice, icon: "waveform", title: "Voice", detail: "How \(companion) sounds")
+                    LinkRow(.conversationStyle, icon: "bubble.left", title: "Style, Tone, and Interests", detail: "Name · What \(companion) knows about you · How \(companion) speaks")
+                    LinkRow(.voice, icon: "waveform", title: "Voice", detail: "Computer voice · Speed · Mute · ElevenLabs")
                     LinkRow(.context, icon: "brain.head.profile", title: "AI Memory", detail: "Summary · Open threads · Key moments")
                     LinkRow(.aboutMe, icon: "person.text.rectangle", title: "What \(companion) knows", detail: "About you")
                 }

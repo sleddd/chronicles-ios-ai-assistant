@@ -96,18 +96,16 @@ final class SmithBrain {
         smithContext.expressiveVoice = voice.smithVoice.performsEmotes
         smithContext.memoryEnabled = settings.memoryEnabled
         smithContext.linguisticProfileID = settings.linguisticProfileID
-        // The companion formed from the questionnaire: its personality drives the engine, and who it is goes in the instructions
+        // The kept companion: its base personality drives the engine, and what it knows about them goes in the instructions
         smithContext.companionIdentity = companionIdentityWithTheirInterests
         return smithContext
     }
 
-    /// The kept companion, knowing all of their interests, read afresh from their saved answers
-    /// (so a companion formed before, or with an older reading of the answers, has them all).
+    /// The kept companion, with what it knows of them read afresh from their saved answers (so a
+    /// companion kept before, or with an older reading of the answers, knows all of it).
     var companionIdentityWithTheirInterests: CompanionIdentity? {
         guard var identity = store.companionIdentity else { return nil }
-        if let answers = store.questionnaireAnswers {
-            identity.personInterests = IdentityGenerator.personInterestNames(CompatibilityScoring.profile(from: answers).identityPreferences)
-        }
+        if let answers = store.questionnaireAnswers { identity.aboutThem = AboutThem.from(answers) }
         return identity
     }
 
@@ -355,10 +353,6 @@ final class SmithBrain {
                                     personName: SmithContext.userName(store.snapshot))
             + "\nNot in a time of crisis, and not for briefings. Each reply's \"What was sent\" shows the guidance it went with."
 
-        if store.companionIdentity != nil {
-            moment += "\n\nWho \(CompanionName.resolved(store.settings.name)) is in this moment, when there is something to say: "
-                + "its own interests the message touches. Each reply's \"What was sent\" shows it."
-        }
         let web = Self.toolsOn && APIKeys.provider(store.settings).hasWebSearch
         // Exactly what a new conversation sends: the permanent tools, defined in full. The others
         // are named only, as they are to the model (in discover_tools), until it loads them.
@@ -411,8 +405,6 @@ final class SmithBrain {
             return
         }
         let screening = screen(message, turnID: line.id)
-        // The companion's interests this message touches, in its journal (raised by them)
-        recordIdentityEncounters(in: message, raisedByPerson: true)
         // Reactions they put on his messages (or took off) since their last message go with this one
         let reacted = reactionNotes()
         if !turns.isEmpty { turns[turns.count - 1].reactionsBefore = reacted.before }
@@ -582,7 +574,6 @@ final class SmithBrain {
         // Nothing from it is kept: a summary saved at a pause goes too
         if let savedSummaryID = summaryID { store.deleteConversation(savedSummaryID) }
         summaryID = nil
-        forgetIdentityEncounters(of: conversationID)
         clearChat()
     }
 
@@ -756,7 +747,7 @@ final class SmithBrain {
         let guidanceText = TurnPrep.guidanceText(prep: preparedForReply, personMood: engineState.personMood,
                                                  companionName: CompanionName.resolved(store.settings.name),
                                                  personName: SmithContext.userName(store.snapshot))
-        let (currentMoment, memorySent, identitySent) = currentMomentBlock(momentNote: momentNote, turnInstruction: turnInstruction,
+        let (currentMoment, memorySent) = currentMomentBlock(momentNote: momentNote, turnInstruction: turnInstruction,
                                                                            memory: memory, guidance: guidanceText)
         // A message on the topics, or a conversation in safe mode: the reply is held until it has
         // been screened whole; otherwise each sentence is checked on this device as it arrives,
@@ -774,7 +765,7 @@ final class SmithBrain {
         if holdForScreening { request.countsRefusals = false }
         let lastUser = latestMessageText
         // What goes to Claude for this reply, to show under it
-        var sent = sentRecord(lastUser: lastUser, momentNote: momentNote, memorySent: memorySent, identitySent: identitySent,
+        var sent = sentRecord(lastUser: lastUser, momentNote: momentNote, memorySent: memorySent,
                               guidanceSent: guidanceText.map { text in guidance.how.isEmpty ? text : text + "\n\n" + guidance.how },
                               guidancePreparedFrom: guidance.prep == nil ? nil : guidance.preparedFrom)
         let reply = ReplyLine()
@@ -810,8 +801,6 @@ final class SmithBrain {
             if state.withheld, let last = messages.indices.last, messages[last]["role"]?.string == "assistant" {
                 messages[last] = ["role": "assistant", "content": .string(Self.withheldLine)]
             } else if !state.withheld {
-                // The companion's interests its own reply touched, in its journal (raised by it)
-                recordIdentityEncounters(in: state.all.joined(separator: " "), raisedByPerson: false)
                 // What Sam said moves Sam's own mood (read instantly; no model call for its own words)
                 let ownWords = state.all.joined(separator: " ")
                 if !ownWords.isEmpty { rememberQuestionsAsked(in: ownWords) }
@@ -834,12 +823,11 @@ final class SmithBrain {
     /// The current moment, for the system prompt of this request (rebuilt with every message, never
     /// added to the conversation): the time and Sam's reaction, a one-off instruction (a greeting, a
     /// briefing: what the button asked for), memory's opening block (kept for the whole conversation)
-    /// and the notes related to this message; the rest of memory is reached through the tool. Then,
-    /// with a formed companion, who it is in this moment (its interests the message touches). The
-    /// pre-turn guidance goes straight after the reaction, ahead of the rest. Returns the
-    /// memory and the companion's moment that went with it, for "What was sent".
+    /// and the notes related to this message; the rest of memory is reached through the tool. The
+    /// pre-turn guidance goes straight after the reaction, ahead of the rest. Returns the memory
+    /// that went with it, for "What was sent".
     private func currentMomentBlock(momentNote: String, turnInstruction: String?, memory: (opening: String?, related: String?),
-                                    guidance: String?) -> (block: String, memorySent: String?, identitySent: String?) {
+                                    guidance: String?) -> (block: String, memorySent: String?) {
         var block = momentNote
         // Straight after the reaction: what to take up, before memory and the rest
         if let guidance { block += "\n\n" + guidance }
@@ -847,9 +835,7 @@ final class SmithBrain {
         let memoryParts = [memory.opening, memory.related].compactMap { part in part }
         let memorySent = memoryParts.isEmpty ? nil : memoryParts.joined(separator: "\n\n")
         if let memorySent { block += "\n\n" + memorySent }
-        let identityMoment = identityMomentText(message: latestMessageText)
-        if let identityMoment { block += "\n\n" + identityMoment }
-        return (block, memorySent, identityMoment)
+        return (block, memorySent)
     }
 
     /// Memory for the message being answered: the opening block (read at the conversation's first
@@ -995,7 +981,7 @@ final class SmithBrain {
 
     /// "What was sent" as the request goes out: their reactions and message, how much of the
     /// conversation went with it, the time, and memory.
-    private func sentRecord(lastUser: String, momentNote: String, memorySent: String?, identitySent: String?,
+    private func sentRecord(lastUser: String, momentNote: String, memorySent: String?,
                             guidanceSent: String?, guidancePreparedFrom: String?) -> SentInfo {
         var sent = SentInfo(sentTo: APIKeys.provider(store.settings).name)
         if !lastReactionNotes.isEmpty { sent.parts.append(.init(title: "Your reactions", text: lastReactionNotes.joined(separator: "\n"))) }
@@ -1004,7 +990,6 @@ final class SmithBrain {
         if earlier > 0 { sent.parts.append(.init(title: "Earlier in this chat", text: "\(earlier) earlier message\(earlier == 1 ? "" : "s") in this conversation: what you said and Smith's replies.")) }
         sent.parts.append(.init(title: "The time, and how \(CompanionName.resolved(store.settings.name)) feels", text: momentNote))
         if let memorySent { sent.parts.append(.init(title: "From Smith's memory", text: memorySent)) }
-        if let identitySent { sent.parts.append(.init(title: "Who \(CompanionName.resolved(store.settings.name)) is, in this moment", text: identitySent)) }
         if let guidanceSent { sent.parts.append(.init(title: "Guidance for this reply", text: guidanceSent)) }
         if let guidancePreparedFrom { sent.parts.append(.init(title: "What the guidance was prepared from", text: guidancePreparedFrom)) }
         return sent
@@ -1222,8 +1207,6 @@ final class SmithBrain {
         let checkpoint = summaryID
         summaryID = nil
         guard transcript.contains(where: { message in message["role"]?.string == "assistant" }) else { return }
-        // How the companion has developed, from what its journal now holds (quietly: nothing shows in the chat)
-        reflectOnIdentity()
         await wrapUp(transcript, replacing: checkpoint, startedAt: began, notes: notes)
     }
 

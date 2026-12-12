@@ -21,14 +21,18 @@ struct RouteDestination: View {
         case .letterRules:
             LegacyPage(title: "Letter rules") { ScrollView { LetterRulesEditor().frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, Theme.Space.huge) }.scrollIndicators(.hidden) }
         case .conversationStyle:
-            LegacyPage(title: "Voice & Display") { ScrollView { SettingsSmithCard().padding(.bottom, Theme.Space.huge) }.scrollIndicators(.hidden) }
+            LegacyPage(title: "Style, Tone, and Interests") { ScrollView { SettingsSmithCard().padding(.bottom, Theme.Space.huge) }.scrollIndicators(.hidden) }
         case .looks: LooksScreen()
         case .settingsSam: SamSettingsScreen()
         case .settingsAI: AISettingsScreen()
         case .settingsApp: AppSettingsScreen()
         case .settingsChronicles: ChroniclesSettingsScreen()
         case .voice:
-            LegacyPage(title: "Voice") { ScrollView { SettingsElevenLabsCard().padding(.bottom, Theme.Space.huge) }.scrollIndicators(.hidden) }
+            LegacyPage(title: "Voice") {
+                ScrollView {
+                    VStack(spacing: Theme.Space.large) { SettingsSpeechCard(); SettingsElevenLabsCard() }.padding(.bottom, Theme.Space.huge)
+                }.scrollIndicators(.hidden)
+            }
         case .weatherAndDevices:
             LegacyPage(title: "Weather & devices") {
                 ScrollView {

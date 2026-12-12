@@ -51,24 +51,19 @@ struct DesignPreview: View {
 
     /// Made-up answers (never the person's) for the questionnaire's panels.
     static let sampleAnswers = QuestionnaireAnswers(
-        selections: [.enjoyedQualities: ["curiosity", "warmth"], .companionEnergy: ["balanced"],
-                     .conversationalStyles: ["articulate", "playful"], .humor: ["dry", "wordplay"], .voice: ["warm"],
-                     .subjects: ["history", "music", "nature"], .valuedQualities: ["honesty", "curiosity"],
-                     .aesthetics: ["craftsmanship"], .individuality: ["complementary"]],
-        freeText: [.talkForHours: "Old maps"], loves: "A good question", dislikes: "Being rushed")
+        selections: [.subjects: ["history", "music", "nature"], .avoidedSubjects: ["sports"]],
+        freeText: [.subjects: "Old maps", .likes: "A good question", .dislikes: "Being rushed"])
 
     /// The questionnaire's first page, with made-up choices.
     private var questionnaireQuestion: some View {
         CompanionQuestionnaireScreen(companionName: "Sam", initialAnswers: Self.sampleAnswers, leaveTitle: "Skip for now",
-                                     scrolls: false, keep: { _, _ in }, leave: {})
+                                     scrolls: false, done: { _ in }, leave: {})
     }
 
-    /// The companion formed from the made-up answers, as it is shown before it's kept.
+    /// What Sam knows from the made-up answers, as Settings shows it.
     private var questionnaireMeeting: some View {
-        CompanionQuestionnaireScreen(companionName: "Sam", initialAnswers: Self.sampleAnswers,
-                                     initialIdentity: IdentityGenerator.generate(profile: CompatibilityScoring.profile(from: Self.sampleAnswers),
-                                                                                 seed: 7, now: Date()),
-                                     leaveTitle: "Skip for now", scrolls: false, keep: { _, _ in }, leave: {})
+        CompanionIdentitySummary(identity: .formed(from: Self.sampleAnswers, voiceID: nil), companionName: "Sam")
+            .padding(Theme.Space.extraLarge)
     }
 
     static let sampleReply = """
@@ -127,7 +122,7 @@ struct DesignPreview: View {
                     }
                 }
                 RowGroup {
-                    ListRow(icon: "bubble.left", title: "Conversation Style", detail: "Warm · Wry · Practical")
+                    ListRow(icon: "bubble.left", title: "Style, Tone, and Interests", detail: "Name · What Sam knows about you · How Sam speaks")
                     ListRow(icon: "brain.head.profile", title: "AI Memory", detail: "Summary · Open threads · Key moments")
                     ListRow(icon: "slider.horizontal.3", title: "Capabilities", detail: "Tools · Integrations · Providers")
                     ListRow(icon: "checkmark.shield", title: "Privacy & Control", detail: "Your data · Your keys · Your choices")

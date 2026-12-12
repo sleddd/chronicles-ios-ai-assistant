@@ -36,11 +36,10 @@ struct AppShell: View {
         .sheet(isPresented: $model.showAddTask) { AddTaskSheet().smithSheet().environment(app) }
         .sheet(isPresented: $model.showMore) { MoreMenu().smithSheet().environment(app) }
         .sheet(item: $model.openTask) { openedTask in TaskDetailSheet(taskID: openedTask.id).smithSheet().environment(app) }
-        // Offered once, the first time the app is open with an AI and no companion formed: the
-        // questionnaire, then the voice page with the formed companion's voice chosen. Only Keep
-        // (then Continue or Skip on the voice) or Skip for now answers it (each saves that it was
-        // asked), so it can't be swiped away unanswered; locking takes the whole shell away, and
-        // it's offered again after unlocking.
+        // Offered once, the first time the app is open with an AI and no companion kept: getting to
+        // know them (four questions), then the voice, then the look. Only finishing or Skip for now
+        // answers it (each saves that it was asked), so it can't be swiped away unanswered; locking
+        // takes the whole shell away, and it's offered again after unlocking.
         .sheet(isPresented: Binding(get: { showsCompanionQuestionnaire }, set: { _ in })) {
             CompanionFormationSheet(companionName: app.store.settings.name, leaveTitle: "Skip for now") { outcome in
                 app.finishCompanionFormation(outcome)

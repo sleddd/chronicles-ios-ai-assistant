@@ -17,6 +17,7 @@ struct SettingsWeatherCard: View {
             })) {
                 ForEach(WeatherSource.allCases, id: \.self) { Text($0.label).tag($0) }
             }.labelsHidden() }
+            Toggle("Temperatures in °F", isOn: Binding(get: { settings.fahrenheit }, set: { inFahrenheit in app.store.updateSettings { $0.fahrenheit = inFahrenheit }; app.applyVoiceSettings() }))
             switch settings.weatherSource {
             case .chronicles:
                 Text(settings.chroniclesHome.map { "Home: \($0.name)" } ?? "No home city in Chronicles yet (Dashboard → World clocks: the first place is home). Using this device’s location meanwhile.")

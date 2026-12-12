@@ -16,7 +16,7 @@ struct LetterRulesEditor: View {
 
     var body: some View {
         let henry = app.store.settings.writer(writerID).persona
-        let rules = henry.rules ?? HenryPersona.builtInRules
+        let rules = henry.rules ?? henry.kind.builtInRules
         VStack(alignment: .leading, spacing: 16) {
             Text("Every letter follows these, and each draft is read against them before you see it; one that breaks a rule is written again. Write them in your own words, like \u{201C}Never mention ships\u{201D} or \u{201C}Always end with how much you miss me.\u{201D}")
                 .font(Theme.rounded(13)).foregroundStyle(Theme.dim).lineSpacing(Self.lineSpacing).fixedSize(horizontal: false, vertical: true)
@@ -71,7 +71,7 @@ struct LetterRulesEditor: View {
         app.store.updateSettings { settings in
             var writers = settings.writers
             guard let index = writers.firstIndex(where: { $0.id == writerID }) else { return }
-            var rules = writers[index].persona.rules ?? HenryPersona.builtInRules
+            var rules = writers[index].persona.rules ?? writers[index].persona.kind.builtInRules
             change(&rules)
             writers[index].persona.rules = rules
             settings.writers = writers

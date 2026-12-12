@@ -88,7 +88,7 @@ struct VoiceStyleOnboardingScreen: View {
 
     private var footer: some View {
         VStack(spacing: Theme.Space.medium) {
-            Caption("You can change this later in Settings → Voice & Display → How \(companionName) speaks.", size: 11, color: Theme.dim)
+            Caption("You can change this later in Settings → Style, Tone, and Interests → How \(companionName) speaks.", size: 11, color: Theme.dim)
                 .frame(maxWidth: .infinity, alignment: .center)
                 .multilineTextAlignment(.center)
             PrimaryButton(title: "Continue") {

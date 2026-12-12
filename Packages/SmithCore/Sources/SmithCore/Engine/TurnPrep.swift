@@ -190,7 +190,7 @@ struct AvoidedSubjects {
     }
 
     func touches(_ text: String) -> Bool {
-        if !interestIDs.isDisjoint(with: IdentityEncounters.detect(in: text)) { return true }
+        if !interestIDs.isDisjoint(with: InterestMatcher.detect(in: text)) { return true }
         let lowered = text.lowercased()
         return words.contains { subject in
             lowered.range(of: "\\b" + NSRegularExpression.escapedPattern(for: subject) + "\\b", options: .regularExpression) != nil

@@ -241,7 +241,7 @@ struct CharacterProfile: View {
                 .overlay(alignment: .bottomLeading) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(verbatim: name).font(Theme.workSans(40, .thin)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.6)
-                        Text(verbatim: LetterPrompts.tone(romance: persona.romance, poetry: persona.poetry))
+                        Text(verbatim: persona.kind.title + " letters · " + LetterPrompts.tone(persona))
                             .font(Theme.openSans(16)).foregroundStyle(.white.opacity(0.85))
                     }
                     .padding(20)
@@ -254,7 +254,7 @@ struct CharacterProfile: View {
                         .font(Theme.openSans(15)).foregroundStyle(Theme.planSecondary).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
                     Rectangle().fill(Theme.planDivider).frame(height: 1)
                     HStack(alignment: .top, spacing: 16) {
-                        fact("bubble.left", "Tone", LetterPrompts.tone(romance: persona.romance, poetry: persona.poetry))
+                        fact("bubble.left", "Tone", LetterPrompts.tone(persona))
                         fact("square.3.layers.3d", "Style", ["note": "A note", "letter": "A letter", "longLetter": "A long letter"][persona.length.rawValue] ?? "A letter")
                         fact("book", "Samples", persona.samples.isEmpty ? "None yet" : "\(persona.samples.count) to learn from")
                     }

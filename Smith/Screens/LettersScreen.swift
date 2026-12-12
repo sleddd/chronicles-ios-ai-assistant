@@ -314,7 +314,8 @@ struct LettersScreen: View {
                     .fixedSize(horizontal: false, vertical: true).padding(.top, 10)
                 Rectangle().fill(Theme.planDivider).frame(height: 1).padding(.vertical, 18)
                 VStack(alignment: .leading, spacing: 18) {
-                    aboutRow("leaf", "Tone", LetterPrompts.tone(romance: persona.romance, poetry: persona.poetry))
+                    aboutRow("envelope", "Kind", persona.kind.title)
+                    aboutRow("leaf", "Tone", LetterPrompts.tone(persona))
                     aboutRow("person.2", "From", signedName)
                     aboutRow("square.3.layers.3d", "Style", Self.lengthWords(persona.length))
                 }
@@ -419,9 +420,18 @@ struct LettersScreen: View {
                 }
                 .textFieldStyle(.plain).lineLimit(3...10).fieldSurface().accessibilityLabel("Description")
             }
+            LabeledField(label: "Kind of letters") {
+                VStack(alignment: .leading, spacing: Theme.Space.small) {
+                    // Choosing one takes its ready-made setup: its tone and style, and its built-in rules
+                    SegmentedChoice(choices: LetterKind.allCases,
+                                    selection: Binding(get: { persona.kind }, set: { kind in updateWriter(id) { $0.persona.choose(kind) } })) { $0.title }
+                    Text(verbatim: "Each kind starts with its own tone, style and letter rules; change any of them below.")
+                        .font(Theme.openSans(13)).foregroundStyle(Theme.planSecondary)
+                }
+            }
             LabeledField(label: "Tone & Style") {
                 VStack(spacing: Theme.Space.medium) {
-                    RangeRow(lowLabel: "Playful", highLabel: "Romantic", value: Binding(get: { persona.romance }, set: { value in updateWriter(id) { $0.persona.romance = value } }))
+                    RangeRow(lowLabel: "Playful", highLabel: persona.kind.warmestTone, value: Binding(get: { persona.romance }, set: { value in updateWriter(id) { $0.persona.romance = value } }))
                     RangeRow(lowLabel: "Plain", highLabel: "Poetic", value: Binding(get: { persona.poetry }, set: { value in updateWriter(id) { $0.persona.poetry = value } }))
                 }
             }
@@ -534,10 +544,11 @@ enum LetterPrompts {
         return written.isEmpty ? prompt : "\(written)\n\n\(prompt)"
     }
 
-    /// "Romantic and poetic", "Playful and plain": the letter's tone from its two sliders.
-    static func tone(romance: Double, poetry: Double) -> String {
-        let warmth = romance < 0.34 ? "Playful" : romance > 0.66 ? "Romantic" : "Warm"
-        let voice = poetry < 0.34 ? "plain" : poetry > 0.66 ? "poetic" : "lyrical"
+    /// "Romantic and poetic", "Playful and plain": the letter's tone from its two sliders (a friend's
+    /// or a mentor's letter grows heartfelt, never romantic).
+    static func tone(_ persona: HenryPersona) -> String {
+        let warmth = persona.romance < 0.34 ? "Playful" : persona.romance > 0.66 ? persona.kind.warmestTone : "Warm"
+        let voice = persona.poetry < 0.34 ? "plain" : persona.poetry > 0.66 ? "poetic" : "lyrical"
         return "\(warmth) and \(voice)"
     }
 }

@@ -28,7 +28,7 @@ struct SettingsLettersCard: View {
             HStack {
                 Text("Playful").font(Theme.rounded(12))
                 CommitSlider(value: henry.romance) { romance in store.updateSettings { $0.henry.romance = romance } }.accessibilityLabel("Playful to romantic")
-                Text("Romantic").font(Theme.rounded(12))
+                Text(henry.kind.warmestTone).font(Theme.rounded(12))
             }
             HStack {
                 Text("Plain").font(Theme.rounded(12))

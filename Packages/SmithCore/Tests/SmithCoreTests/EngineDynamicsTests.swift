@@ -339,7 +339,8 @@ struct FixedEmotionReader: EmotionReader {
             .conscientiousness: 1, .openness: 2, .attachmentAnxiety: -2, .attachmentAvoidance: -1,
         ]
         for (axis, value) in chosen { #expect(sam.value(of: axis) == value, "\(axis)") }
-        #expect(sam.interests.contains("philosophy") && sam.voiceTags.contains("independence"))
+        #expect(sam.voiceTags.contains("independence"))
+        #expect(sam.interests.isEmpty, "no interests given to it: it forms its own")
     }
 
     @Test func samsTextSpeaksUpWithoutTakingOverOrInventingALife() {
@@ -349,7 +350,7 @@ struct FixedEmotionReader: EmotionReader {
                                          mood: state.mood, companionName: "Sam").joined(separator: "\n")
         #expect(text.contains("what happens in their life stays theirs to decide"))
         #expect(text.contains("steadiness, not numbness"))
-        #expect(text.contains("Your own interests include technology, philosophy"))
+        #expect(!text.contains("Your own interests include"), "none given to it")
         #expect(!text.contains("natural leader") && !text.contains("in any room") && !text.contains("people you love"))
     }
 }

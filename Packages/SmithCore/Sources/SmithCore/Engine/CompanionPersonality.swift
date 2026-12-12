@@ -51,9 +51,12 @@ public struct CompanionPersonality: Codable, Sendable, Equatable {
         ],
         // Several per group where the owner chose several (humor, curiosity, values); pacing has
         // none, since it follows the moment
-        voiceTags: ["dry", "banter", "absurd", "conversational", "connector", "tester", "candor", "kindness", "independence"],
-        interests: ["technology", "philosophy", "literature", "science", "human history", "nature", "creativity"]
+        voiceTags: ["dry", "banter", "absurd", "conversational", "connector", "tester", "candor", "kindness", "independence"]
     )
+
+    /// The base every companion starts from (2026-12-12): Sam's dials and manner, and no interests
+    /// of its own given to it. Those it forms in conversation, in its memory.
+    public static let base = sam
 
     /// Every adjustable dial in the middle band, no tags: a reference point for testing the
     /// engine's mechanics apart from any one personality.

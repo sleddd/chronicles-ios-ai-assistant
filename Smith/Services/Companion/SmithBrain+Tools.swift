@@ -50,7 +50,7 @@ extension SmithBrain {
             FindTagsTool { await MainActor.run { store.taggedEntries } },
             ReactTool { [weak self] emoji in await MainActor.run { self?.react(emoji) ?? false } },
             ExpressTool { [weak self] orbExpression in await MainActor.run { self?.express(orbExpression, waitForReply: true) } },
-        ] + identityTools() + (actionContext.map(scheduleTools) ?? [])
+        ] + (actionContext.map(scheduleTools) ?? [])
         let assistant: [LocalTool] = [
             JournalSummaryTool { digest },
             // The briefing is a tool like the rest: its material is fetched when one is asked for

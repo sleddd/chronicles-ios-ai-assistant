@@ -99,11 +99,7 @@ final class AppModel {
         chronicles.onLock = { [unowned self] in self.lockedOut() }
         // The half-written drafts are sealed in the vault while its key is still here, and come back at unlock
         store.onBeforeVaultCloses = { [unowned self] in self.sealDraftsForLock() }
-        store.onVaultOpened = { [unowned self] in
-            self.restoreDraftsAfterUnlock()
-            // How the companion has developed since it was last open (quietly: Settings shows it)
-            self.brain.reflectOnIdentity()
-        }
+        store.onVaultOpened = { [unowned self] in self.restoreDraftsAfterUnlock() }
         chronicles.onAIChoiceChanged = { [unowned self] in self.brain.refreshHeadline() }
         ReminderNotifier.shared.start()
         // Not while locked, when the list is out of memory and the notifications already set

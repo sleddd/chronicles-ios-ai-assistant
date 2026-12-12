@@ -7,7 +7,7 @@ import Testing
 @Suite struct LetterRulesTests {
     @Test func builtInRulesUntilTheyChangeTheList() {
         var persona = HenryPersona()
-        #expect(persona.letterRules == HenryPersona.builtInRules)
+        #expect(persona.letterRules == LetterKind.love.builtInRules)
         #expect(persona.letterRules.contains(HenryPersona.noTriviaRule))
         persona.rules = ["Never mention ships", "  ", "Always end with how much you miss me"]
         #expect(persona.letterRules == ["Never mention ships", "Always end with how much you miss me"])
@@ -51,7 +51,7 @@ import Testing
         #expect(!HenryPrompt.system(persona).contains("Their rules for every letter"))
         // Settings saved before rules existed still open, with the built-in rules
         let old = try JSONDecoder().decode(HenryPersona.self, from: Data(#"{"name":"","description":"","romance":0.7,"poetry":0.5,"length":"letter","samples":[],"drawOnMyDay":false}"#.utf8))
-        #expect(old.rules == nil && old.letterRules == HenryPersona.builtInRules)
+        #expect(old.rules == nil && old.letterRules == LetterKind.love.builtInRules)
     }
 
     @Test func theCheckNamesOnlyRulesOnTheList() {
@@ -76,6 +76,46 @@ import Testing
                         "You once said the rain sounded like applause.", "When I wake up, the first thing I want is you.",
                         "There is nowhere I would rather be than next to you.", "Some mornings I reach for you before I'm awake."] {
             #expect(!LetterMemory.triviaOpening(in: opening), "\(opening)")
+        }
+    }
+}
+
+/// Each character writes one kind of letter (friend, love or mentor), each with its own ready-made setup.
+@Suite struct LetterKindTests {
+    @Test func charactersFromBeforeKindsWriteLoveLetters() throws {
+        let saved = Data(#"{"name":"Henry","description":"","romance":0.7,"poetry":0.5,"length":"letter","samples":[],"drawOnMyDay":false}"#.utf8)
+        let persona = try JSONDecoder().decode(HenryPersona.self, from: saved)
+        #expect(persona.kind == .love)
+        #expect(persona.letterRules == LetterKind.love.builtInRules)
+    }
+
+    @Test func choosingAKindTakesItsSetup() {
+        var persona = HenryPersona()
+        persona.rules = ["Never mention ships"]
+        persona.choose(.mentor)
+        #expect(persona.kind == .mentor && persona.rules == nil)
+        #expect(persona.romance == LetterKind.mentor.presetRomance && persona.poetry == LetterKind.mentor.presetPoetry)
+        #expect(persona.letterRules == LetterKind.mentor.builtInRules)
+    }
+
+    @Test func eachKindIsFramedAndSignedItsOwnWay() {
+        for kind in LetterKind.allCases {
+            var persona = HenryPersona()
+            persona.name = "Henry"
+            persona.choose(kind)
+            let system = HenryPrompt.system(persona)
+            switch kind {
+            case .love:
+                #expect(system.contains("writing a letter to the person you love") && system.contains("All my love,"))
+            case .friend:
+                #expect(system.contains("writing a letter to a close friend") && system.contains("never a love letter") && system.contains("Talk soon,"))
+                #expect(!system.contains("All my love,") && !system.contains("romantic and tender"))
+            case .mentor:
+                #expect(system.contains("writing a letter to someone you mentor") && system.contains("never a lecture") && system.contains("\"Warmly,\", \"Kind regards,\" or \"Best,\""))
+                #expect(!system.contains("Onward") && !system.contains("In your corner"))
+                #expect(!system.contains("All my love,") && !system.contains("romantic and tender"))
+            }
+            #expect(system.contains(kind.builtInRules[0]))
         }
     }
 }

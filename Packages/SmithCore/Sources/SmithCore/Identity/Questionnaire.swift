@@ -1,33 +1,15 @@
 import Foundation
 
-/// The companion-formation questionnaire (first iteration, 16 questions). It does not test the
-/// person's personality: it asks what kind of companion would complement them. Three parts, each
-/// feeding a different system: personality compatibility (the nine trait dials), expressive
-/// compatibility (the linguistic voice and its sounds), identity compatibility (interests, tastes,
-/// values, pursuits). The answers are structured data, never a description of the person. Not a
-/// validated psychological assessment.
+/// Getting to know them: four questions about the person (what interests them, what they'd rather
+/// not talk about, what they like, what they dislike), then the voice and the avatar. Nothing here
+/// shapes who the companion is: it starts from its base and forms its own interests and views as
+/// it goes. Any question can be skipped.
 public enum Questionnaire {
-    public enum Section: String, Codable, Sendable, CaseIterable {
-        case personality, expression, identity
-
-        public var title: String {
-            switch self {
-            case .personality: "Personality"
-            case .expression: "Expression"
-            case .identity: "Interests and values"
-            }
-        }
-    }
-
     public enum Kind: Equatable, Sendable {
-        /// Pick one.
-        case single
-        /// Pick several; nil means as many as they like.
-        case multiple(maximum: Int?)
+        /// Pick several from a list, and add others in their own words.
+        case multipleWithOwnWords(placeholder: String)
         /// Their own words.
         case freeText(placeholder: String)
-        /// Pick several from a list, and add others in their own words.
-        case multipleWithOwnWords(maximum: Int?, placeholder: String)
     }
 
     public struct Option: Equatable, Sendable, Identifiable {
@@ -38,7 +20,6 @@ public enum Questionnaire {
     public struct Question: Equatable, Sendable, Identifiable {
         public let id: QuestionID
         public let number: Int
-        public let section: Section
         public let prompt: String
         public let note: String?
         public let kind: Kind
@@ -46,18 +27,19 @@ public enum Questionnaire {
     }
 
     /// Stable ids: answers are stored against these, so wording can change without losing them.
+    /// The earlier questionnaire's ids stay so answers saved with them still open.
     public enum QuestionID: String, Codable, Sendable, CaseIterable, CodingKeyRepresentable {
+        case subjects, avoidedSubjects, likes, dislikes
         case enjoyedQualities, companionEnergy, disagreementStyle, emotionalExpressiveness
         case conversationalStyles, humor, voice
-        case subjects, avoidedSubjects, talkForHours, discoverThroughOthers, conversationKinds, valuedQualities
-        // individuality: no longer asked; kept so answers saved with it still open
+        case talkForHours, discoverThroughOthers, conversationKinds, valuedQualities
         case aesthetics, individuality, lovesAndDislikes
     }
 
     static func option(_ id: String, _ label: String) -> Option { Option(id: id, label: label) }
 
-    /// Question 8's subjects, also offered by "Are there subjects you'd rather not talk about?".
-    static let subjectOptions: [Option] = [
+    /// The subjects offered for both their interests and what they'd rather not talk about.
+    public static let subjectOptions: [Option] = [
         option("science", "Science"), option("technology", "Technology"), option("history", "History"),
         option("philosophy", "Philosophy"), option("literature", "Literature"), option("music", "Music"),
         option("art_design", "Art and design"), option("nature", "Nature"), option("travel", "Travel"),
@@ -69,137 +51,28 @@ public enum Questionnaire {
     ]
 
     public static let questions: [Question] = [
-        // Personality compatibility
-        Question(id: .enjoyedQualities, number: 1, section: .personality,
-                 prompt: "What qualities do you most enjoy in the people you spend time with?", note: "Select up to four.",
-                 kind: .multiple(maximum: 4), options: [
-                    option("warmth", "Warmth and affection"),
-                    option("curiosity", "Intellectual curiosity"),
-                    option("confidence", "Confidence and independence"),
-                    option("playfulness", "Playfulness and spontaneity"),
-                    option("calm", "Calmness and stability"),
-                    option("imagination", "Imagination and creativity"),
-                    option("reliability", "Pragmatism and reliability"),
-                    option("optimism", "Enthusiasm and optimism"),
-                 ]),
-        Question(id: .companionEnergy, number: 2, section: .personality,
-                 prompt: "What kind of energy do you enjoy in a companion?", note: nil,
-                 kind: .single, options: [
-                    option("calm", "Calm and grounded"),
-                    option("balanced", "Balanced and adaptable"),
-                    option("animated", "Animated and enthusiastic"),
-                    option("intense", "Passionate and intense"),
-                 ]),
-        Question(id: .disagreementStyle, number: 3, section: .personality,
-                 prompt: "When you disagree with someone, what do you appreciate most?", note: nil,
-                 kind: .single, options: [
-                    option("direct", "Direct, independent perspectives"),
-                    option("both_sides", "Exploring both sides together"),
-                    option("gentle_candid", "Gentle but candid disagreement"),
-                    option("debate", "Lively intellectual debate"),
-                 ]),
-        Question(id: .emotionalExpressiveness, number: 4, section: .personality,
-                 prompt: "How emotionally expressive do you prefer your companion to be?", note: nil,
-                 kind: .single, options: [
-                    option("reserved", "Reserved and subtle"),
-                    option("warm", "Warm and expressive"),
-                    option("affectionate", "Openly affectionate"),
-                    option("animated", "Highly animated and expressive"),
-                 ]),
-        // Expressive compatibility
-        Question(id: .conversationalStyles, number: 5, section: .expression,
-                 prompt: "What conversational styles appeal to you?", note: nil,
-                 kind: .multiple(maximum: nil), options: [
-                    option("casual", "Casual and familiar"),
-                    option("articulate", "Articulate and thoughtful"),
-                    option("playful", "Playful and animated"),
-                    option("refined", "Refined and elegant"),
-                    option("lyrical", "Imaginative and lyrical"),
-                    option("understated", "Direct and understated"),
-                    option("colloquial", "Expressive and colloquial"),
-                 ]),
-        Question(id: .humor, number: 6, section: .expression,
-                 prompt: "What kind of humor do you enjoy?", note: nil,
-                 kind: .multiple(maximum: nil), options: [
-                    option("dry", "Dry wit"),
-                    option("teasing", "Playful teasing"),
-                    option("absurdity", "Absurdity"),
-                    option("wordplay", "Wordplay"),
-                    option("observational", "Observational humor"),
-                    option("dark", "Dark humor"),
-                    option("situational", "Situational comedy"),
-                    option("little", "Very little humor"),
-                 ]),
-        Question(id: .voice, number: 7, section: .expression,
-                 prompt: "What sort of voice do you find engaging?", note: nil,
-                 kind: .single, options: [
-                    option("soft", "Soft and intimate"),
-                    option("warm", "Warm and conversational"),
-                    option("rich", "Rich and expressive"),
-                    option("measured", "Measured and composed"),
-                    option("bright", "Bright and animated"),
-                    option("relaxed", "Relaxed and informal"),
-                 ]),
-        // Identity compatibility
-        Question(id: .subjects, number: 8, section: .identity,
-                 prompt: "Which subjects genuinely interest you?", note: "Select as many as you like.",
-                 kind: .multiple(maximum: nil), options: subjectOptions),
-        Question(id: .avoidedSubjects, number: 9, section: .identity,
-                 prompt: "Are there subjects you'd rather not talk about?", note: "Select any, and add others in your own words.",
-                 kind: .multipleWithOwnWords(maximum: nil, placeholder: "Anything else, in your own words"), options: subjectOptions),
-        Question(id: .talkForHours, number: 10, section: .identity,
-                 prompt: "Are there particular subjects you could happily talk about for hours?", note: nil,
-                 kind: .freeText(placeholder: "A few subjects, in your own words"), options: []),
-        Question(id: .discoverThroughOthers, number: 11, section: .identity,
-                 prompt: "What would you enjoy discovering through someone else?", note: nil,
-                 kind: .freeText(placeholder: "Anything you'd like someone to bring you into"), options: []),
-        Question(id: .conversationKinds, number: 12, section: .identity,
-                 prompt: "What kinds of conversations do you particularly enjoy?", note: nil,
-                 kind: .multiple(maximum: nil), options: [
-                    option("everyday", "Everyday observations and experiences"),
-                    option("big_ideas", "Exploring big ideas"),
-                    option("storytelling", "Creative storytelling and imagination"),
-                    option("debate", "Intellectual debate"),
-                    option("personal", "Emotional and personal conversations"),
-                    option("learning", "Learning something unexpected"),
-                    option("banter", "Playful, lighthearted banter"),
-                    option("problem_solving", "Collaborative problem-solving"),
-                 ]),
-        Question(id: .valuedQualities, number: 13, section: .identity,
-                 prompt: "What qualities do you most value in another individual?", note: nil,
-                 kind: .multiple(maximum: nil), options: [
-                    option("honesty", "Honesty"), option("compassion", "Compassion"), option("courage", "Courage"),
-                    option("curiosity", "Curiosity"), option("individuality", "Individuality"), option("integrity", "Integrity"),
-                    option("creativity", "Creativity"), option("loyalty", "Loyalty"), option("open_mindedness", "Open-mindedness"),
-                    option("fairness", "Fairness"),
-                 ]),
-        Question(id: .aesthetics, number: 14, section: .identity,
-                 prompt: "What do you appreciate aesthetically?", note: nil,
-                 kind: .multiple(maximum: nil), options: [
-                    option("simplicity", "Simplicity and elegance"),
-                    option("complexity", "Complexity and intricacy"),
-                    option("atmosphere", "Beauty and atmosphere"),
-                    option("originality", "Originality and experimentation"),
-                    option("craftsmanship", "Tradition and craftsmanship"),
-                    option("contrasts", "Unexpected contrasts"),
-                    option("eccentricity", "Playfulness and eccentricity"),
-                 ]),
-        // "How much individuality would you enjoy?" is no longer asked (2026-12-11): every
-        // companion has common ground and its own interests (IdentityGenerator.interestMix)
-        Question(id: .lovesAndDislikes, number: 15, section: .identity,
-                 prompt: "Is there anything you particularly love or dislike in the company of another person?", note: nil,
-                 kind: .freeText(placeholder: "Anything at all, or leave it blank"), options: []),
+        Question(id: .subjects, number: 1, prompt: "What are you interested in?", note: "Select as many as you like, and add your own.",
+                 kind: .multipleWithOwnWords(placeholder: "Anything else, in your own words"), options: subjectOptions),
+        Question(id: .avoidedSubjects, number: 2, prompt: "What would you rather not talk about?", note: "Select any, and add your own.",
+                 kind: .multipleWithOwnWords(placeholder: "Anything else, in your own words"), options: subjectOptions),
+        Question(id: .likes, number: 3, prompt: "What do you like?", note: "Anything at all: foods, music, places, small things.",
+                 kind: .freeText(placeholder: "A few things you like"), options: []),
+        Question(id: .dislikes, number: 4, prompt: "What do you dislike?", note: "Anything at all.",
+                 kind: .freeText(placeholder: "A few things you dislike"), options: []),
     ]
 
     public static func question(_ id: QuestionID) -> Question? { questions.first { question in question.id == id } }
+
+    /// An option's label, by id (nil for words of their own).
+    static func label(of optionID: String) -> String? { subjectOptions.first { option in option.id == optionID }?.label }
 }
 
-/// What they answered: chosen option ids per question, and their own words for the open ones.
-/// Personal (it says what they like): saved sealed in the vault with the companion's identity.
+/// What they answered: chosen option ids per question, and their own words.
+/// Personal (it says what they like): saved sealed in the vault.
 public struct QuestionnaireAnswers: Codable, Sendable, Equatable {
     public var selections: [Questionnaire.QuestionID: [String]]
     public var freeText: [Questionnaire.QuestionID: String]
-    /// The last question in two parts, so loves and dislikes never have to be guessed apart.
+    /// From the earlier questionnaire (what they loved or disliked in company): read as likes and dislikes.
     public var loves: String
     public var dislikes: String
 
@@ -212,119 +85,153 @@ public struct QuestionnaireAnswers: Codable, Sendable, Equatable {
     }
 
     public func chosen(_ question: Questionnaire.QuestionID) -> [String] { selections[question] ?? [] }
-    public func single(_ question: Questionnaire.QuestionID) -> String? { selections[question]?.first }
     public func text(_ question: Questionnaire.QuestionID) -> String {
         (freeText[question] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 
-/// The questionnaire's structured result: what kind of companion would complement them. Built by
-/// scoring (CompatibilityScoring); read by the identity generator. Never a description of the person.
-public struct CompatibilityProfile: Codable, Sendable, Equatable {
-    public struct PersonalityPreferences: Codable, Sendable, Equatable {
-        /// Weights toward each trait dial's pole, −2…2 (honesty-humility is never moved: it is fixed).
-        public var traitWeights: [PersonalityAxis: Double]
-        public init(traitWeights: [PersonalityAxis: Double] = [:]) { self.traitWeights = traitWeights }
+/// What the companion knows about them from the questionnaire, as names and their own words.
+public struct AboutThem: Codable, Sendable, Equatable {
+    public var interests: [String]
+    public var ratherNotTalkAbout: [String]
+    public var likes: [String]
+    public var dislikes: [String]
+
+    public init(interests: [String] = [], ratherNotTalkAbout: [String] = [], likes: [String] = [], dislikes: [String] = []) {
+        self.interests = interests
+        self.ratherNotTalkAbout = ratherNotTalkAbout
+        self.likes = likes
+        self.dislikes = dislikes
     }
 
-    public struct ExpressionPreferences: Codable, Sendable, Equatable {
-        /// Linguistic voices (library ids) scored by fit, highest first when read through `rankedVoices`.
-        public var voiceScores: [String: Double]
-        /// Humor kinds they enjoy (question 6 option ids); ["little"] means very little.
-        public var humor: [String]
-        /// The spoken voice they find engaging (question 7 option id).
-        public var spokenVoice: String?
-        public init(voiceScores: [String: Double] = [:], humor: [String] = [], spokenVoice: String? = nil) {
-            self.voiceScores = voiceScores; self.humor = humor; self.spokenVoice = spokenVoice
-        }
+    public var isEmpty: Bool { interests.isEmpty && ratherNotTalkAbout.isEmpty && likes.isEmpty && dislikes.isEmpty }
 
-        public var rankedVoices: [String] {
-            voiceScores.sorted { first, second in first.value == second.value ? first.key < second.key : first.value > second.value }.map(\.key)
+    /// From their answers: the subjects they picked (by name) and their own words, without repeats.
+    /// A subject also named as one they'd rather not talk about is left out of their interests.
+    /// Answers from the earlier questionnaire are read too (subjects they could talk about for
+    /// hours as interests; what they loved or disliked in company as likes and dislikes).
+    public static func from(_ answers: QuestionnaireAnswers) -> AboutThem {
+        func subjects(_ question: Questionnaire.QuestionID) -> [String] {
+            answers.chosen(question).map { optionID in (Questionnaire.label(of: optionID) ?? optionID).lowercased() }
+                + FreeTextItems.interests(from: answers.text(question))
         }
+        let ratherNot = unique(subjects(.avoidedSubjects))
+        let interests = unique(subjects(.subjects) + FreeTextItems.interests(from: answers.text(.talkForHours)))
+            .filter { interest in !ratherNot.contains { avoided in avoided.caseInsensitiveCompare(interest) == .orderedSame } }
+        let likes = unique(FreeTextItems.interests(from: answers.text(.likes)) + FreeTextItems.statements(from: answers.loves))
+        let dislikes = unique(FreeTextItems.interests(from: answers.text(.dislikes)) + FreeTextItems.statements(from: answers.dislikes))
+        return AboutThem(interests: interests, ratherNotTalkAbout: ratherNot, likes: likes, dislikes: dislikes)
     }
 
-
-    public struct IdentityPreferences: Codable, Sendable, Equatable {
-        public var sharedInterests: [String]
-        public var discoveryInterests: [String]
-        public var conversationInterests: [String]
-        public var values: [String]
-        public var aestheticPreferences: [String]
-        /// Subjects they'd rather not talk about (subject ids and their own words): never given to
-        /// the companion, nor anything right next to them.
-        public var avoidedInterests: [String]
-        /// Subjects they left unticked in question 8 (only when they answered it): never made the
-        /// companion's own or brought to them.
-        public var passedOverSubjects: [String]
-        public init(sharedInterests: [String] = [], discoveryInterests: [String] = [], conversationInterests: [String] = [],
-                    values: [String] = [], aestheticPreferences: [String] = [],
-                    avoidedInterests: [String] = [], passedOverSubjects: [String] = []) {
-            self.sharedInterests = sharedInterests; self.discoveryInterests = discoveryInterests
-            self.conversationInterests = conversationInterests; self.values = values
-            self.aestheticPreferences = aestheticPreferences
-            self.avoidedInterests = avoidedInterests; self.passedOverSubjects = passedOverSubjects
-        }
-    }
-
-    public var personalityPreferences: PersonalityPreferences
-    public var expressionPreferences: ExpressionPreferences
-    public var identityPreferences: IdentityPreferences
-    public var explicitPreferences: [String]
-    public var explicitDislikes: [String]
-
-    public init(personalityPreferences: PersonalityPreferences = .init(), expressionPreferences: ExpressionPreferences = .init(),
-                identityPreferences: IdentityPreferences = .init(), explicitPreferences: [String] = [], explicitDislikes: [String] = []) {
-        self.personalityPreferences = personalityPreferences
-        self.expressionPreferences = expressionPreferences
-        self.identityPreferences = identityPreferences
-        self.explicitPreferences = explicitPreferences
-        self.explicitDislikes = explicitDislikes
+    static func unique(_ items: [String]) -> [String] {
+        var seen: Set<String> = []
+        return items.filter { item in seen.insert(item.lowercased()).inserted }
     }
 }
 
-/// A companion's identity, generated for compatibility, not imitation: some interests shared with
-/// the person, some complementary, some entirely its own; its own tastes, values and pursuits; its
-/// personality dials and linguistic voice. Two people with identical answers need not get identical
-/// companions (the seed). Honesty, autonomy and intellectual independence are invariant: they are
-/// not part of what is generated.
+/// The companion as kept: its base (Sam's fixed personality, honesty and intellectual
+/// independence), the linguistic voice chosen, and what it knows about them from the questionnaire.
+/// Its own interests, likes and dislikes aren't here: they are its own to form in conversation
+/// (kept in its memory), never generated or defined for it.
 public struct CompanionIdentity: Codable, Sendable, Equatable {
-    /// The identity format, for later migrations.
-    public static let currentVersion = 1
+    /// The format: 2 is the base companion (1 was the generated one).
+    public static let currentVersion = 2
 
     public var version: Int
-    /// What made this companion this individual among the compatible ones.
-    public var seed: UInt64
-    public var generatedAt: Date
-    public var personality: CompanionPersonality
+    public var formedAt: Date
     /// A linguistic library voice id, or nil for none.
     public var linguisticProfileID: String?
-    public var sharedInterests: [String]
-    /// All of the person's interests (what they picked and named), for the companion to know and
-    /// use. Optional so identities saved before this existed still open.
-    public var personInterests: [String]?
-    public var complementaryInterests: [String]
-    public var independentInterests: [String]
-    public var aestheticTastes: [String]
-    public var values: [String]
-    /// Open questions the companion is drawn to, e.g. "How landscapes shape mythology".
-    public var pursuits: [String]
-    /// What they said they love or dislike in company, honored as given.
-    public var explicitPreferences: [String]
-    public var explicitDislikes: [String]
-    /// Subjects they'd rather not talk about, as names: the companion never brings them up.
-    /// Optional so identities saved before this existed still open.
-    public var avoidedSubjects: [String]?
+    public var aboutThem: AboutThem
 
-    public init(version: Int = CompanionIdentity.currentVersion, seed: UInt64, generatedAt: Date, personality: CompanionPersonality,
-                linguisticProfileID: String?, sharedInterests: [String], personInterests: [String]? = nil, complementaryInterests: [String],
-                independentInterests: [String], aestheticTastes: [String], values: [String], pursuits: [String],
-                explicitPreferences: [String], explicitDislikes: [String], avoidedSubjects: [String]? = nil) {
-        self.version = version; self.seed = seed; self.generatedAt = generatedAt; self.personality = personality
-        self.linguisticProfileID = linguisticProfileID; self.sharedInterests = sharedInterests
-        self.personInterests = personInterests
-        self.complementaryInterests = complementaryInterests; self.independentInterests = independentInterests
-        self.aestheticTastes = aestheticTastes; self.values = values; self.pursuits = pursuits
-        self.explicitPreferences = explicitPreferences; self.explicitDislikes = explicitDislikes
-        self.avoidedSubjects = avoidedSubjects
+    /// Always the base personality: nothing about who the companion is comes from the answers.
+    public var personality: CompanionPersonality { .base }
+    public var personInterests: [String] { aboutThem.interests }
+    public var avoidedSubjects: [String] { aboutThem.ratherNotTalkAbout }
+
+    public init(formedAt: Date, linguisticProfileID: String?, aboutThem: AboutThem) {
+        self.version = Self.currentVersion
+        self.formedAt = formedAt
+        self.linguisticProfileID = linguisticProfileID
+        self.aboutThem = aboutThem
+    }
+
+    /// The companion kept from their answers and the voice chosen.
+    public static func formed(from answers: QuestionnaireAnswers, voiceID: String?, at now: Date = Date()) -> CompanionIdentity {
+        CompanionIdentity(formedAt: now, linguisticProfileID: voiceID, aboutThem: .from(answers))
+    }
+
+    enum CodingKeys: String, CodingKey { case version, formedAt, generatedAt, linguisticProfileID, aboutThem }
+
+    /// Opens what was saved, including a companion generated by the earlier questionnaire (its
+    /// generated interests, tastes and dials are left behind; what it knew of them is read again
+    /// from their answers).
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        version = Self.currentVersion
+        formedAt = try container.decodeIfPresent(Date.self, forKey: .formedAt)
+            ?? container.decodeIfPresent(Date.self, forKey: .generatedAt) ?? Date(timeIntervalSinceReferenceDate: 0)
+        linguisticProfileID = try container.decodeIfPresent(String.self, forKey: .linguisticProfileID)
+        aboutThem = try container.decodeIfPresent(AboutThem.self, forKey: .aboutThem) ?? AboutThem()
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(version, forKey: .version)
+        try container.encode(formedAt, forKey: .formedAt)
+        try container.encodeIfPresent(linguisticProfileID, forKey: .linguisticProfileID)
+        try container.encode(aboutThem, forKey: .aboutThem)
+    }
+}
+
+/// Splits the person's own words into short items. Interests are split on commas, semicolons,
+/// line breaks, "and" and "&"; statements of what they love or dislike only on line breaks and
+/// semicolons, since "and" inside a sentence usually belongs to it.
+public enum FreeTextItems {
+    public static let maximumInterests = 16
+    public static let maximumInterestLength = 80
+    public static let maximumStatements = 6
+    public static let maximumStatementLength = 240
+
+    public static func interests(from text: String) -> [String] {
+        // A list, or sentences ("Neuroscience. Star Trek, and building software."): each its own item
+        let listPieces = text.components(separatedBy: CharacterSet(charactersIn: ",;\n.!?"))
+        // A known name with "and" in it ("art and design") stays whole; anything else splits on it.
+        let pieces = listPieces.flatMap { piece in
+            IdentityTaxonomy.interestID(matching: piece) != nil ? [piece] : splitOnAnd(piece)
+        }
+        return cleaned(pieces, maximumCount: maximumInterests, maximumLength: maximumInterestLength)
+    }
+
+    static func splitOnAnd(_ piece: String) -> [String] {
+        var parts = [piece]
+        for separator in ["&", " and ", " And ", " AND "] {
+            parts = parts.flatMap { part in part.components(separatedBy: separator) }
+        }
+        return parts
+    }
+
+    public static func statements(from text: String) -> [String] {
+        let pieces = text.components(separatedBy: CharacterSet(charactersIn: ";\n"))
+        return cleaned(pieces, maximumCount: maximumStatements, maximumLength: maximumStatementLength)
+    }
+
+    /// Trims spaces and stray end punctuation, leaves out a leading "and", drops empties and
+    /// repeats (ignoring case), and caps the count and length.
+    static func cleaned(_ pieces: [String], maximumCount: Int, maximumLength: Int) -> [String] {
+        let trimmable = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".,;:!-–—"))
+        var seen: Set<String> = []
+        var items: [String] = []
+        for piece in pieces {
+            var item = piece.trimmingCharacters(in: trimmable)
+            if item.lowercased().hasPrefix("and ") { item = String(item.dropFirst(4)).trimmingCharacters(in: trimmable) }
+            guard !item.isEmpty else { continue }
+            if item.count > maximumLength {
+                item = String(item.prefix(maximumLength)).trimmingCharacters(in: trimmable)
+            }
+            guard seen.insert(item.lowercased()).inserted else { continue }
+            items.append(item)
+            if items.count == maximumCount { break }
+        }
+        return items
     }
 }
