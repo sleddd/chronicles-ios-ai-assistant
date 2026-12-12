@@ -25,6 +25,8 @@ struct HomeHeader<Orb: View, BesideOrb: View>: View {
             Spacer(minLength: HomeHeaderMetrics.orbToText)
             // Laid out at the orb's own size; its glow spills past it
             orb.frame(width: HomeHeaderMetrics.orbSize, height: HomeHeaderMetrics.orbSize)
+                // Sam's latest reply while a conversation goes on, just left of the orb
+                .conversationPeekBeside(orbSize: HomeHeaderMetrics.orbSize)
             besideOrb
         }
     }

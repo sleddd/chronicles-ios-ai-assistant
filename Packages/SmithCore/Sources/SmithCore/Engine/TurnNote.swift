@@ -47,9 +47,11 @@ public enum MomentNote {
     ) -> String {
         let companion = engine.companionName
         let reaction = ReactionCompiler.reaction(engine: engine, personality: personality, state: state)
-        let feeling = [EngineTexts.reactionHeading, ReactionCompiler.text(reaction, companionName: companion)]
+        let feeling = [EngineTexts.reactionHeading, ReactionCompiler.text(reaction, companionName: companion, personName: personName)]
             + FeelingReasons.lines(companionName: companion, personName: personName, state: state)
+            + [EngineTexts.filled(EngineTexts.reactionComesThrough, companion: companion, person: EngineTexts.personName(personName))]
 
+        // How they seem goes in the guidance for the reply (TurnPrep.guidanceText), with what to do with it
         let sections = [
             EngineTexts.noteOpening,
             TimeNote.text(now: now, timeZone: timeZone, previousMessageAt: previousMessageAt,
@@ -68,7 +70,10 @@ public enum MomentNote {
 /// current reaction, which goes with the message.
 public enum CompanionSystemPrompt {
     public static func text(engine: CompanionEngine, personality: CompanionPersonality, personName: String?) -> String {
-        EngineTexts.filled(EngineTexts.whoIsWho, companion: engine.companionName, person: EngineTexts.personName(personName))
+        let person = EngineTexts.personName(personName)
+        return ([EngineTexts.whoIsWho] + EngineTexts.openingParagraphs)
+            .map { line in EngineTexts.filled(line, companion: engine.companionName, person: person) }
+            .joined(separator: "\n\n")
     }
 }
 

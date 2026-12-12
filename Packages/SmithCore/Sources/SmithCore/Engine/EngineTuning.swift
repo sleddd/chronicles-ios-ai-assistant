@@ -95,6 +95,9 @@ public struct EngineTuning: Sendable {
 
     public struct ApologyTuning: Sendable {
         public var minimumRemorse: Double
+        /// The remorse an apology's own words carry, when the emotion model heard less (it
+        /// often hears "I'm sorry" as sadness).
+        public var remorseInTheWords: Double
         public var ease: Double
         public var safety: Double
     }
@@ -224,7 +227,7 @@ public struct EngineTuning: Sendable {
             closenessThreshold: 0.6,
             pushedAway: PushedAwayTuning(baseHurt: 0.3, hurtPerCare: 0.5, threatPerCare: 0.3, controlLoss: 0.3),
             struck: StruckTuning(hurt: 0.7, threat: 0.7, controlPerAgency: 0.3),
-            apology: ApologyTuning(minimumRemorse: 0.4, ease: 0.4, safety: 0.6)
+            apology: ApologyTuning(minimumRemorse: 0.4, remorseInTheWords: 0.7, ease: 0.4, safety: 0.6)
         ),
         ledgerLimit: 60
     )

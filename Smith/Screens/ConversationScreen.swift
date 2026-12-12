@@ -2,7 +2,8 @@ import SwiftUI
 import SmithCore
 
 /// The conversation with the companion: the chat, and the typing box with its mic.
-/// Opened by the first message sent from Home; Done closes it.
+/// Opened from the reply shown above the message bar; the back button returns to the screen they
+/// were on with the conversation still going, and Done ends it.
 struct ConversationScreen: View {
     @Environment(AppModel.self) private var app
     private let sidePadding: CGFloat = 20
@@ -13,6 +14,8 @@ struct ConversationScreen: View {
             ScreenBackground()
             VStack(spacing: 0) {
                 HStack(spacing: Theme.Space.small) {
+                    QuietButton(title: backTitle, systemImage: "chevron.left") { app.leaveConversationOpen() }
+                        .accessibilityHint("The conversation stays open")
                     SmithText(CompanionName.resolved(app.store.settings.name), .sectionTitle)
                     Spacer()
                     MuteButton()
@@ -37,4 +40,7 @@ struct ConversationScreen: View {
         }
         .foregroundStyle(Theme.text)
     }
+
+    /// "Home", "Journal": the screen the back button returns to.
+    private var backTitle: String { app.tab.title }
 }

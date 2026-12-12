@@ -102,3 +102,88 @@ nonisolated enum OnDeviceWrapUp {
         }
     }
 }
+
+/// How strongly an emotion is present.
+@Generable
+enum GeneratedEmotionStrength: String { case slight, clear, strong }
+
+/// One emotion heard in a message, from the 28 GoEmotions labels.
+@Generable
+struct GeneratedEmotion {
+    @Guide(description: "One of: admiration, amusement, anger, annoyance, approval, caring, confusion, curiosity, desire, disappointment, disapproval, disgust, embarrassment, excitement, fear, gratitude, grief, joy, love, nervousness, optimism, pride, realization, relief, remorse, sadness, surprise, neutral")
+    var label: String
+    var strength: GeneratedEmotionStrength
+}
+
+@Generable
+struct GeneratedEmotionReading {
+    @Guide(description: "Up to three emotions the writer expresses in this message, strongest first", .maximumCount(3))
+    var emotions: [GeneratedEmotion]
+}
+
+/// Apple's on-device model reading the emotions in a message: it picks up to three of the 28
+/// GoEmotions labels with a strength, which the engine's tuning (from Oread) already understands.
+/// Nothing leaves the device. Nil when Apple Intelligence isn't available or it fails.
+nonisolated struct OnDeviceEmotionReader: EmotionReader {
+    /// Scores for each strength, on the 0…1 scale an emotion model gives.
+    static let scoreByStrength: [GeneratedEmotionStrength: Double] = [.slight: 0.35, .clear: 0.6, .strong: 0.85]
+
+    func read(_ text: String) async -> EmotionReading? {
+        guard OnDevice.isAvailable else { return nil }
+        let session = LanguageModelSession(instructions: """
+            You read the emotions a person expresses in one chat message. Choose up to three from the given \
+            labels, each with a strength. Read what they mean, including mixed feelings; if nothing is \
+            expressed, choose neutral.
+            """)
+        do {
+            let generated = try await session.respond(to: String(text.prefix(2000)), generating: GeneratedEmotionReading.self).content
+            var scores: [GoEmotion: Double] = [:]
+            for emotion in generated.emotions {
+                guard let label = GoEmotion(rawValue: emotion.label.lowercased().trimmingCharacters(in: .whitespaces)) else { continue }
+                scores[label] = max(scores[label] ?? 0, Self.scoreByStrength[emotion.strength] ?? 0.5)
+            }
+            return scores.isEmpty ? nil : EmotionReading(scores)
+        } catch {
+            return nil
+        }
+    }
+}
+
+@Generable
+struct GeneratedTopicPick {
+    @Guide(description: "One of the listed topic names, exactly as written")
+    var topic: String
+    @Guide(description: "What in the message belongs in that topic, in a few words")
+    var what: String
+}
+
+@Generable
+struct GeneratedTopicPicks {
+    @Guide(description: "Topics the message has something to record in; empty when it has nothing", .maximumCount(3))
+    var picks: [GeneratedTopicPick]
+}
+
+/// Which of their Chronicles topics something in their message belongs in ("a burger for dinner"
+/// → Meals), read by Apple's on-device model. Nothing leaves the device.
+nonisolated struct OnDeviceTopicSpotter {
+    func spot(_ message: String, topics: [String]) async -> [(topic: String, what: String)]? {
+        guard OnDevice.isAvailable, !topics.isEmpty else { return nil }
+        let session = LanguageModelSession(instructions: """
+            You read one chat message and decide whether it mentions something the person would record in one of \
+            their journal topics: a meal or drink they had, a win or something they got done, exercise, sleep, a \
+            book or show, a symptom, and so on. Choose only from the listed topics, and only for what they actually \
+            did or had, not plans or wishes. When nothing fits, choose none.
+            """)
+        let prompt = "Topics: " + topics.joined(separator: ", ") + "\n\nMessage: " + String(message.prefix(1500))
+        do {
+            let picks = try await session.respond(to: prompt, generating: GeneratedTopicPicks.self).content.picks
+            return picks.compactMap { pick in
+                guard let topic = topics.first(where: { name in name.caseInsensitiveCompare(pick.topic.trimmingCharacters(in: .whitespaces)) == .orderedSame })
+                else { return nil }
+                return (topic, String(pick.what.prefix(80)))
+            }
+        } catch {
+            return nil
+        }
+    }
+}

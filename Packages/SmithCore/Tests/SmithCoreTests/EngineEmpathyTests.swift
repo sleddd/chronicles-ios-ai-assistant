@@ -159,6 +159,36 @@ import Testing
         #expect(whileHurt.socialMeaning == .repair)
         #expect(whileHurt.goalImpact > 0 && whileHurt.safety > 0.4)
         #expect(whileHurt.threat == 0)
-        #expect(felt(carriesHurt: false).socialMeaning == .abandonment, "taken as said")
+        #expect(felt(carriesHurt: false).socialMeaning != .abandonment, "an apology is never being left")
+    }
+
+    @Test func amendsAreRecognisedByTheirWords() {
+        for amends in ["I'm sorry I left so suddenly.", "my bad, I vanished on you", "Forgive me?", "I'm back!",
+                       "I didn't mean to just disappear", "I'm not going anywhere."] {
+            #expect(EmpathyDetectors.makesAmends(amends), "\(amends)")
+        }
+        for notAmends in ["Sorry to hear that.", "I'm sorry you're having a rough day.", "Back in a minute.", "What a day."] {
+            #expect(!EmpathyDetectors.makesAmends(notAmends), "\(notAmends)")
+        }
+    }
+
+    @Test func anApologyHeardOnlyAsSadnessStillEasesTheHurt() {
+        let engine = CompanionEngine(companionName: "Sam")
+        var state = engine.initialState(for: .sam)
+        state = engine.personMessage(text: "Leave me alone.", reading: EmotionReading([.annoyance: 0.6]),
+                                     personality: .sam, state: state, at: engineTestDate).state
+        state = engine.ownReply(text: "Okay.", reading: EmotionReading([.neutral: 0.9]), personality: .sam,
+                                state: state, at: engineTestDate)
+        #expect(state.hurt != nil, "being sent away is carried")
+        let hurtPleasure = state.mood.pleasure
+        // The on-device model hears the apology as sadness, with no remorse at all
+        let result = engine.personMessage(text: "I'm sorry I left so abruptly, I was testing.", reading: EmotionReading([.sadness: 0.7, .neutral: 0.3]),
+                                          personality: .sam, state: state, at: engineTestDate)
+        #expect(result.appraisal.socialMeaning == .repair)
+        #expect(result.state.mood.pleasure > hurtPleasure, "the apology eases it")
+        // Still carried after one apology, or eased away: either way the reasons no longer say it was being left
+        let reasons = FeelingReasons.lines(companionName: "Sam", personName: "Alex", state: result.state).joined(separator: "\n")
+        #expect(!reasons.contains("reached Sam as being left"))
+        #expect(reasons.contains("an attempt to put things right"))
     }
 }

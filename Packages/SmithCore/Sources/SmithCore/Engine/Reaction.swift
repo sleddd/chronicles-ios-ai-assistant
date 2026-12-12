@@ -24,6 +24,16 @@ public struct CompanionReaction: Equatable, Sendable {
     public var energy: Energy
     /// A hard moment (their bad news, a wound, strain): humor and flourish are out of place.
     public var momentIsHeavy: Bool
+    /// Empathy: what the companion feels with the person, when their message was about
+    /// themselves (their day, their news) rather than aimed at the companion.
+    public var empathy: Empathy? = nil
+
+    public enum Empathy: Equatable, Sendable {
+        /// Their hard feeling, felt for them: "feels for Atlas, who sounds frustrated".
+        case feelsFor(String)
+        /// Their good feeling, shared: "shares in Atlas's excitement".
+        case sharesIn(String)
+    }
 }
 
 public enum ReactionCompiler {
@@ -73,7 +83,8 @@ public enum ReactionCompiler {
             warmth: warmth(personality: personality, state: state),
             playfulness: playfulness(personality: personality, state: state, baseline: baseline, lastMessage: lastMessage),
             energy: energy(mood: state.mood, baseline: baseline),
-            momentIsHeavy: momentIsHeavy(state: state, lastMessage: lastMessage)
+            momentIsHeavy: momentIsHeavy(state: state, lastMessage: lastMessage),
+            empathy: lastMessage.flatMap(empathy)
         )
     }
 
@@ -83,6 +94,29 @@ public enum ReactionCompiler {
         let communion = personality.value(of: .communion)
         if communion >= warmCommunion { return .warm }
         return communion < reservedCommunion ? .reserved : .even
+    }
+
+    /// Their feelings put to words, by the strongest emotion they expressed. Only when the message
+    /// was about themselves (the engine's empathy step set how much the companion felt for them);
+    /// an emotion aimed at the companion is the companion's own business, not something to share.
+    static let feltForWords: [GoEmotion: String] = [
+        .sadness: "sad", .grief: "grieving", .disappointment: "disappointed", .annoyance: "frustrated",
+        .anger: "angry", .nervousness: "anxious", .fear: "afraid", .embarrassment: "embarrassed",
+        .confusion: "confused", .remorse: "sorry", .disgust: "put off", .disapproval: "unhappy about it",
+    ]
+    static let sharedWords: [GoEmotion: String] = [
+        .joy: "happiness", .excitement: "excitement", .pride: "pride", .relief: "relief", .gratitude: "gratitude",
+        .amusement: "amusement", .optimism: "hope", .love: "love", .admiration: "admiration", .curiosity: "curiosity",
+        .surprise: "surprise",
+    ]
+
+    static func empathy(_ lastMessage: Appraisal) -> CompanionReaction.Empathy? {
+        guard lastMessage.empathy != nil else { return nil }
+        for felt in lastMessage.strongestEmotions where felt.emotion != .neutral {
+            if let word = feltForWords[felt.emotion] { return .feelsFor(word) }
+            if let word = sharedWords[felt.emotion] { return .sharesIn(word) }
+        }
+        return nil
     }
 
     static func momentIsHeavy(state: CompanionEngineState, lastMessage: Appraisal?) -> Bool {
@@ -108,14 +142,26 @@ public enum ReactionCompiler {
 
     /// The reaction for the note with the person's message: what the companion feels and how much
     /// of it shows. How it comes across is the expression (`ExpressionCompiler`).
-    public static func text(_ reaction: CompanionReaction, companionName: String) -> String {
+    public static func text(_ reaction: CompanionReaction, companionName: String, personName: String? = nil) -> String {
         var feelingLine = "\(companionName) feels \(reaction.feeling)"
         if reaction.shownIntensity < barelyShows {
             feelingLine += ", though little of it shows"
         } else if reaction.shownIntensity >= showsClearly {
             feelingLine += ", and it shows"
         }
+        // Empathy: what it feels with them, by name
+        let person = EngineTexts.personName(personName)
+        switch reaction.empathy {
+        case .feelsFor(let feeling)?:
+            feelingLine += EngineTexts.feelsForPhrase.replacingOccurrences(of: "{person}", with: person).replacingOccurrences(of: "{feeling}", with: feeling)
+        case .sharesIn(let feeling)?:
+            feelingLine += EngineTexts.sharesInPhrase.replacingOccurrences(of: "{person}", with: person).replacingOccurrences(of: "{feeling}", with: feeling)
+        case nil:
+            break
+        }
         // The basis is said in the reasons that follow ("What … just said reached Sam as …")
-        return feelingLine + "."
+        return feelingLine + ". " + EngineTexts.energyLine
+            .replacingOccurrences(of: "{companion}", with: companionName)
+            .replacingOccurrences(of: "{energy}", with: EngineExpression.energyWord(reaction.energy))
     }
 }

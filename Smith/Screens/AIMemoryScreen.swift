@@ -47,7 +47,8 @@ struct AIMemoryScreen: View {
         } else {
             RowGroup {
                 ForEach(current, id: \.section) { item in
-                    ListRow(icon: Self.icon(for: item.section), title: item.section.title(name: companion), detail: item.text, accessory: .none)
+                    // Each part opens to the memories behind it, to review, change or delete
+                    LinkRow(.memorySection(item.section), icon: Self.icon(for: item.section), title: item.section.title(name: companion), detail: item.text)
                 }
             }
         }
@@ -62,7 +63,7 @@ struct AIMemoryScreen: View {
                       isOn: Binding(get: { !store.aboutYou.paused }, set: { store.aboutYou.paused = !$0 }))
                 .disabled(!store.settings.memoryEnabled)
         }
-        SmithText("Every memory, conversation summary, letter and reminder is an entry in the Chronicles topic “\(SmithTopics.aiMemory)”. Search, edit, retag or delete them there; \(companion) follows.", .caption)
+        SmithText("Tap a part of the summary to review, change or delete the memories behind it. Every memory, conversation summary, letter and reminder is also an entry in the Chronicles topic “\(SmithTopics.aiMemory)”; changes made either place are kept in both.", .caption)
         Button("Clear everything") { confirmClear = true }.buttonStyle(.tap).font(Theme.openSans(15, .medium)).foregroundStyle(Theme.rose)
     }
 

@@ -38,8 +38,9 @@ public enum MemoryDigest {
     /// for what it covers (their background, how they like you to be, your own interests) and
     /// only open threads, meaningful moments and recent conversations are added, as records.
     public static func opening(store: AboutYouStore, conversations: [ConversationSummary], summary: String? = nil,
-                               user: String? = nil, maxCharacters: Int = 4000, now: Date = Date(),
-                               timeZone: TimeZone = .current) -> (text: String, noteIDs: Set<UUID>, summaryIDs: Set<UUID>)? {
+                               user: String? = nil, maxCharacters: Int = 7000, now: Date = Date(),
+                               timeZone: TimeZone = .current,
+                               restingThreads: Set<UUID> = []) -> (text: String, noteIDs: Set<UUID>, summaryIDs: Set<UUID>)? {
         let notes = available(store).filter { !isPast($0) || isOpen($0) }
         func ranked(_ list: [Fact]) -> [Fact] {
             list.sorted { firstFact, secondFact in
@@ -53,12 +54,30 @@ public enum MemoryDigest {
             used.formUnion(picked.map(\.id))
             return Array(picked)
         }
+        /// Insights about them, one kind at a time in turn (background, interests, preferences…), so
+        /// no one kind fills the list: each kind's most meaningful and newest first.
+        func insights(_ maxCount: Int) -> [Fact] {
+            let current = notes.filter { !used.contains($0.id) && !isPast($0) }
+            let bySection = Dictionary(grouping: current) { fact in MemorySummary.section(of: fact) }
+            var queues = insightSections.map { section in ranked(bySection[section] ?? []) }
+            var picked: [Fact] = []
+            while picked.count < maxCount, queues.contains(where: { !$0.isEmpty }) {
+                for index in queues.indices where picked.count < maxCount && !queues[index].isEmpty {
+                    picked.append(queues[index].removeFirst())
+                }
+            }
+            used.formUnion(picked.map(\.id))
+            return picked
+        }
         let summarized = summary != nil
         let groups: [(String, [Fact])] = [
             ("Your own interests, views and ideas", summarized ? [] : take(notes.filter { $0.aboutSmith && !isPast($0) }, 12)),
             ("How \(user ?? "the user") likes you to be", summarized ? [] : take(notes.filter { ($0.category == .style || $0.tagged("interaction")) && !isPast($0) }, 8)),
             // Dormant threads (long untouched, or about a day well past) stay in memory but out of here
-            ("Open threads and intentions", take(notes.filter { isOpen($0) && !ConversationThreads.isDormant($0, now: now) }, 6)),
+            // A thread asked about lately rests (it still comes up when they mention it)
+            ("Open threads and intentions", take(notes.filter { isOpen($0) && !ConversationThreads.isDormant($0, now: now)
+                && !restingThreads.contains($0.id) }, openThreadLimit)),
+            ("Insights about \(user ?? "the user")", insights(insightLimit)),
             ("Meaningful moments and things to know", take(notes.filter { $0.metadata?.significance == .meaningful && !isPast($0) }, 8)),
         ]
         let summaries = visibleSummaries(conversations, store: store).sorted { $0.updatedAt > $1.updatedAt }.prefix(3)
@@ -94,6 +113,23 @@ public enum MemoryDigest {
         guard !lines.isEmpty else { return nil }
         return (([header] + lines).joined(separator: "\n\n"), noteIDs, summaryIDs)
     }
+
+    /// The open threads a question touches: those sharing two of its words, or one specific one.
+    public static func openThreads(touchedBy question: String, store: AboutYouStore, now: Date = Date()) -> [UUID] {
+        let words = AboutYouStore.words(question)
+        guard !words.isEmpty else { return [] }
+        return available(store).filter { fact in isOpen(fact) && !ConversationThreads.isDormant(fact, now: now) }.filter { fact in
+            let shared = words.intersection(AboutYouStore.words(fact.text + " " + fact.allTags.joined(separator: " ")))
+            return shared.count >= 2 || shared.contains { word in word.count >= 6 }
+        }.map(\.id)
+    }
+
+    /// How many open threads, and how many insights, go in at the start of a conversation.
+    public static let openThreadLimit = 10
+    public static let insightLimit = 10
+    /// The kinds of insight taken in turn: everything in the summary but the threads (their own
+    /// group) and the companion's own interests.
+    static let insightSections: [MemorySummary.Section] = [.background, .interests, .preferences, .personality, .interaction]
 
     /// Notes (and up to two summaries) that share this message's words, leaving out what is
     /// already in this conversation. Notes linked to a match come along, for association.

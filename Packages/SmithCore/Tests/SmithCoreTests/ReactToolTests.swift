@@ -256,7 +256,7 @@ import Testing
         let catalog = ["medications": "Their medications. More words.", "log_dose": "Logs a dose.", "weather": "The weather."]
         let discover = DiscoverToolsTool(exposure: exposure, catalog: catalog)
         // The description names namespaces, never tools; the directory names a namespace's tools without loading them
-        #expect(discover.description.contains("- wellness: sleep, mood, hydration, meals, medications and habits"))
+        #expect(discover.description.contains("- wellness: sleep, mood, hydration, meals, medications, habits and wins"))
         #expect(!discover.description.contains("log_dose") && !discover.description.contains("web search"))
         let directory = try await discover.run(["directory": "wellness"])
         #expect(directory == "wellness: medications (Their medications); log_dose (Logs a dose).")

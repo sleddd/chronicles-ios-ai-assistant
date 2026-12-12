@@ -29,9 +29,23 @@ final class SmithStore {
         didSet { if memorySummary != oldValue { save(memorySummary, "memory-summary.smith") } }
     }
     private(set) var letters: [Letter] = []
+    /// What the pre-turn guidance raised lately, so new conversations don't open the same threads again.
+    var raisedRecently = RaisedRecently() {
+        didSet { if raisedRecently != oldValue { save(raisedRecently, "raised-recently.smith") } }
+    }
     private(set) var letterTombstones: [Tombstone] = []
     /// Kept in Chronicles ("Smith reminders"); this is the device's copy.
     private(set) var reminders: [Reminder] = []
+    /// The companion formed from the questionnaire and kept (nil until one is), and the answers
+    /// it was formed from. Personal: sealed in the vault, in memory only while unlocked.
+    private(set) var companionIdentity: CompanionIdentity?
+    private(set) var questionnaireAnswers: QuestionnaireAnswers?
+    /// How the companion has developed: where its interests came up, what it noted, what reflection
+    /// changed. Kept with the companion, and kept when the questionnaire is taken again (it is history).
+    private(set) var identityJournal = IdentityJournal()
+    /// The saved companion is on the disk but won't open: it is never taken as "none yet" (the
+    /// questionnaire isn't offered again on its own), and only a companion kept on purpose replaces it.
+    private(set) var companionIdentityUnreadable = false
     /// The reminders changed (here or from Chronicles): their notifications are set again.
     var onRemindersChanged: (() -> Void)?
     var settings = SmithSettings() {
@@ -138,6 +152,8 @@ final class SmithStore {
         letters = savedLetters?.items ?? []; letterTombstones = savedLetters?.tombstones ?? []
         reminders = savedReminders ?? []
         memorySummary = EncryptedFile.read(MemorySummary.Cache.self, "memory-summary.smith") ?? MemorySummary.Cache()
+        raisedRecently = EncryptedFile.read(RaisedRecently.self, "raised-recently.smith") ?? RaisedRecently()
+        loadCompanionFormation()
         aboutYou.keepAll()
         RequestLogStore.open()
     }
@@ -183,6 +199,8 @@ final class SmithStore {
         // The list leaves memory; notifications already set still arrive while Smith is locked
         reminders = []
         memorySummary = MemorySummary.Cache()
+        raisedRecently = RaisedRecently()
+        companionIdentity = nil; questionnaireAnswers = nil; identityJournal = IdentityJournal(); companionIdentityUnreadable = false
         smithRecordsUnreadable = false
         chroniclesDataUnreadable = false
     }
@@ -340,6 +358,83 @@ final class SmithStore {
         smithDataChanged()
     }
 
+    // MARK: the companion's identity
+
+    static let companionIdentityFile = "companion-identity.smith"
+
+    /// What the companion file holds: the answers, the companion formed from them, and how it has
+    /// developed since, kept together. A file saved before the journal existed opens with an empty one.
+    struct CompanionFormation: Codable {
+        var answers: QuestionnaireAnswers
+        var identity: CompanionIdentity
+        var journal: IdentityJournal
+
+        init(answers: QuestionnaireAnswers, identity: CompanionIdentity, journal: IdentityJournal) {
+            self.answers = answers; self.identity = identity; self.journal = journal
+        }
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            answers = try container.decode(QuestionnaireAnswers.self, forKey: .answers)
+            identity = try container.decode(CompanionIdentity.self, forKey: .identity)
+            journal = try container.decodeIfPresent(IdentityJournal.self, forKey: .journal) ?? IdentityJournal()
+        }
+    }
+
+    /// Read at unlock. One that is there but won't open or decode is flagged, never taken as empty.
+    private func loadCompanionFormation() {
+        switch EncryptedFile.load(CompanionFormation.self, Self.companionIdentityFile) {
+        case .value(let formation):
+            companionIdentity = formation.identity; questionnaireAnswers = formation.answers; identityJournal = formation.journal
+            companionIdentityUnreadable = false
+        case .missing:
+            companionIdentity = nil; questionnaireAnswers = nil; identityJournal = IdentityJournal(); companionIdentityUnreadable = false
+        case .unreadable:
+            companionIdentity = nil; questionnaireAnswers = nil; identityJournal = IdentityJournal(); companionIdentityUnreadable = true
+        }
+    }
+
+    /// Writes the companion file as it is in memory. Only with a companion and its answers: one that
+    /// wouldn't open is never written over by anything but a companion kept on purpose.
+    private func saveCompanionFormation() {
+        guard let companionIdentity, let questionnaireAnswers else { return }
+        save(CompanionFormation(answers: questionnaireAnswers, identity: companionIdentity, journal: identityJournal),
+             Self.companionIdentityFile)
+    }
+
+    /// The companion's journal changed (an interest came up, something it noted): kept at once.
+    func updateIdentityJournal(_ journal: IdentityJournal) {
+        guard companionIdentity != nil, journal != identityJournal else { return }
+        identityJournal = journal
+        saveCompanionFormation()
+    }
+
+    /// Reflection changed who the companion is: the new identity is kept with its journal.
+    func updateDevelopedIdentity(_ identity: CompanionIdentity, journal: IdentityJournal) {
+        guard companionIdentity != nil, identity != companionIdentity || journal != identityJournal else { return }
+        companionIdentity = identity
+        identityJournal = journal
+        saveCompanionFormation()
+    }
+
+    /// Keeps a newly formed companion with the answers it came from, in place of any before it
+    /// (also one that wouldn't open: keeping a new one is a deliberate choice). The journal stays:
+    /// how the companion developed is history, and goes on from here. When they confirm
+    /// a voice on the voice page, it becomes the companion's linguistic voice in Settings; without
+    /// one, the voice already set stays.
+    func keepCompanionIdentity(_ identity: CompanionIdentity, answers: QuestionnaireAnswers, confirmedVoiceID: String?) {
+        companionIdentity = identity
+        questionnaireAnswers = answers
+        companionIdentityUnreadable = false
+        saveCompanionFormation()
+        if let confirmedVoiceID, let library = LinguisticLibrary.bundled, library.profile(id: confirmedVoiceID) != nil {
+            updateSettings { settings in
+                settings.linguisticProfileID = confirmedVoiceID
+                settings.linguisticLibraryVersion = library.libraryVersion
+            }
+        }
+    }
+
     // MARK: Smith's records in Chronicles
 
     /// Called when memories, letters or summaries change here (to send them to Chronicles).
@@ -392,10 +487,13 @@ final class SmithStore {
         snapshot = nil; journal = []; aboutYou = AboutYouStore(); conversations = []; letters = []
         conversationTombstones = []; letterTombstones = []; reminders = []; settings = SmithSettings()
         memorySummary = MemorySummary.Cache()
+        raisedRecently = RaisedRecently()
+        companionIdentity = nil; questionnaireAnswers = nil; identityJournal = IdentityJournal(); companionIdentityUnreadable = false
         onRemindersChanged?()
         // Last, so the saves the lines above trigger don't put files back
         for fileName in ["chronicles.smith", "journal-vault.smith", "about-you.smith", "conversations.smith", "letters.smith",
-                  "reminders.smith", "settings.smith", "smith-cloud.smith", "memory-summary.smith", LockedDrafts.file] {
+                  "reminders.smith", "settings.smith", "smith-cloud.smith", "memory-summary.smith", LockedDrafts.file,
+                         Self.companionIdentityFile] {
             EncryptedFile.delete(fileName)
         }
         RequestLogStore.erase()

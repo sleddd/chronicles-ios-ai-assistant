@@ -43,6 +43,8 @@ public struct CompanionEngineState: Codable, Sendable, Equatable {
     public var regard: Double
     /// Total drift per trait so far. Stays empty while trait drift is switched off.
     public var traitDrift: [PersonalityAxis: Double]
+    /// How the person seems, from their messages so far (nil before their first is read).
+    public var personMood: PersonMood?
 
     public init(
         mood: Mood,
@@ -52,7 +54,8 @@ public struct CompanionEngineState: Codable, Sendable, Equatable {
         ledger: [LedgerEntry] = [],
         eventCount: Int = 0,
         regard: Double = CompanionEngineState.defaultRegard,
-        traitDrift: [PersonalityAxis: Double] = [:]
+        traitDrift: [PersonalityAxis: Double] = [:],
+        personMood: PersonMood? = nil
     ) {
         self.mood = mood
         self.stress = stress
@@ -62,6 +65,7 @@ public struct CompanionEngineState: Codable, Sendable, Equatable {
         self.eventCount = eventCount
         self.regard = regard
         self.traitDrift = traitDrift
+        self.personMood = personMood
     }
 
     /// Fills gaps in state saved by older versions, as Oread's normalizeEngineState does.
@@ -75,7 +79,8 @@ public struct CompanionEngineState: Codable, Sendable, Equatable {
             ledger: try container.decodeIfPresent([LedgerEntry].self, forKey: .ledger) ?? [],
             eventCount: try container.decodeIfPresent(Int.self, forKey: .eventCount) ?? 0,
             regard: try container.decodeIfPresent(Double.self, forKey: .regard) ?? Self.defaultRegard,
-            traitDrift: try container.decodeIfPresent([PersonalityAxis: Double].self, forKey: .traitDrift) ?? [:]
+            traitDrift: try container.decodeIfPresent([PersonalityAxis: Double].self, forKey: .traitDrift) ?? [:],
+            personMood: try container.decodeIfPresent(PersonMood.self, forKey: .personMood)
         )
     }
 

@@ -82,7 +82,8 @@ enum ChroniclesWriteRequest {
     }
 
     private static func requests(in message: String) -> [String] {
-        let command = #"^(?:smith )?(?:(?:can|could|would|will) you |i d like you to |i want you to )?(?:please )?(?:log|record|add|save|update|mark|set|move|rate|put) "#
+        // A greeting and the companion's name may come first ("hey Sam, record…"): any name, not a fixed one
+        let command = #"^(?:(?:hey|hi|ok|okay|so|and|also|now) )?(?:[a-z]+ )?(?:(?:can|could|would|will) you |i d like you to |i want you to )?(?:please )?(?:log|record|add|save|update|mark|set|move|rate|put) "#
         var result: [String] = []
         message.enumerateSubstrings(in: message.startIndex..., options: .bySentences) { sentence, _, _, _ in
             guard let sentence else { return }
@@ -193,15 +194,20 @@ public actor MealLogReceipts {
 public struct LogMealTool: LocalTool {
     let context: ChroniclesActionContext
     let userMessage: String
-    public init(_ context: ChroniclesActionContext, userMessage: String) {
+    /// Their earlier messages in this conversation, newest first: a meal named in any of them may
+    /// be logged when they ask ("log it", "yes", "try again").
+    let earlierMessages: [String]
+    public init(_ context: ChroniclesActionContext, userMessage: String, earlierMessages: [String] = []) {
         self.context = context
         self.userMessage = userMessage
+        self.earlierMessages = earlierMessages
     }
     public var changesData: Bool { true }
     public var name: String { "log_meal" }
     public var description: String {
         "Logs something they ate or drank in Chronicles (Meals), saved at once, with an Undo chip on screen for 2 minutes. "
-            + "Use a sentence from their latest message that confirms they ate or drank it or directly asks you to log it. "
+            + "Use a sentence from their latest message that confirms they ate or drank it or directly asks you to log it; "
+            + "set explicit true when they asked you to log it or said yes to your offer. "
             + "Copy the name of an actual food or drink verbatim. Comments like eating enough, eating well, or just right name no food. "
             + "For a second serving of the same item in the same meal, use its distinct time if they gave one. Nutrients are estimated."
     }
@@ -213,6 +219,7 @@ public struct LogMealTool: LocalTool {
             "day": ["type": "string", "description": "YYYY-MM-DD when it wasn't today (\"last night\"). Default today."],
             "time": ["type": "string", "description": "HH:MM, if they said when. Default now."],
             "ingredients": ["type": "string"],
+            "explicit": explicitProperty,
         ], "required": ["description", "source"], "additionalProperties": false]
     }
     static let mealTypes = ["breakfast", "lunch", "dinner", "snack", "supplement"]
@@ -229,8 +236,14 @@ public struct LogMealTool: LocalTool {
         }
         let itemWords = ChroniclesWriteRequest.words(item)
         let source = input["source"]?.string ?? ""
-        guard Self.confirmsMeal(itemWords, source: source, in: userMessage) else {
-            return "Not logged. No specific food or drink was confirmed. Continue the conversation without asking for a log."
+        // Logged when the food is one they named in this conversation (now or earlier, loosely: a typo
+        // fixed or a rewording still counts): nothing is logged that they never mentioned, and Undo
+        // stays on screen for two minutes
+        let askedNow = Self.asksToLog(userMessage)
+        let named = ([userMessage] + earlierMessages).contains { message in Self.namesMeal(itemWords, in: message) }
+        guard Self.confirmsMeal(itemWords, source: source, in: userMessage) || (askedNow && named) else {
+            if !askedNow { return "Not logged. They haven't asked for it to be logged; offer, and log it when they say yes." }
+            return "Not logged: \"\(item)\" isn't a food they named in this conversation. Use the food's name in their own words."
         }
         guard let topic = await context.topicID(["Meals"]) else { return "There's no Meals topic in their Chronicles yet." }
         if await context.isKeptFromAI(topic: topic) { return "They keep Meals from AI, so you can't log it. They can add it in Chronicles." }
@@ -270,6 +283,28 @@ public struct LogMealTool: LocalTool {
         "well", "yes", "yesterday",
     ]
 
+    /// Their latest message asks for it to be logged, or agrees: a request word anywhere, a yes,
+    /// "try again", "do it", "go ahead".
+    static func asksToLog(_ message: String) -> Bool {
+        GoAhead.isYes(message)
+            || message.range(of: #"\b(log|logged|record|save|add|track|note it|write it down|try again|do it|go ahead|put it in)\b"#,
+                             options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    /// The meal is named in their message (with a real food word, not only "lunch" or "something"),
+    /// and the message doesn't say they didn't have it.
+    static func namesMeal(_ item: String, in message: String) -> Bool {
+        let messageWords = ChroniclesWriteRequest.words(message)
+        // Its food words, most of them in what they said, in any order: a typo fixed ("breakddown")
+        // or a rewording ("burger and tots") still counts; a food they never mentioned doesn't
+        let foodWords = item.split(separator: " ").filter { word in word.contains(where: \.isLetter) && !vagueMealWords.contains(word) && word != "with" }
+        let said = Set(messageWords.split(separator: " "))
+        let matched = foodWords.filter { word in said.contains(word) || said.contains(word + "s") || (word.hasSuffix("s") && said.contains(word.dropLast())) }
+        guard !foodWords.isEmpty, matched.count * 2 >= foodWords.count else { return false }
+        let notHad = #"\b(?:didn t|did not|haven t|have not|never|skipped|not going to|won t)\b"#
+        return messageWords.range(of: notHad, options: .regularExpression) == nil
+    }
+
     /// Match a full sentence from the user so the model cannot quote around a qualifier.
     private static func confirmsMeal(_ item: String, source: String, in message: String) -> Bool {
         let sourceWords = ChroniclesWriteRequest.words(source)
@@ -284,7 +319,7 @@ public struct LogMealTool: LocalTool {
         }
         guard matched else { return false }
 
-        let request = #"^(?:smith )?(?:(?:can|could|would) you )?(?:please )?(?:log|record|add) "#
+        let request = #"^(?:(?:hey|hi|ok|okay|so|and|also|now) )?(?:[a-z]+ )?(?:(?:can|could|would|will) you |i d like you to |i want you to )?(?:please )?(?:log|record|add|save) "#
         let rest = sourceWords.replacingOccurrences(of: request, with: "", options: .regularExpression)
         let uncertain = #"\b(?:if|might|maybe|may|perhaps|not|never|haven t|hasn t|hadn t|didn t|wasn t|would|could|should|consider(?:ing|ed)?|thinking|plan(?:ning|ned)?|want(?:ed)?|going to|will|i ll|tomorrow)\b"#
         guard rest.range(of: uncertain, options: .regularExpression) == nil else { return false }
@@ -893,8 +928,8 @@ public struct MarkBillPaidTool: LocalTool {
 }
 
 public enum ChroniclesActionTools {
-    public static func all(_ context: ChroniclesActionContext, userMessage: String) -> [LocalTool] {
-        [LogMealTool(context, userMessage: userMessage), LogDoseTool(context), CheckHabitTool(context), SaveNoteTool(context), AddTaskTool(context), AddMediaTool(context, userMessage: userMessage), SetTaskStatusTool(context),
+    public static func all(_ context: ChroniclesActionContext, userMessage: String, earlierMessages: [String] = []) -> [LocalTool] {
+        [LogMealTool(context, userMessage: userMessage, earlierMessages: earlierMessages), LogDoseTool(context), CheckHabitTool(context), SaveNoteTool(context), AddTaskTool(context), AddMediaTool(context, userMessage: userMessage), SetTaskStatusTool(context),
          EditTaskTool(context), TaskBlockersTool(context), DeleteTaskTool(context), EditPrioritiesTool(context), EditEventTool(context), TagEntryTool(context),
          MarkBillPaidTool(context), UpdateWellnessTool(context, userMessage: userMessage), ApplyPlanTool(context), UndoChangeTool(context),
          UpdateMediaTool(context, userMessage: userMessage), AddRecipeTool(context), UpdateRecipeTool(context), AddToShoppingListTool(context)]
@@ -934,3 +969,30 @@ public struct UndoChangeTool: LocalTool {
         return await context.undoChange(change.id)
     }
 }
+
+/// Adds a win to today's Wins list in Chronicles (starting it when there isn't one). Only with
+/// their go-ahead: they asked, or said yes when the companion offered.
+public struct AddWinTool: LocalTool {
+    /// Adds the win; returns what happened, in words for the model.
+    let add: @Sendable (String) async -> String
+    public init(add: @escaping @Sendable (String) async -> String) { self.add = add }
+    public var changesData: Bool { true }
+    public var name: String { "add_win" }
+    public var description: String {
+        "Adds a win (something they got done or are glad about) to today's Wins list in Chronicles. Only when they asked or said yes."
+    }
+    public var inputSchema: JSONValue {
+        ["type": "object", "properties": [
+            "text": ["type": "string", "description": "The win, short, in their words."],
+            "explicit": explicitProperty,
+        ], "required": ["text", "explicit"], "additionalProperties": false]
+    }
+    public static let maxLength = 200
+    public func run(_ input: JSONValue) async throws -> String {
+        let text = (input["text"]?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return "No win given." }
+        guard input["explicit"]?.bool == true else { return askFirst("add \"\(text)\" to today's wins") }
+        return await add(String(text.prefix(Self.maxLength)))
+    }
+}
+

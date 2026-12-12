@@ -59,7 +59,9 @@ nonisolated final class DebouncedSaver: @unchecked Sendable {
     static let delay: DispatchTimeInterval = .milliseconds(800)
 
     private let file: String
-    private let queue = DispatchQueue(label: "smith.request-log.save", qos: .utility)
+    /// User-initiated, not lower: `flush` and `discard` wait on it from the main thread, and the
+    /// main thread waiting on lower-priority work is a hang risk.
+    private let queue = DispatchQueue(label: "smith.request-log.save", qos: .userInitiated)
     private let lock = NSLock()
     private var pending: [LoggedExchange]?
     private var scheduled = false

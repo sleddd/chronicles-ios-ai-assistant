@@ -1,4 +1,5 @@
 import SwiftUI
+import SmithCore
 
 /// The five places along the bottom of the app.
 enum AppTab: String, CaseIterable, Hashable {
@@ -23,6 +24,8 @@ enum Route: Hashable {
     case goals, reminders, aboutMe
     case context
     case aiMemory(AIMemoryTab)
+    /// The memories behind one part of the memory summary, to review, change or delete.
+    case memorySection(MemorySummary.Section)
     case models
     case intelligence
     case settings
@@ -31,6 +34,8 @@ enum Route: Hashable {
     case letters
     case letterRules
     case conversationStyle
+    /// How the companion looks: its avatar.
+    case looks
     /// Settings' four places, and the pages split out of what was Integrations.
     case settingsSam, settingsAI, settingsApp, settingsChronicles
     case voice, weatherAndDevices

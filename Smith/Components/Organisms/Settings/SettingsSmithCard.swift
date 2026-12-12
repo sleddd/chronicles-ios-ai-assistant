@@ -43,6 +43,8 @@ struct SettingsSmithCard: View {
             PromptViewer(title: "See the full chat prompt") { app.brain.chatSystemText() }
         }
 
+        SettingsCompanionCard()
+
         SettingsVoiceStyleCard()
 
         GlassCard(title: "Words \(settings.name) never uses") {

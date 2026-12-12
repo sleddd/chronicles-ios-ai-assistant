@@ -21,8 +21,13 @@ public struct SmithContext: Sendable {
     public var expressiveVoice: Bool = false
     /// Memory is on: the foundational memory section follows the identity line.
     public var memoryEnabled: Bool = false
-    /// Sam's personality, the conversation engine's input.
-    public var personality: CompanionPersonality = .default
+    /// Sam's hand-set personality dials: the engine's input when no companion has been formed.
+    public var handSetPersonality: CompanionPersonality = .default
+    /// The companion formed from the questionnaire, if one is kept: its personality drives the
+    /// engine, and who it is (interests, tastes, values, pursuits) goes into the instructions.
+    public var companionIdentity: CompanionIdentity?
+    /// Sam's personality, the conversation engine's input: the formed companion's, or the hand-set dials.
+    public var personality: CompanionPersonality { companionIdentity?.personality ?? handSetPersonality }
     /// The selected linguistic voice (an id in the linguistic personality library), or nil for none.
     public var linguisticProfileID: String?
 
@@ -47,12 +52,17 @@ public struct SmithContext: Sendable {
         stableBlocks(spoken: spoken) + [SystemBlock(dayText())]
     }
 
-    /// The identity line, then memory's purpose (when memory is on), then, for replies read aloud,
-    /// what the voice can do. ConversationPromptSnapshot reuses these instructions until their
+    /// The identity line, then who the formed companion is (when there is one), the linguistic voice,
+    /// memory's purpose (when memory is on), and, for replies read aloud, what the voice can do. ConversationPromptSnapshot reuses these instructions until their
     /// inputs change. The clock and current facts travel in the message history.
     public func stableBlocks(spoken: Bool) -> [SystemBlock] {
         let whoIsWho = SystemBlock(CompanionSystemPrompt.text(engine: engine, personality: personality, personName: Self.userName(snapshot)))
         var sections: [String] = []
+        // Who the formed companion is: its interests, tastes, values and pursuits
+        if let companionIdentity {
+            sections.append(IdentityContext.stableText(identity: companionIdentity, companionName: CompanionName.resolved(name),
+                                                       personName: Self.userName(snapshot)))
+        }
         // How replies are put into words: the selected voice only, with its examples
         if let library = LinguisticLibrary.bundled, let profile = library.profile(id: linguisticProfileID) {
             sections.append(LinguisticPrompt.text(library: library, profile: profile, spoken: spoken))
@@ -65,7 +75,8 @@ public struct SmithContext: Sendable {
 
     /// The system prompt for one request: who is who, then the current moment (the time, the
     /// reaction, the expression, memory; rebuilt with every message, so it is always the one
-    /// there is), then the rest of the instructions (the voice, memory's purpose, voice lines).
+    /// there is), then the rest of the instructions (who the companion is, the voice, memory's
+    /// purpose, voice lines).
     public static func withMoment(_ stableBlocks: [SystemBlock], moment: String) -> [SystemBlock] {
         guard let whoIsWho = stableBlocks.first else { return [SystemBlock(moment)] }
         return [whoIsWho, SystemBlock(moment)] + stableBlocks.dropFirst()

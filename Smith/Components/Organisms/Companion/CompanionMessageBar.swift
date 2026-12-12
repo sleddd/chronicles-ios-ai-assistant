@@ -3,6 +3,8 @@ import SmithCore
 
 /// The message box that sits just above the tab bar on every screen, so the companion is always
 /// in reach: type to them, or tap the waveform to talk. Only when there is an AI to talk to.
+/// While a conversation is going, its latest reply shows in a bubble over the top of the screen
+/// (`ConversationPeek`), so they can talk while working on the screen they're on.
 struct CompanionMessageBar: View {
     @Environment(AppModel.self) private var app
     @State private var pageWidth: CGFloat = 0

@@ -21,26 +21,23 @@ struct ContextScreen: View {
         }
     }
 
-    /// The memories about what is under way, as written in the memory summary.
+    /// The memories about what is under way, as written in the memory summary: each opens to
+    /// change or delete.
     @ViewBuilder private var threads: some View {
         let sections = MemorySummary.inputs(app.store.aboutYou)
         let underway = (sections[.endeavors] ?? []) + (sections[.circumstances] ?? [])
-        if underway.isEmpty {
-            SurfaceCard { SmithText("Nothing under way yet. Threads appear as you talk about what you are working on.", .detail) }
-        } else {
-            RowGroup {
-                ForEach(underway) { memory in ListRow(icon: "clock", title: memory.text, accessory: .none) }
-            }
-        }
+        MemoryList(memories: underway, icon: "clock",
+                   emptyText: "Nothing under way yet. Threads appear as you talk about what you are working on.")
     }
 
-    /// How the memory is made up: how many memories of each kind.
+    /// How the memory is made up: how many memories of each kind, each kind opening to its memories.
     @ViewBuilder private var insights: some View {
         let sections = MemorySummary.inputs(app.store.aboutYou)
         let companion = CompanionName.resolved(app.store.settings.name)
         RowGroup {
             ForEach(MemorySummary.Section.allCases, id: \.self) { section in
-                ListRow(icon: "circle.hexagongrid", title: section.title(name: companion), accessory: .count(sections[section]?.count ?? 0))
+                LinkRow(.memorySection(section), icon: "circle.hexagongrid", title: section.title(name: companion),
+                        accessory: .count(sections[section]?.count ?? 0))
             }
         }
     }

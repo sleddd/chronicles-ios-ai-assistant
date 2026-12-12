@@ -74,15 +74,21 @@ struct DashboardScreen: View {
 
     /// The picture behind the greeting, and how far down the greeting starts (clear of the status bar).
     static let heroHeight: CGFloat = 150
-    /// From these page widths on, Home's widgets go in two columns (an iPad held upright, a
-    /// window that wide) and three (an iPad on its side).
-    static let twoColumnWidth: CGFloat = 700
-    static let threeColumnWidth: CGFloat = 1100
+    /// Home's columns by the page's width, the same on the Mac and the iPad: one column below
+    /// 1100 points (a window narrower than that, every iPad held upright, which is at most 1032
+    /// wide), two from 1100 (an 11-inch iPad on its side, 1180), three from 1300 (a 13-inch iPad
+    /// on its side, 1376, or a wide window).
+    static let twoColumnWidth: CGFloat = 1100
+    static let threeColumnWidth: CGFloat = 1300
+    /// From this width on, the header sits in from the edge as the panels do.
+    static let wideMarginWidth: CGFloat = 700
 
-    private var columnCount: Int { pageWidth >= Self.threeColumnWidth ? 3 : pageWidth >= Self.twoColumnWidth ? 2 : 1 }
+    private var columnCount: Int {
+        pageWidth >= Self.threeColumnWidth ? 3 : pageWidth >= Self.twoColumnWidth ? 2 : 1
+    }
 
-    /// An iPad or a wide window: two columns and wider margins.
-    private var isWide: Bool { pageWidth >= Self.twoColumnWidth }
+    /// An iPad or a wide window: wider margins.
+    private var isWide: Bool { pageWidth >= Self.wideMarginWidth }
     /// Room at the sides of the page: wider on an iPad.
     private var pageMargin: CGFloat { Theme.pageMargin(forWidth: pageWidth) }
     /// The greeting and orb sit further in than the cards: in line with what's inside them on an

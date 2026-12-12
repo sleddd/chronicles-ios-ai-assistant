@@ -26,6 +26,10 @@ final class AppModel {
     var pageDrafts = PageDrafts()
     var pendingOlderImport: URL?
     var showChat = false
+    /// The reply bubble over the screen, tucked away by its ×, and the reply it was tucked away on:
+    /// the next reply brings it back.
+    var peekHidden = false
+    var peekHiddenReplyID: UUID?
     /// The tab showing along the bottom bar.
     var tab: AppTab = .home
     /// The screens opened on top of the current tab's own (one stack: only one tab shows at a time).
@@ -47,20 +51,25 @@ final class AppModel {
     var entryDraft = EntryDraft()
     /// There is an AI to talk to. Without one Home is a greeting and the day, with no Sam and no message bar.
     var hasAI: Bool { APIKeys.ready(store.settings) }
-    /// The first-run voice choice is still to be asked: there is an AI to speak, no voice is
-    /// chosen, it hasn't been answered or skipped, and the voice library can be read.
-    var needsVoiceStyleOnboarding: Bool {
-        let settings = store.settings
-        return hasAI && settings.linguisticProfileID == nil && !settings.voiceStyleOnboardingDone && LinguisticLibrary.bundled != nil
+    /// The first-run companion questionnaire is still to be offered: there is an AI to talk to, it
+    /// hasn't been answered or skipped, and no companion is saved (nor one that won't open). People
+    /// who chose a voice before the questionnaire existed are offered it once too; their voice stays
+    /// unless they choose another on the voice page that follows it.
+    var needsCompanionQuestionnaire: Bool {
+        hasAI && !store.settings.companionQuestionnaireDone
+            && store.companionIdentity == nil && !store.companionIdentityUnreadable
     }
-    /// Answers the first-run voice choice: the chosen voice (nil when skipped, which saves no
-    /// voice), and that it was asked, so it isn't asked again on any device.
-    func finishVoiceStyleOnboarding(choosing profileID: String?) {
+
+    /// Finishes the questionnaire sheet, first run or from Settings. A kept companion is saved with
+    /// its answers (and the voice confirmed on the voice page, if one was); leaving keeps everything
+    /// as it was. Either way the first-run questionnaire and voice choice count as answered, on
+    /// every device, so neither is asked again on its own.
+    func finishCompanionFormation(_ outcome: CompanionFormationSheet.Outcome) {
+        if case .kept(let answers, let identity, let confirmedVoiceID) = outcome {
+            store.keepCompanionIdentity(identity, answers: answers, confirmedVoiceID: confirmedVoiceID)
+        }
         store.updateSettings { settings in
-            if let profileID, let library = LinguisticLibrary.bundled {
-                settings.linguisticProfileID = profileID
-                settings.linguisticLibraryVersion = library.libraryVersion
-            }
+            settings.companionQuestionnaireDone = true
             settings.voiceStyleOnboardingDone = true
         }
     }
@@ -90,7 +99,11 @@ final class AppModel {
         chronicles.onLock = { [unowned self] in self.lockedOut() }
         // The half-written drafts are sealed in the vault while its key is still here, and come back at unlock
         store.onBeforeVaultCloses = { [unowned self] in self.sealDraftsForLock() }
-        store.onVaultOpened = { [unowned self] in self.restoreDraftsAfterUnlock() }
+        store.onVaultOpened = { [unowned self] in
+            self.restoreDraftsAfterUnlock()
+            // How the companion has developed since it was last open (quietly: Settings shows it)
+            self.brain.reflectOnIdentity()
+        }
         chronicles.onAIChoiceChanged = { [unowned self] in self.brain.refreshHeadline() }
         ReminderNotifier.shared.start()
         // Not while locked, when the list is out of memory and the notifications already set
@@ -386,7 +399,8 @@ final class AppModel {
             showChat = false
             return
         }
-        showChat = true
+        // Wherever they are: the conversation goes on in view (the peek above the message bar) and
+        // opens in full only when they open it
         await brain.send(spoken, spoken: true)
         // The microphone doesn't open again by itself after his reply: it waits for the
         // mic button or the orb, so it is on only when they choose. Started with the wake word:
@@ -405,7 +419,6 @@ final class AppModel {
     func typed(_ text: String) {
         guard chronicles.isUnlocked else { return }
         handsFree = false
-        showChat = true
         Task { await brain.send(text, spoken: false) }
     }
 
@@ -448,6 +461,11 @@ final class AppModel {
     }
 
     var isBusy: Bool { voice.state != .idle || brain.isThinking }
+
+    /// Back to the screen they were on, the conversation still going (Done ends it).
+    func leaveConversationOpen() {
+        showChat = false
+    }
 
     func endConversation() {
         voice.stopSpeaking()
@@ -518,7 +536,6 @@ extension AppModel {
     /// Wake word with the request in the same breath: "Hey Smith, what's on today?"
     func typedSpoken(_ text: String) {
         guard chronicles.isUnlocked else { return }
-        showChat = true
         Task {
             await brain.send(text, spoken: true)
             listenForReplyIfHandsFree()

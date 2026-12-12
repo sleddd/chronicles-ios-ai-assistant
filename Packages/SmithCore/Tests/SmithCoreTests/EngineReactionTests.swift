@@ -16,7 +16,7 @@ import Foundation
         let reaction = ReactionCompiler.reaction(engine: engine, personality: .sam, state: engine.initialState(for: .sam))
         #expect(reaction.warmth == .warm && reaction.energy == .steady && reaction.playfulness == .light)
         #expect(reaction.shownIntensity == 0)
-        #expect(ReactionCompiler.text(reaction, companionName: "Sam") == "Sam feels \(reaction.feeling), though little of it shows.")
+        #expect(ReactionCompiler.text(reaction, companionName: "Sam") == "Sam feels \(reaction.feeling), though little of it shows. Sam's energy right now is steady.")
     }
 
     @Test func aDisagreementLeavesWarmthAndAsksNothingOfTheReply() {
@@ -118,7 +118,6 @@ import Foundation
         #expect(note.hasSuffix("""
             Expression:
             Humor: light, if it comes naturally.
-            Energy: steady.
             Warmth: warm.
             How much feeling shows: a little.
             """))
@@ -138,5 +137,76 @@ import Foundation
         for voice in ["theatrical", "familiar_expressive", "wry"] {
             #expect(context(voice: voice).momentNote(state: state, previousMessageAt: nil).contains("Humor: not in play."), "\(voice)")
         }
+    }
+}
+
+/// Empathy: when the message is about them, Sam feels for them or shares in it, by name.
+@Suite struct EngineEmpathyReactionTests {
+    let engine = CompanionEngine(companionName: "Sam")
+
+    func reactionText(after message: String, _ reading: EmotionReading) -> String {
+        let state = engine.personMessage(text: message, reading: reading, personality: .sam,
+                                         state: engine.initialState(for: .sam), at: engineTestDate).state
+        return ReactionCompiler.text(ReactionCompiler.reaction(engine: engine, personality: .sam, state: state),
+                                     companionName: "Sam", personName: "Alex")
+    }
+
+    @Test func aHardDayIsFeltForByName() {
+        let text = reactionText(after: "Three hours on one bug and it was a missing variable.", EmotionReading([.annoyance: 0.8, .disappointment: 0.4]))
+        #expect(text.contains(", and feels for Alex, who sounds frustrated"))
+    }
+
+    @Test func goodNewsIsSharedIn() {
+        let text = reactionText(after: "I got the job!", EmotionReading([.excitement: 0.85, .joy: 0.6]))
+        #expect(text.contains(", and shares in Alex's excitement"))
+    }
+
+    @Test func somethingAimedAtSamIsNotSharedIn() {
+        let text = reactionText(after: "You got that completely wrong.", EmotionReading([.annoyance: 0.8]))
+        #expect(!text.contains("feels for") && !text.contains("shares in"))
+    }
+
+    @Test func theFallbackReadingHearsGoodAndBad() {
+        #expect(SentimentEmotionReader.reading(of: "This is wonderful, I'm so happy!")[.joy] > 0)
+        #expect(SentimentEmotionReader.reading(of: "This is awful and I hate it.")[.sadness] > 0)
+    }
+}
+
+/// The companion is told how the person seems (feeling, mood, energy) before its own reaction.
+@Suite struct PersonMoodTests {
+    let engine = CompanionEngine(companionName: "Sam")
+
+    @Test func aFrustratedChargedMessageReadsAsSuchInTheGuidanceWithWhatToDo() throws {
+        let state = engine.personMessage(text: "This bug is driving me up the wall.", reading: EmotionReading([.annoyance: 0.7, .anger: 0.3]),
+                                         personality: .sam, state: engine.initialState(for: .sam), at: engineTestDate).state
+        let personMood = try #require(state.personMood)
+        #expect(personMood.guidanceLine(companionName: "Sam", personName: "Alex")
+            == "- How Alex seems, from their words: sounds frustrated; their mood over this conversation has been low, and their energy seems high.")
+        let guidance = try #require(TurnPrep.guidanceText(prep: nil, personMood: personMood, companionName: "Sam", personName: "Alex"))
+        #expect(guidance.hasPrefix("Use in this reply (for you only):\n- How Alex seems"))
+        #expect(guidance.contains("match their energy rather than outpacing it"))
+        #expect(!guidance.contains("Draw on one of these"), "no notes, no directive about them")
+        let note = MomentNote.text(engine: engine, personality: .sam, state: state, personName: "Alex", now: engineTestDate,
+                                   timeZone: TimeZone(identifier: "UTC")!, previousMessageAt: nil)
+        #expect(!note.contains("How Alex seems"), "it lives in the guidance, not the note")
+    }
+
+    @Test func moodCarriesAcrossMessagesWhileTheFeelingIsTheLatest() throws {
+        var state = engine.initialState(for: .sam)
+        #expect(state.personMood == nil)
+        state = engine.personMessage(text: "Long day.", reading: EmotionReading([.sadness: 0.8, .neutral: 0.2]),
+                                     personality: .sam, state: state, at: engineTestDate).state
+        state = engine.personMessage(text: "Ha, that's funny.", reading: EmotionReading([.amusement: 0.4, .neutral: 0.6]),
+                                     personality: .sam, state: state, at: engineTestDate).state
+        let personMood = try #require(state.personMood)
+        #expect(personMood.latestFeeling == .amusement)
+        #expect(personMood.pleasure < PersonMood.moodThreshold, "one light line doesn't undo a sad start")
+        #expect(personMood.guidanceLine(companionName: "Sam", personName: "Alex").contains("sounds amused"))
+    }
+
+    @Test func aPlainMessageIsMatterOfFact() throws {
+        let state = engine.personMessage(text: "Move my 3pm to tomorrow.", reading: EmotionReading([.neutral: 0.95]),
+                                         personality: .sam, state: engine.initialState(for: .sam), at: engineTestDate).state
+        #expect(try #require(state.personMood).guidanceLine(companionName: "Sam", personName: nil).contains("sounds matter-of-fact"))
     }
 }

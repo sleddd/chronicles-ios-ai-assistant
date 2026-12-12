@@ -22,11 +22,12 @@ import Testing
         let past = store.remember("I used to dislike jazz", category: .smith, metadata: makeMetadata(state: .superseded))
         let secret = store.remember("A private matter", category: .sensitive)
         let opening = try #require(MemoryDigest.opening(store: store, conversations: []))
-        for shown in [own, style, thread, moment] {
+        // An ordinary memory comes in as an insight; the past and the private never do
+        for shown in [own, style, thread, moment, ordinary] {
             #expect(opening.text.contains(shown.text))
             #expect(opening.noteIDs.contains(shown.id))
         }
-        for left in [ordinary, past, secret] { #expect(!opening.text.contains(left.text)) }
+        for left in [past, secret] { #expect(!opening.text.contains(left.text)) }
         #expect(opening.text.hasPrefix(MemoryDigest.header))
         #expect(MemoryDigest.opening(store: AboutYouStore(), conversations: []) == nil)
     }
@@ -93,4 +94,22 @@ import Testing
         #expect(WrapUp.instructions(name: "Alex").contains("AI companion, Alex"))
         #expect(!WrapUp.instructions(name: "Alex").contains("assistant"))
     }
+
+    @Test func tenOpenThreadsAndTenInsightsTakenInTurnAcrossKinds() throws {
+        var store = AboutYouStore()
+        for number in 1...14 {
+            store.remember("Unfinished thread \(number)", category: .aboutYou, metadata: makeMetadata(kinds: ["prospective"], state: .unresolved))
+        }
+        for number in 1...12 { store.remember("Background fact \(number)", category: .aboutYou) }
+        for number in 1...3 { store.remember("Likes thing \(number)", category: .likes) }
+        let opening = try #require(MemoryDigest.opening(store: store, conversations: [])).text
+        let threads = opening.components(separatedBy: "Unfinished thread ").count - 1
+        #expect(threads == MemoryDigest.openThreadLimit)
+        #expect(opening.contains("Insights about the user:"))
+        let insights = (opening.components(separatedBy: "Background fact ").count - 1) + (opening.components(separatedBy: "Likes thing ").count - 1)
+        #expect(insights == MemoryDigest.insightLimit)
+        // Taken in turn: all three likes make it in beside the many background facts
+        #expect(opening.components(separatedBy: "Likes thing ").count - 1 == 3)
+    }
 }
+

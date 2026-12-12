@@ -18,11 +18,12 @@ struct OrbView: View {
     @Environment(AppModel.self) private var app
     /// Held still, eyes open and looking ahead (as for the app icon), as with less motion.
     var isStill = false
+    /// A look to draw instead of the chosen one (the avatar picker's previews).
+    var avatar: OrbAvatar? = nil
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     private var reduceMotion: Bool { systemReduceMotion || isStill }
 
     private let bodyTeal = Theme.teal
-    private let bodyViolet = Theme.violet
     // The glass orb's look, measured from its design and matched to it point by point: a bubble
     // lit from the top left. Angles go round as SwiftUI turns them: 0 at the right, clockwise,
     // so 0.625 is the top left and 0.25 straight down.
@@ -84,6 +85,9 @@ struct OrbView: View {
         let loud = active ? CGFloat(min(max(app.voice.level, 0), 1)) : 0
         // Still while Smith is off screen, and when the device asks for less motion
         let resting = reduceMotion || !SceneActivity.shared.isVisible
+        // The look: the one passed in, else the one chosen in Settings
+        let look = avatar ?? OrbAvatar.with(id: app.store.settings.orbAvatarID)
+        let feature = look.featureColor
         TimelineView(.animation(minimumInterval: active ? nil : Self.calmInterval, paused: resting)) { timeline in
             let time = reduceMotion ? Self.stillMoment : timeline.date.timeIntervalSinceReferenceDate
             // How far into the face he's making (0: none), and which
@@ -117,7 +121,9 @@ struct OrbView: View {
 
             // A blink every few seconds (two close together now and then)
             let cycle = time.truncatingRemainder(dividingBy: 4.6)
-            let blinking = cycle < 0.13 || (cycle > 0.32 && cycle < 0.43 && Int(time / 4.6) % 3 == 0)
+            // (Arc eyes hold their blink longer: a flat line is easy to miss)
+            let blinkLength = look.face == .contentArcs ? 0.3 : 0.13
+            let blinking = cycle < blinkLength || (cycle > blinkLength + 0.19 && cycle < blinkLength + 0.3 && Int(time / 4.6) % 3 == 0)
             let lid: CGFloat = blinking || face.blinkNow ? 0.12 : 1
             // Now and then while he waits: a smile in his eyes, squeezed into happy arcs for a moment
             let smileCycle = time.truncatingRemainder(dividingBy: 19)
@@ -168,21 +174,35 @@ struct OrbView: View {
             ZStack {
                 // The light round him: coloured by direction, strongest where the light strikes at the
                 // top left, falling off from his rim outward
-                Circle()
-                    .fill(AngularGradient(stops: Self.haloStops, center: .center))
-                    .mask(AngularGradient(stops: Self.haloStrength, center: .center))
-                    .mask(RadialGradient(stops: Self.haloFalloff, center: .center, startRadius: 0, endRadius: size * 0.86))
-                    .frame(width: size * 1.72, height: size * 1.72)
-                    .blur(radius: size * 0.02)
-                    .opacity(min(1, (active ? 1 : 0.94) + glowPulse * 0.5))
-                    .frame(width: size * 1.9, height: size * 1.9)
-                // The line of light under him
-                Ellipse()
-                    .fill(LinearGradient(colors: Self.underlightColors, startPoint: .leading, endPoint: .trailing))
-                    .frame(width: size * 1.05, height: size * 0.09)
-                    .offset(y: size * 0.525)
-                    .blur(radius: size * 0.034)
-                    .opacity(0.6)
+                if look == .standard {
+                    // The light round him: coloured by direction, strongest where the light strikes at the
+                    // top left, falling off from his rim outward
+                    Circle()
+                        .fill(AngularGradient(stops: Self.haloStops, center: .center))
+                        .mask(AngularGradient(stops: Self.haloStrength, center: .center))
+                        .mask(RadialGradient(stops: Self.haloFalloff, center: .center, startRadius: 0, endRadius: size * 0.86))
+                        .frame(width: size * 1.72, height: size * 1.72)
+                        .blur(radius: size * 0.02)
+                        .opacity(min(1, (active ? 1 : 0.94) + glowPulse * 0.5))
+                        .frame(width: size * 1.9, height: size * 1.9)
+                    // The line of light under him
+                    Ellipse()
+                        .fill(LinearGradient(colors: Self.underlightColors, startPoint: .leading, endPoint: .trailing))
+                        .frame(width: size * 1.05, height: size * 0.09)
+                        .offset(y: size * 0.525)
+                        .blur(radius: size * 0.034)
+                        .opacity(0.6)
+                } else {
+                    // The body's light reflected on the floor: its own colors, just under it (the glow
+                    // round the body is part of its picture)
+                    Ellipse()
+                        .fill(LinearGradient(colors: [look.floorColors[0].opacity(0)] + look.floorColors + [look.floorColors[1].opacity(0)],
+                                             startPoint: .leading, endPoint: .trailing))
+                        .frame(width: size * 0.9 * look.frameScale.width, height: size * 0.07)
+                        .offset(y: size * (0.5 * look.frameScale.height + 0.02))
+                        .blur(radius: size * 0.028)
+                        .opacity(0.8)
+                }
 
                 if mode == .listening {
                     // Rings that move with their voice
@@ -194,25 +214,32 @@ struct OrbView: View {
                 }
 
                 ZStack {
-                    // The body: a glass bubble lit from the top left
-                    Circle()
-                        .fill(LinearGradient(stops: Self.bodyStops, startPoint: UnitPoint(x: 0.15, y: 0.15), endPoint: UnitPoint(x: 0.85, y: 0.85)))
-                        // A soft lighter haze in the upper middle
-                        .overlay(Circle().fill(RadialGradient(colors: [Self.hex(0xE0F6FF, 0.5), Self.hex(0xE0F6FF, 0)],
-                                                              center: UnitPoint(x: 0.41, y: 0.37), startRadius: 0, endRadius: size * 0.36)))
-                        // Light caught inside the top-left edge
-                        .overlay(Circle().strokeBorder(AngularGradient(stops: Self.lightInsideStops, center: .center), lineWidth: size * 0.08)
-                            .blur(radius: size * 0.03))
-                        // Light bounced up inside the bottom and bottom-right edge
-                        .overlay(Circle().strokeBorder(AngularGradient(stops: Self.bounceInsideStops, center: .center), lineWidth: size * 0.06)
-                            .blur(radius: size * 0.024))
-                        // A streak of reflection just inside the top left
-                        .overlay(Circle().trim(from: 0.552, to: 0.598).stroke(Color.white.opacity(0.35), style: StrokeStyle(lineWidth: size * 0.011, lineCap: .round))
-                            .padding(size * 0.06).blur(radius: size * 0.006))
-                        // The bright rim
-                        .overlay(Circle().strokeBorder(AngularGradient(stops: Self.rimStops, center: .center), lineWidth: max(1, size * 0.01)))
-                        .clipShape(Circle())
-                        .frame(width: size, height: size)
+                    if look == .standard {
+                        // The body: a glass bubble lit from the top left
+                        Circle()
+                            .fill(LinearGradient(stops: Self.bodyStops, startPoint: UnitPoint(x: 0.15, y: 0.15), endPoint: UnitPoint(x: 0.85, y: 0.85)))
+                            // A soft lighter haze in the upper middle
+                            .overlay(Circle().fill(RadialGradient(colors: [Self.hex(0xE0F6FF, 0.5), Self.hex(0xE0F6FF, 0)],
+                                                                  center: UnitPoint(x: 0.41, y: 0.37), startRadius: 0, endRadius: size * 0.36)))
+                            // Light caught inside the top-left edge
+                            .overlay(Circle().strokeBorder(AngularGradient(stops: Self.lightInsideStops, center: .center), lineWidth: size * 0.08)
+                                .blur(radius: size * 0.03))
+                            // Light bounced up inside the bottom and bottom-right edge
+                            .overlay(Circle().strokeBorder(AngularGradient(stops: Self.bounceInsideStops, center: .center), lineWidth: size * 0.06)
+                                .blur(radius: size * 0.024))
+                            // A streak of reflection just inside the top left
+                            .overlay(Circle().trim(from: 0.552, to: 0.598).stroke(Color.white.opacity(0.35), style: StrokeStyle(lineWidth: size * 0.011, lineCap: .round))
+                                .padding(size * 0.06).blur(radius: size * 0.006))
+                            // The bright rim
+                            .overlay(Circle().strokeBorder(AngularGradient(stops: Self.rimStops, center: .center), lineWidth: max(1, size * 0.01)))
+                            .clipShape(Circle())
+                            .frame(width: size, height: size)
+                    } else {
+                        // The body: the avatar's own picture
+                        OrbArtBody(avatar: look, size: size)
+                            // Thinking: its light brightens and fades slowly
+                            .brightness(glowPulse * 0.6)
+                    }
 
                     // The face, turned with the head: it moves toward the side he looks to, a little
                     // foreshortened, and down or up with a nod
@@ -224,37 +251,28 @@ struct OrbView: View {
                             Ellipse().fill(Self.cheekColors[cheekIndex]).frame(width: size * 0.15, height: size * 0.08).blur(radius: size * 0.022)
                         }
                     }
-                    .opacity(1 + face.cheekGlow + (eyeSmile ? 0.5 : 0))
+                    .opacity(look.face.hasCheeks ? 1 + face.cheekGlow + (eyeSmile ? 0.5 : 0) : 0)
                     .offset(x: glance.width * 0.5, y: size * 0.1 + glance.height * 0.5)
 
-                    // Eyes, each with a small highlight
-                    HStack(spacing: size * 0.2) {
-                        ForEach(0..<2) { eyeIndex in
-                            let winking = face.kind == .wink && eyeIndex == 1 && face.amount > 0.3
-                            let drawnEyeHeight = winking ? size * 0.02 : max(size * 0.02, eyeHeight)
-                            if (face.kind == .laugh && face.amount > 0.4) || eyeSmile {
-                                // Laughing: eyes squeezed into happy arcs
-                                FaceArc(curve: -1).stroke(Theme.ink.opacity(0.88), style: StrokeStyle(lineWidth: max(1, size * 0.03), lineCap: .round))
-                                    .frame(width: eyeWidth * 1.5, height: size * 0.06)
-                            } else {
-                                Capsule().fill(Theme.ink.opacity(0.88))
-                                    .frame(width: eyeWidth, height: drawnEyeHeight)
-                                    .overlay(alignment: .top) {
-                                        if !blinking && !face.blinkNow && !winking {
-                                            Circle().fill(.white.opacity(0.85)).frame(width: eyeWidth * 0.36, height: eyeWidth * 0.36)
-                                                .offset(x: eyeWidth * 0.14, y: eyeHeight * 0.14)
-                                        }
-                                    }
-                            }
-                        }
+                    // Eyes, drawn in the avatar's own way (the laughing arcs, winks and blinks are shared)
+                    OrbEyes(style: look.face, color: feature, size: size, eyeWidth: eyeWidth, eyeHeight: eyeHeight,
+                            laughing: (face.kind == .laugh && face.amount > 0.4) || eyeSmile,
+                            winkingRight: face.kind == .wink && face.amount > 0.3,
+                            closed: blinking || face.blinkNow,
+                            wideOpen: face.kind == .surprised || face.kind == .afraid)
+                        .offset(x: glance.width + tremble, y: -size * 0.06 + glance.height + face.eyeDrop * size)
+
+                    // Brows the avatar always has (arched, or one raised), unless a face brings its own
+                    if face.browSlant == nil, look.face == .bigEyesWithBrows || look.face == .halfLidded {
+                        OrbStandingBrows(style: look.face, color: feature, size: size, eyeWidth: eyeWidth)
+                            .offset(x: glance.width + tremble, y: -size * 0.06 - eyeHeight * 0.5 - size * 0.08 + glance.height)
                     }
-                    .offset(x: glance.width + tremble, y: -size * 0.06 + glance.height + face.eyeDrop * size)
 
                     // Brows: only for a frown, surprise or fear
                     if let slant = face.browSlant {
                         HStack(spacing: size * 0.18) {
                             ForEach(0..<2) { browIndex in
-                                Capsule().fill(Theme.ink.opacity(0.75))
+                                Capsule().fill(feature.opacity(0.85))
                                     .frame(width: eyeWidth * 1.7, height: max(1, size * 0.024))
                                     .rotationEffect(.degrees(browIndex == 0 ? slant : -slant))
                             }
@@ -268,15 +286,15 @@ struct OrbView: View {
                         Group {
                             switch mouth {
                             case .curve(let curve):
-                                FaceArc(curve: curve).stroke(Theme.ink.opacity(0.8), style: StrokeStyle(lineWidth: max(1, size * 0.032), lineCap: .round))
+                                FaceArc(curve: curve).stroke(feature.opacity(0.9), style: StrokeStyle(lineWidth: max(1, size * 0.032), lineCap: .round))
                                     .frame(width: size * 0.2, height: size * 0.07)
                             case .open:
-                                FaceArc(curve: 1, closed: true).fill(Theme.ink.opacity(0.8))
+                                FaceArc(curve: 1, closed: true).fill(feature.opacity(0.9))
                                     .frame(width: size * 0.2, height: size * 0.11)
                             case .round:
-                                Ellipse().fill(Theme.ink.opacity(0.8)).frame(width: size * 0.09, height: size * 0.11)
+                                Ellipse().fill(feature.opacity(0.9)).frame(width: size * 0.09, height: size * 0.11)
                             case .small:
-                                Ellipse().fill(Theme.ink.opacity(0.8)).frame(width: size * 0.1, height: size * 0.045)
+                                Ellipse().fill(feature.opacity(0.9)).frame(width: size * 0.1, height: size * 0.045)
                             }
                         }
                         .opacity(face.amount)
@@ -284,14 +302,15 @@ struct OrbView: View {
                     }
                     if mode == .speaking {
                         let mouthShape = OrbMouth.shape(time: time, now: timeline.date, loud: loud, word: app.voice.word)
-                        Capsule().fill(Theme.ink.opacity(0.8))
+                        Capsule().fill(feature.opacity(0.9))
                             .frame(width: size * mouthShape.width, height: max(size * 0.022, size * mouthShape.height))
                             .offset(y: size * 0.14)
                     }
                     }
                     .rotation3DEffect(.degrees(head.yaw * 0.9), axis: (x: 0, y: 1, z: 0), perspective: 0.6)
                     .rotation3DEffect(.degrees(head.pitch * 0.9), axis: (x: 1, y: 0, z: 0), perspective: 0.6)
-                    .offset(x: CGFloat(head.yaw / 20) * size * 0.11, y: CGFloat(head.pitch / 10) * size * 0.045)
+                    .offset(x: CGFloat(head.yaw / 20) * size * 0.11 + look.faceOffset.width * size,
+                            y: CGFloat(head.pitch / 10) * size * 0.045 + look.faceOffset.height * size)
                 }
                 .rotation3DEffect(.degrees(head.yaw * 0.25), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
                 .scaleEffect(x: stretchX, y: stretchY, anchor: .bottom)

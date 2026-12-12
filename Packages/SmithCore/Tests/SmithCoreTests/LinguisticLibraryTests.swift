@@ -51,7 +51,7 @@ import Foundation
         context.linguisticProfileID = "plainspoken"
         #expect(!withoutVoice.matches(context: context, spoken: false))
         let blocks = context.stableBlocks(spoken: false).map(\.text)
-        #expect(blocks[0] == "You are Sam, an AI companion, talking with the person.")
+        #expect(blocks[0].hasPrefix("You are Sam, an AI companion talking with the person.\n\nSam always takes the conversational lead"))
         #expect(blocks[1].hasPrefix("## Linguistic identity"))
         // An id the library doesn't know applies no voice
         context.linguisticProfileID = "no-such-voice"

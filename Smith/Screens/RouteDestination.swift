@@ -11,6 +11,7 @@ struct RouteDestination: View {
         case .aboutMe: LegacyPage(title: "Memory") { AboutYouView() }
         case .context: ContextScreen()
         case .aiMemory(let tab): AIMemoryScreen(initialTab: tab)
+        case .memorySection(let section): MemorySectionScreen(section: section)
         case .models: ModelsScreen()
         case .intelligence: IntelligenceScreen()
         case .settings: SettingsScreen()
@@ -21,6 +22,7 @@ struct RouteDestination: View {
             LegacyPage(title: "Letter rules") { ScrollView { LetterRulesEditor().frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, Theme.Space.huge) }.scrollIndicators(.hidden) }
         case .conversationStyle:
             LegacyPage(title: "Voice & Display") { ScrollView { SettingsSmithCard().padding(.bottom, Theme.Space.huge) }.scrollIndicators(.hidden) }
+        case .looks: LooksScreen()
         case .settingsSam: SamSettingsScreen()
         case .settingsAI: AISettingsScreen()
         case .settingsApp: AppSettingsScreen()

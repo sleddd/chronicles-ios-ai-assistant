@@ -3,6 +3,13 @@ import SmithCore
 
 // The memory tool's handler: what Smith saves, changes, links and removes in AI Memory.
 extension SmithBrain {
+    /// What the memory tool's search reads, taken on the main thread so the search itself can run
+    /// off it. Nil with memory off (the tool then answers as `memory(_:)` does).
+    func searchableMemories() -> (aboutYou: AboutYouStore, conversations: [ConversationSummary])? {
+        guard store.settings.memoryEnabled else { return nil }
+        return (store.aboutYou, store.conversations)
+    }
+
     /// The memory tool: saves at once and shows "Smith will remember: …" with Edit / Undo.
     func memory(_ action: MemoryTool.Action) -> String {
         let clearing: Bool = { if case .remove = action { true } else { false } }()

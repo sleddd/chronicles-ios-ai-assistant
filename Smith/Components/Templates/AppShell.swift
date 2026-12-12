@@ -36,21 +36,17 @@ struct AppShell: View {
         .sheet(isPresented: $model.showAddTask) { AddTaskSheet().smithSheet().environment(app) }
         .sheet(isPresented: $model.showMore) { MoreMenu().smithSheet().environment(app) }
         .sheet(item: $model.openTask) { openedTask in TaskDetailSheet(taskID: openedTask.id).smithSheet().environment(app) }
-        // Asked once, the first time the app is open with an AI and no voice chosen. Only
-        // Continue or Skip answers it (each saves that it was asked), so it can't be swiped away
-        // unanswered; locking takes the whole shell away, and it's asked again after unlocking.
-        .sheet(isPresented: Binding(get: { showsVoiceStyleOnboarding }, set: { _ in })) {
-            if let library = LinguisticLibrary.bundled {
-                VoiceStyleOnboardingScreen(library: library, companionName: app.store.settings.name) { chosenProfileID in
-                    app.finishVoiceStyleOnboarding(choosing: chosenProfileID)
-                }
-                .interactiveDismissDisabled()
-                #if os(macOS)
-                .frame(minWidth: 560, idealWidth: 680, minHeight: 640, idealHeight: 780)
-                #endif
-                .smithSheet()
-                .environment(app)
+        // Offered once, the first time the app is open with an AI and no companion formed: the
+        // questionnaire, then the voice page with the formed companion's voice chosen. Only Keep
+        // (then Continue or Skip on the voice) or Skip for now answers it (each saves that it was
+        // asked), so it can't be swiped away unanswered; locking takes the whole shell away, and
+        // it's offered again after unlocking.
+        .sheet(isPresented: Binding(get: { showsCompanionQuestionnaire }, set: { _ in })) {
+            CompanionFormationSheet(companionName: app.store.settings.name, leaveTitle: "Skip for now") { outcome in
+                app.finishCompanionFormation(outcome)
             }
+            .smithSheet()
+            .environment(app)
         }
         .fileImporter(isPresented: $isImporting, allowedContentTypes: [.json]) { result in
             if case .success(let url) = result { app.openURL(url) }
@@ -74,9 +70,9 @@ struct AppShell: View {
         .foregroundStyle(Theme.text)
     }
 
-    /// The voice choice shows when it's still to be asked and nothing else is open over the app.
-    private var showsVoiceStyleOnboarding: Bool {
-        app.needsVoiceStyleOnboarding && !app.showEntryEditor && !app.showAddTask && !app.showMore && app.openTask == nil
+    /// The questionnaire shows when it's still to be offered and nothing else is open over the app.
+    private var showsCompanionQuestionnaire: Bool {
+        app.needsCompanionQuestionnaire && !app.showEntryEditor && !app.showAddTask && !app.showMore && app.openTask == nil
     }
 
     @ViewBuilder private var tabScreen: some View {

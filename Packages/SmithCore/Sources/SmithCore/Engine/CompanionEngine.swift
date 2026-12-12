@@ -65,7 +65,9 @@ public struct CompanionEngine: Sendable {
             regard: state.regard,
             carriesHurt: state.hurt != nil
         )
-        let nextState = playEvent(felt, from: .personMessage, personality: personality, state: state, at: date)
+        var nextState = playEvent(felt, from: .personMessage, personality: personality, state: state, at: date)
+        // How they seem, from the same reading: told to the companion before its own reaction
+        nextState.personMood = PersonMood.after(reading, previous: state.personMood, tuning: tuning)
         return (nextState, felt)
     }
 

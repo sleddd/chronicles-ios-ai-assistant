@@ -13,6 +13,8 @@ struct DesignPreview: View {
             panel { formScreen }
             panel { replyFormatting }
             panel { voiceStyleChoice }
+            panel { questionnaireQuestion }
+            panel { questionnaireMeeting }
         }
         .padding(24)
         .background(Color(red: 0.2, green: 0.2, blue: 0.24))
@@ -43,8 +45,30 @@ struct DesignPreview: View {
     /// The first-run voice choice, with the bundled library's own sample replies.
     @ViewBuilder private var voiceStyleChoice: some View {
         if let library = LinguisticLibrary.bundled {
-            VoiceStyleOnboardingScreen(library: library, companionName: "Sam", finish: { _ in }, scrolls: false)
+            VoiceStyleOnboardingScreen(library: library, companionName: "Sam", scrolls: false, finish: { _ in })
         }
+    }
+
+    /// Made-up answers (never the person's) for the questionnaire's panels.
+    static let sampleAnswers = QuestionnaireAnswers(
+        selections: [.enjoyedQualities: ["curiosity", "warmth"], .companionEnergy: ["balanced"],
+                     .conversationalStyles: ["articulate", "playful"], .humor: ["dry", "wordplay"], .voice: ["warm"],
+                     .subjects: ["history", "music", "nature"], .valuedQualities: ["honesty", "curiosity"],
+                     .aesthetics: ["craftsmanship"], .individuality: ["complementary"]],
+        freeText: [.talkForHours: "Old maps"], loves: "A good question", dislikes: "Being rushed")
+
+    /// The questionnaire's first page, with made-up choices.
+    private var questionnaireQuestion: some View {
+        CompanionQuestionnaireScreen(companionName: "Sam", initialAnswers: Self.sampleAnswers, leaveTitle: "Skip for now",
+                                     scrolls: false, keep: { _, _ in }, leave: {})
+    }
+
+    /// The companion formed from the made-up answers, as it is shown before it's kept.
+    private var questionnaireMeeting: some View {
+        CompanionQuestionnaireScreen(companionName: "Sam", initialAnswers: Self.sampleAnswers,
+                                     initialIdentity: IdentityGenerator.generate(profile: CompatibilityScoring.profile(from: Self.sampleAnswers),
+                                                                                 seed: 7, now: Date()),
+                                     leaveTitle: "Skip for now", scrolls: false, keep: { _, _ in }, leave: {})
     }
 
     static let sampleReply = """
@@ -162,6 +186,7 @@ struct DesignPreview: View {
         write(ImageRenderer(content: UnlockPreview()), to: path.replacingOccurrences(of: ".png", with: "-unlock.png"), scale: 2)
         write(ImageRenderer(content: MenuPreview()), to: path.replacingOccurrences(of: ".png", with: "-menu.png"), scale: 2)
         write(ImageRenderer(content: SettingsCardPreview()), to: path.replacingOccurrences(of: ".png", with: "-settings.png"), scale: 2)
+        write(ImageRenderer(content: AvatarsPreview()), to: path.replacingOccurrences(of: ".png", with: "-avatars.png"), scale: 2)
         write(ImageRenderer(content: QuickEntryPreview()), to: path.replacingOccurrences(of: ".png", with: "-entry.png"), scale: 2)
         write(ImageRenderer(content: JournalPreview()), to: path.replacingOccurrences(of: ".png", with: "-journal.png"), scale: 2)
         write(ImageRenderer(content: LettersPreview()), to: path.replacingOccurrences(of: ".png", with: "-letters.png"), scale: 2)
@@ -618,6 +643,30 @@ struct HealthPreview: View {
         .padding(24)
         .frame(width: 1100)
         .background { ScreenBackground() }
+        .environment(AppModel.shared)
+        .environment(\.colorScheme, .dark)
+    }
+}
+#endif
+
+#if DEBUG && os(macOS)
+/// Every avatar, round on top and shaped below, held still: to check the looks against the design.
+private struct AvatarsPreview: View {
+    var body: some View {
+        VStack(spacing: 28) {
+            ForEach(OrbAvatar.Form.allCases, id: \.self) { form in
+                HStack(spacing: 28) {
+                    ForEach(OrbAvatar.all.filter { avatar in avatar.form == form }) { avatar in
+                        VStack(spacing: 10) {
+                            OrbView(mode: .idle, size: 110, isStill: true, avatar: avatar).frame(width: 190, height: 190)
+                            Text(verbatim: avatar.character.title).font(Theme.rounded(16)).foregroundStyle(Theme.text)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(30)
+        .background(Color.black)
         .environment(AppModel.shared)
         .environment(\.colorScheme, .dark)
     }

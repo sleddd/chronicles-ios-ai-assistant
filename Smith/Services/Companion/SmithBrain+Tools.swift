@@ -36,13 +36,21 @@ extension SmithBrain {
             CurrentTimeTool(),
             WeatherTool { try await weather.fetchLine() },
             NewsTool(),
-            MemoryTool { [weak self] action in await MainActor.run { self?.memory(action) ?? "Not saved." } },
+            MemoryTool { [weak self] action in
+                // A search matches by meaning with Apple's sentence model: off the main thread
+                if case .search(let query) = action, let memories = await MainActor.run(body: { self?.searchableMemories() }) {
+                    return await Task.detached(priority: .userInitiated) {
+                        MemoryRecall.text(store: memories.aboutYou, conversations: memories.conversations, query)
+                    }.value
+                }
+                return await MainActor.run { self?.memory(action) ?? "Not saved." }
+            },
             // Their journal itself (every entry not hidden from AI in Chronicles), searched on the device
             SearchJournalTool { [weak self] query in await self?.chronicles.searchJournal(query) },
             FindTagsTool { await MainActor.run { store.taggedEntries } },
             ReactTool { [weak self] emoji in await MainActor.run { self?.react(emoji) ?? false } },
             ExpressTool { [weak self] orbExpression in await MainActor.run { self?.express(orbExpression, waitForReply: true) } },
-        ] + (actionContext.map(scheduleTools) ?? [])
+        ] + identityTools() + (actionContext.map(scheduleTools) ?? [])
         let assistant: [LocalTool] = [
             JournalSummaryTool { digest },
             // The briefing is a tool like the rest: its material is fetched when one is asked for
@@ -87,7 +95,9 @@ extension SmithBrain {
         let userMessage = latestMessageText
         return [AddTaskTool(actionContext), SetTaskStatusTool(actionContext), EditTaskTool(actionContext), TaskBlockersTool(actionContext), DeleteTaskTool(actionContext),
                 EditPrioritiesTool(actionContext), EditEventTool(actionContext), ApplyPlanTool(actionContext), UndoChangeTool(actionContext),
-                LogMealTool(actionContext, userMessage: userMessage), UpdateWellnessTool(actionContext, userMessage: userMessage),
+                LogMealTool(actionContext, userMessage: userMessage, earlierMessages: earlierMessageTexts),
+                AddWinTool { [weak self] text in await self?.addWinFromChat(text) ?? "The win couldn't be added just now." },
+                UpdateWellnessTool(actionContext, userMessage: userMessage),
                 AddMediaTool(actionContext, userMessage: userMessage), UpdateMediaTool(actionContext, userMessage: userMessage), SaveNoteTool(actionContext),
                 AddRecipeTool(actionContext), UpdateRecipeTool(actionContext), AddToShoppingListTool(actionContext),
                 // Word for word, copied by the app (never retyped by the model): this conversation, or

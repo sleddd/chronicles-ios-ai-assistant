@@ -93,10 +93,9 @@ public enum ExpressionCompiler {
 public enum EngineExpression {
     public static func text(_ reaction: CompanionReaction) -> String {
         let humor = "Humor: \(humorPhrase(reaction.playfulness))."
-        let energy = "Energy: \(energyWord(reaction.energy))."
         let warmth = "Warmth: \(warmthWord(reaction.warmth))."
         let intensity = "How much feeling shows: \(intensityPhrase(reaction.shownIntensity))."
-        return [EngineTexts.expressionHeading, humor, energy, warmth, intensity].joined(separator: "\n")
+        return [EngineTexts.expressionHeading, humor, warmth, intensity].joined(separator: "\n")
     }
 
     static func humorPhrase(_ playfulness: CompanionReaction.Playfulness) -> String {

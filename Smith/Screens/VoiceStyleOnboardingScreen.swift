@@ -4,7 +4,8 @@ import SmithCore
 /// Asked once, after unlocking: which way of putting things into words feels most natural.
 /// Each voice answers the same few moments, shown as "Voice A", "Voice B"… in the library's
 /// order, never by the library's own names, so the choice rests on how the words read and on
-/// nothing about the person. One voice, or none: Skip leaves the companion's own words.
+/// nothing about the person. One voice, or none: Skip leaves the voice as it was. Shown after the
+/// companion questionnaire, with the formed companion's voice already chosen.
 struct VoiceStyleOnboardingScreen: View {
     let library: LinguisticLibrary
     let companionName: String
@@ -13,9 +14,23 @@ struct VoiceStyleOnboardingScreen: View {
     /// False only for the design preview: its picture renderer can't draw inside a scroll view.
     var scrolls = true
 
+    /// The voice chosen before the page opened (the one formed with the companion), if any.
+    let initialProfileID: String?
+
     @State private var situation: VoiceSampleSituation = .frustration
     /// Kept while moving between moments, so one voice can be followed through all of them.
     @State private var chosenProfileID: String?
+
+    init(library: LinguisticLibrary, companionName: String, initialProfileID: String? = nil, scrolls: Bool = true,
+         finish: @escaping (_ chosenProfileID: String?) -> Void) {
+        self.library = library
+        self.companionName = companionName
+        self.initialProfileID = initialProfileID
+        self.scrolls = scrolls
+        self.finish = finish
+        // Only a voice the library has can start chosen
+        _chosenProfileID = State(initialValue: library.profile(id: initialProfileID)?.id)
+    }
 
     var body: some View {
         ZStack {
@@ -54,6 +69,9 @@ struct VoiceStyleOnboardingScreen: View {
                 .accessibilityAddTraits(.isHeader)
             Caption("Each voice answers the same moment in its own words. \(companionName) thinks and cares the same way in all of them. Choose the one you'd most like to talk with, and try it in the other moments too.",
                     size: 12, color: Theme.dim)
+            if initialProfileID != nil, chosenProfileID != nil {
+                Caption("The voice that suits your answers is already chosen. Keep it, or choose another.", size: 12, color: Theme.soft)
+            }
         }
     }
 

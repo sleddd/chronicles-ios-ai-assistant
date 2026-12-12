@@ -54,7 +54,7 @@ struct MoreMenuList: View {
             }
             section("Settings") {
                 row("Settings", detail: "Everything to set up, in one place", icon: "gearshape") { app.go(to: .more) }
-                row(companion, detail: "Conversation style · Voice · Memory · Letter rules", icon: "sparkles") { app.go(to: .more, route: .settingsSam) }
+                row(companion, detail: "Looks · Conversation style · Voice · Memory · Letter rules", icon: "sparkles") { app.go(to: .more, route: .settingsSam) }
                 row("AI", detail: "Providers · Models · Capabilities", icon: "cpu") { app.go(to: .more, route: .settingsAI) }
                 row("App", detail: "Home · Notifications · Weather · Privacy", icon: "slider.horizontal.3") { app.go(to: .more, route: .settingsApp) }
                 row("Chronicles", detail: "Your account", icon: "book.closed") { app.go(to: .more, route: .settingsChronicles) }

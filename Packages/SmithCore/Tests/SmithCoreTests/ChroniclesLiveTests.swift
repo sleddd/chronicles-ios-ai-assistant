@@ -402,7 +402,7 @@ func seededServer() throws -> FakeChronicles {
         #expect(!server.calls.contains("GET /api/entries/200"))
     }
 
-    func actions(_ server: FakeChronicles, writes: Collector, userMessage: String = "",
+    func actions(_ server: FakeChronicles, writes: Collector, userMessage: String = "", earlierMessages: [String] = [],
                  mealLogs: MealLogReceipts = MealLogReceipts()) async throws -> [LocalTool] {
         let (client, session) = try await unlocked(server)
         let sync = ChroniclesLiveSync(client: client, session: session)
@@ -415,7 +415,7 @@ func seededServer() throws -> FakeChronicles {
         actionContext.medication = { await sync.medication($0) }
         actionContext.hasDoseLink = { await sync.hasDoseLink($0) }
         actionContext.mealLogs = mealLogs
-        return ChroniclesActionTools.all(actionContext, userMessage: userMessage)
+        return ChroniclesActionTools.all(actionContext, userMessage: userMessage, earlierMessages: earlierMessages)
     }
 
     func tool(_ tools: [LocalTool], _ name: String) -> LocalTool { tools.first { $0.name == name }! }
@@ -469,6 +469,25 @@ func seededServer() throws -> FakeChronicles {
                                 "source": .string(laterSource), "time": "10:30"]
         #expect(try await tool(laterTurn, "log_meal").run(later).hasPrefix("Logged oatmeal"))
         #expect(server.created.count == 3)
+    }
+
+    @Test func askingByNameLogsTheMealTheyNamedEvenAfterRetries() async throws {
+        let server = try seededServer()
+        let named = "Sam, please record communication breakddown burger with cajun tots"
+        // Asked outright, by the companion's name, with their typo fixed by the model
+        let first = try await actions(server, writes: Collector(), userMessage: named)
+        #expect(try await tool(first, "log_meal").run(["description": "Communication Breakdown burger with Cajun tots", "source": .string(named)])
+            .hasPrefix("Logged Communication Breakdown burger"))
+        // "Try again" two messages later: the food is found in what they said before
+        let later = try await actions(server, writes: Collector(), userMessage: "Try again please",
+                                      earlierMessages: ["It's the one from the diner", named])
+        #expect(try await tool(later, "log_meal").run(["description": "burger and Cajun tots", "source": "Try again please"])
+            .hasPrefix("Logged burger and Cajun tots"))
+        // Nothing they never named, and nothing they didn't ask for
+        let unnamed = try await actions(server, writes: Collector(), userMessage: "Log it", earlierMessages: [named])
+        #expect(try await tool(unnamed, "log_meal").run(["description": "pad thai", "source": "Log it"]).hasPrefix("Not logged"))
+        let unasked = try await actions(server, writes: Collector(), userMessage: "The burger was great", earlierMessages: [])
+        #expect(try await tool(unasked, "log_meal").run(["description": "burger", "source": "The burger was great"]).hasPrefix("Not logged"))
     }
 
     @Test func vagueEatingReportsAreNotMeals() async throws {

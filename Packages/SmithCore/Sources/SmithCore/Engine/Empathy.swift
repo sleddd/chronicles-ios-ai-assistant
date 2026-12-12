@@ -11,8 +11,9 @@ import Foundation
 // Three things are done to the companion and misheard by an emotion model, which hears the
 // speaker's feelings, not what the words mean to the one on the end of them: being pushed away
 // ("leave me alone" often reads as desire or approval), being struck (a flat description reads
-// as neutral), and an apology (remorse and sadness would land as a loss; to a companion carrying
-// a hurt it is repair). Those are recognised by their words here. Pure.
+// as neutral), and making amends (an apology or "I'm back" is heard as sadness, which would land
+// as being left; to a companion carrying a hurt it is repair, and to one carrying none it is
+// never a wound). Those are recognised by their words here. Pure.
 
 enum EmpathyPhrases {
     static let secondPerson = #"\b(you|your|yours|you're|youre|yourself|u|ur)\b"#
@@ -33,6 +34,11 @@ enum EmpathyPhrases {
 
     /// A blow that is play, didn't happen, or is only talked about or apologised for isn't one.
     static let notARealBlow = #"\b(playful|playfully|gently|lightly|softly|teasing|teasingly|jokingly|mock|pretend|pretends|pretending|almost|nearly|never|not|won't|wont|wouldn't|wouldnt|couldn't|couldnt|didn't|didnt|don't|dont|accidentally|accident|sorry|apologise|apologize|forgive)\b|\bhit (you|me) up\b"#
+
+    /// An apology, or a reassurance that they haven't gone ("I'm back", "I'm not going anywhere").
+    static let makingAmends = #"\b(sorry|apologi[sz]e|apologi[sz]ing|apologies|my bad|forgive me|i didn't mean|i didnt mean|i did not mean|i shouldn't have|i shouldnt have|i should not have|i'm back|im back|i am back|i came back|i didn't leave|i didnt leave|i'm not leaving|im not leaving|i'm not going anywhere|im not going anywhere|i'm still here|im still here)\b"#
+    /// Sympathy for them, not an apology ("sorry to hear that", "sorry you're having a hard time").
+    static let sympathyNotApology = #"\bsorry (to hear|for your|about your|that you|you're|youre|you are)\b"#
 
     static func matches(_ pattern: String, in text: String) -> Bool {
         text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
@@ -74,16 +80,23 @@ public enum EmpathyDetectors {
         return EmpathyPhrases.matches(pattern, in: text)
     }
 
-    /// True when the message is the person's own: a boundary, or their own feelings aimed at
-    /// no one (first person, with no "you" and no companion name).
+    /// True when the message makes amends with the companion: an apology ("I'm sorry I left so
+    /// suddenly", "my bad") or a reassurance that they haven't gone ("I'm back"). Sympathy
+    /// ("sorry to hear that") isn't an apology.
+    public static func makesAmends(_ text: String) -> Bool {
+        EmpathyPhrases.matches(EmpathyPhrases.makingAmends, in: text)
+            && !EmpathyPhrases.matches(EmpathyPhrases.sympathyNotApology, in: text)
+    }
+
+    /// True when the message is the person's own: a boundary, or their own feelings aimed at no
+    /// one (no "you" and no companion name). Oread also asked for "I" or "my", because in a story
+    /// a line could be about another character; one to one, anything not aimed at the companion
+    /// is about their own world ("Three hours on one bug…" needs no "I" to be theirs).
     public static func isAboutThemselves(_ text: String, companionName: String) -> Bool {
         if setsBoundary(text) {
             return true
         }
-        if EmpathyPhrases.matches(EmpathyPhrases.secondPerson, in: text) || names(text, companionName) {
-            return false
-        }
-        return EmpathyPhrases.matches(EmpathyPhrases.firstPerson, in: text)
+        return !EmpathyPhrases.matches(EmpathyPhrases.secondPerson, in: text) && !names(text, companionName)
     }
 
     static func names(_ text: String, _ companionName: String) -> Bool {
@@ -154,11 +167,12 @@ extension EngineTuning {
         return taken
     }
 
-    /// An apology to a companion carrying a hurt: something going right, safe ground again,
-    /// more so the stronger the remorse. It eases the hurt; it doesn't erase it.
+    /// Amends made to a companion carrying a hurt: something going right, safe ground again,
+    /// more so the stronger the remorse. It eases the hurt; it doesn't erase it. Remorse is at
+    /// least what the words themselves carry, whatever the emotion model heard.
     public func appraisalWhenApologisedTo(_ appraisal: Appraisal, empathy feltEmpathy: Double) -> Appraisal {
         let tuning = empathy.apology
-        let remorse = Self.remorse(in: appraisal)
+        let remorse = max(Self.remorse(in: appraisal), tuning.remorseInTheWords)
         var taken = appraisal
         taken.goalImpact = roundedTo(2, remorse * tuning.ease)
         taken.control = max(appraisal.control, 0)
@@ -187,8 +201,18 @@ extension EngineTuning {
         if EmpathyDetectors.pushesAway(messageText) {
             return appraisalWhenPushedAway(appraisal, empathy: feltEmpathy)
         }
-        if carriesHurt && Self.remorse(in: appraisal) >= empathy.apology.minimumRemorse {
+        let makesAmends = EmpathyDetectors.makesAmends(messageText)
+        if carriesHurt && (makesAmends || Self.remorse(in: appraisal) >= empathy.apology.minimumRemorse) {
             return appraisalWhenApologisedTo(appraisal, empathy: feltEmpathy)
+        }
+        // Amends with no hurt to ease: never a wound (the sadness in "sorry" isn't being left)
+        if makesAmends && EngineTuning.woundingMeanings.contains(appraisal.socialMeaning) {
+            var taken = appraisal
+            taken.socialMeaning = .noMeaning
+            taken.goalImpact = max(appraisal.goalImpact, 0)
+            taken.threat = 0
+            taken.empathy = feltEmpathy
+            return taken
         }
         guard EmpathyDetectors.isAboutThemselves(messageText, companionName: companionName) else {
             return appraisal

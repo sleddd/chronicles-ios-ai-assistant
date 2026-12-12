@@ -29,6 +29,8 @@ struct SmithSettings: Codable, Equatable {
     /// Speak replies to typed messages too.
     var speakTypedReplies = true
     var muted = false
+    /// How the companion looks (an OrbAvatar id); nil for the standard orb.
+    var orbAvatarID: String?
     /// The companion's linguistic voice: an id in the linguistic personality library, nil for none.
     /// Separate from its name, memory and spoken voice, so changing one never replaces the others.
     var linguisticProfileID: String?
@@ -36,6 +38,9 @@ struct SmithSettings: Codable, Equatable {
     var linguisticLibraryVersion: String?
     /// The first-run voice choice was answered (a voice chosen, or skipped), so it isn't asked again.
     var voiceStyleOnboardingDone = false
+    /// The first-run companion questionnaire was answered (a companion kept) or skipped, so it
+    /// isn't offered again on its own; it can still be taken from Settings.
+    var companionQuestionnaireDone = false
     /// Seconds of silence before Smith decides you're done talking.
     /// (Kept under a new name so the earlier 3 seconds, and "until I tap", give way to the shorter wait.)
     var sendAfterPause: Double = 2

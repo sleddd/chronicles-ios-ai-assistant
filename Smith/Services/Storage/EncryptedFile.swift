@@ -30,13 +30,15 @@ nonisolated enum EncryptedFile {
     //  - Settings (what the unlock screen needs: the account's email, the server, the
     //    lock timer) are sealed under the device's storage key.
     //  - Everything personal (the day's picture, journal summaries, memories, letters,
-    //    conversation summaries) is sealed under the vault key, which is made from the
+    //    conversation summaries, the companion questionnaire's answers and the companion
+    //    formed from them) is sealed under the vault key, which is made from the
     //    Chronicles master key and exists only while Smith is unlocked. A locked Smith
     //    cannot open these files, and neither can anything else on an unlocked device.
 
     static let personalFiles: Set<String> = ["chronicles.smith", "journal-vault.smith", "about-you.smith",
                                              "conversations.smith", "letters.smith", "smith-cloud.smith",
-                                             "reminders.smith", "memory-summary.smith", "drafts.smith", RequestLogStore.file]
+                                             "reminders.smith", "memory-summary.smith", "drafts.smith", RequestLogStore.file,
+                                             "companion-identity.smith"]
     private static let vaultLock = NSLock()
     nonisolated(unsafe) private static var vault: SymmetricKey?
 
