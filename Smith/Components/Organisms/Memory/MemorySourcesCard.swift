@@ -18,6 +18,8 @@ struct MemorySourcesCard: View {
                       isOn: store.setting(\.referenceChatHistory))
             ToggleRow(title: "Reference Chronicles entries", detail: "Your entries in topics shared with AI, when they fit",
                       isOn: store.setting(\.referenceChroniclesEntries))
+            ToggleRow(title: "Save chats to Chronicles", detail: "Each chat's transcript goes to your Journal when it closes, tagged “saved chat”",
+                      isOn: store.setting(\.saveChatsToChronicles))
         }
         .disabled(!memoryOn)
         ActionRow(icon: "moon.stars", title: app.brain.dreaming ? "Dreaming…" : "Dream now", detail: dreamDetail, accessory: .none) {

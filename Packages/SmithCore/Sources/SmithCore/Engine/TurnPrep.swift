@@ -194,11 +194,45 @@ public struct ReplyGuidance: Sendable {
     /// What was recalled for this message, a line each (`RecallIndex.briefLine`).
     public var recalled: [String]
     public var prep: TurnPrep?
+    /// They spoke earlier today (known even when that conversation has no summary yet).
+    public var spokeToday: Bool
+    /// Their message gives little to go on, so the companion leads: with this one thing, or (nil
+    /// inside) something of its own. nil outside: no lead is asked for.
+    public var lead: Lead?
+
+    public struct Lead: Sendable, Equatable {
+        public var thing: String?
+        public init(thing: String?) { self.thing = thing }
+    }
 
     public init(today: String? = nil, personMood: PersonMood? = nil, keyThings: String? = nil, lastConversation: (when: String, about: String)? = nil,
-                likes: [String] = [], recalled: [String] = [], prep: TurnPrep? = nil) {
+                likes: [String] = [], recalled: [String] = [], prep: TurnPrep? = nil, spokeToday: Bool = false, lead: Lead? = nil) {
         self.today = today; self.personMood = personMood; self.keyThings = keyThings; self.lastConversation = lastConversation
-        self.likes = likes; self.recalled = recalled; self.prep = prep
+        self.likes = likes; self.recalled = recalled; self.prep = prep; self.spokeToday = spokeToday; self.lead = lead
+    }
+
+    /// Whether a message gives little to go on: a few words, and not a question.
+    public static func givesLittle(_ message: String) -> Bool {
+        let words = message.split(whereSeparator: \.isWhitespace).count
+        return words > 0 && words < littleWords && !message.contains("?")
+    }
+    static let littleWords = 10
+
+    /// What the companion could open, best first, from today and their life: what the two of them
+    /// talked about earlier today, then the assessment's topics, then today's wins and what they have
+    /// on. Never an older conversation (it isn't where things stand), and never their priorities or
+    /// tasks (leading with those is sending them back to work).
+    public static func leadCandidates(prep: TurnPrep?, lastConversation: (when: String, about: String)?, overview: DayOverview?) -> [String] {
+        var candidates: [String] = []
+        if let lastConversation, lastConversation.when == MemoryDigest.earlierToday {
+            candidates.append("where the two of you left off earlier today: " + MemoryDigest.endedAtSentence(lastConversation.about, within: 240))
+        }
+        candidates += prep?.topics ?? []
+        if let overview {
+            candidates += overview.wins.reversed().map { win in "their win today, \"\(win.text)\"" }
+            candidates += overview.events.map { event in "what they have on today: \(event.title)" }
+        }
+        return candidates
     }
 
     public func text(companionName: String, personName: String?) -> String {
@@ -210,9 +244,13 @@ public struct ReplyGuidance: Sendable {
         }
         if let keyThings { sections.append(EngineTexts.keyThingsHeading + "\n" + keyThings) }
         if let lastConversation {
+            // An earlier conversation today is carried into this one (not greeted over)
+            let talkedToday = lastConversation.when == MemoryDigest.earlierToday
             sections.append(EngineTexts.lastConversationLine.replacingOccurrences(of: "{when}", with: lastConversation.when)
-                .replacingOccurrences(of: "{about}", with: lastConversation.about))
+                .replacingOccurrences(of: "{about}", with: lastConversation.about) + (talkedToday ? "\n" + EngineTexts.talkedTodayLine : ""))
         }
+        // They spoke earlier today in a conversation not summed up yet: still not a first hello
+        if spokeToday, lastConversation?.when != MemoryDigest.earlierToday { sections.append(EngineTexts.spokeTodayLine) }
         if !likes.isEmpty { sections.append(EngineTexts.likesHeading + "\n" + likes.map { like in "- " + like }.joined(separator: "\n")) }
         if !recalled.isEmpty { sections.append(EngineTexts.recalledHeading + "\n" + recalled.map { line in "- " + line }.joined(separator: "\n")) }
         let topics = prep?.topics ?? []
@@ -223,6 +261,10 @@ public struct ReplyGuidance: Sendable {
         if let couldSave = prep?.couldSave, !couldSave.isEmpty {
             sections.append(EngineTexts.turnPrepCouldSave.replacingOccurrences(of: "{items}", with: couldSave.joined(separator: "; "))
                             + "\n" + EngineTexts.turnPrepSaveDirective)
+        }
+        // Last, so it is the nearest thing to the reply: who leads, and with what
+        if let lead {
+            sections.append(lead.thing.map { thing in EngineTexts.leadLine.replacingOccurrences(of: "{thing}", with: thing) } ?? EngineTexts.leadOwnLine)
         }
         return EngineTexts.filled(sections.joined(separator: "\n\n"), companion: companionName, person: person)
     }

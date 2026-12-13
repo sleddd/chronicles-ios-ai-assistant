@@ -615,7 +615,7 @@ final class SmithBrain {
         engineState = CompanionEngine(companionName: CompanionName.fallback).initialState(for: .default)
         lastPersonMessageAt = nil
         appraisedLineID = nil
-        conversationMemory = nil; conversationMemoryRead = false; conversationLastTalk = nil; conversationLikes = []
+        conversationMemory = nil; conversationMemoryRead = false; conversationLastTalk = nil; conversationLikes = []; conversationSpokeToday = false; leadsOpened = []; chatSavedByAskingAt = nil
         memoryShown = nil; conversationNotes = []
         messageRecall = nil; recallShown = []; turnPrep = nil; turnPrepLineID = nil; turnPrepPreparedFrom = nil; turnPrepChosen = []
         saveOfferedLastTurn = false
@@ -644,6 +644,11 @@ final class SmithBrain {
     /// and what about, and how they like Sam to be.
     @ObservationIgnored private var conversationLastTalk: (when: String, about: String)?
     @ObservationIgnored private var conversationLikes: [String] = []
+    @ObservationIgnored private var conversationSpokeToday = false
+    /// How many lines the chat had when they asked for it to be saved (nil: they haven't).
+    @ObservationIgnored var chatSavedByAskingAt: Int?
+    /// What Sam was given to open in this conversation, so the same thing isn't handed over twice.
+    @ObservationIgnored private var leadsOpened: Set<String> = []
     /// The fewest words in a message for how they seem to go with the reply.
     static let wordsToReadMood = 4
     /// Notes from memory related to their latest message, and that message (a regenerated reply reuses them).
@@ -742,6 +747,7 @@ final class SmithBrain {
         // and why (the conversation engine)
         let momentNote = smithContext.momentNote(state: engineState, previousMessageAt: lastPersonMessageAt)
         lastPersonMessageAt = smithContext.now
+        if turnInstruction == nil, !latestMessageText.isEmpty { store.updateSettings { settings in settings.lastSpokeAt = Date() } }
         let guidance = await turnPrepForReply(preparing, turnInstruction: turnInstruction, inCrisis: inCrisis)
         // Something to offer to save in Chronicles, now or just offered: the tools that save it are at
         // hand for this reply (they still save only on their yes)
@@ -781,11 +787,20 @@ final class SmithBrain {
         // How they seem goes only with a message long enough to read it from: a greeting or a word or
         // two says too little, and a guess about it invites comment on their wording
         let readableMessage = latestMessageText.split(whereSeparator: \.isWhitespace).count >= Self.wordsToReadMood
+        // A message that gives little to go on: Sam leads, with one thing chosen here (not one already
+        // opened in this conversation), or something of its own when there is nothing left to open
+        var lead: ReplyGuidance.Lead?
+        if turnInstruction == nil, !inCrisis, ReplyGuidance.givesLittle(latestMessageText) {
+            let thing = ReplyGuidance.leadCandidates(prep: preparedForReply, lastConversation: conversationLastTalk, overview: smithContext.overview)
+                .first { candidate in !leadsOpened.contains(candidate) }
+            if let thing { leadsOpened.insert(thing) }
+            lead = ReplyGuidance.Lead(thing: thing)
+        }
         let replyGuidance = ReplyGuidance(today: smithContext.today, personMood: readableMessage ? engineState.personMood : nil,
                                           keyThings: inCrisis ? nil : smithContext.overview?.keyThingsText(),
                                           lastConversation: conversationLastTalk, likes: conversationLikes,
                                           recalled: recalled.map { hit in RecallIndex.briefLine(hit.item, today: smithContext.today) },
-                                          prep: preparedForReply)
+                                          prep: preparedForReply, spokeToday: conversationSpokeToday, lead: lead)
         let guidanceText = replyGuidance.text(companionName: CompanionName.resolved(store.settings.name),
                                               personName: SmithContext.userName(store.snapshot))
         let currentMoment = currentMomentBlock(momentNote: momentNote, turnInstruction: turnInstruction, guidance: guidanceText)
@@ -854,6 +869,8 @@ final class SmithBrain {
             markRaised(freshnessShown: smithContext.freshnessNote != nil)
             // Anything new to recall (a memory saved, an entry written): brought up to date in the background
             recall.refresh()
+            // Kept, so a conversation cut off by a quit or a restart is still summed up next time
+            keepConversationUnderWay()
         } catch {
             sink.finish()
             await consumer.value
@@ -882,6 +899,8 @@ final class SmithBrain {
             conversationLastTalk = memoryOn && store.settings.referenceChatHistory
                 ? MemoryDigest.lastConversation(store.conversations, store: store.aboutYou) : nil
             conversationLikes = memoryOn && store.settings.referenceSavedMemories ? MemoryDigest.styleLines(store.aboutYou) : []
+            // They spoke earlier today, whether or not that conversation was summed up
+            conversationSpokeToday = store.settings.lastSpokeAt.map { spoke in Calendar.current.isDateInToday(spoke) } ?? false
             conversationMemoryRead = true
         }
         guard let lineID = lastTurnLineID, !latestMessageText.isEmpty else { return MessageMemory(opening: conversationMemory) }
@@ -1223,9 +1242,13 @@ final class SmithBrain {
     /// A conversation never ends on its own: it stays until Done or Start over,
     /// however long the pause. After 10 quiet minutes its summary is saved (and
     /// kept up to date after later pauses), so nothing is lost if Smith is quit.
+    /// A conversation is summed up once it has been quiet this long (and again as it goes on), so
+    /// a later one the same day has it to carry on from.
+    static let sumUpAfterIdle: TimeInterval = 120
+
     private func scheduleCheckpoint() {
         idleTimer?.invalidate()
-        idleTimer = Timer.scheduledTimer(withTimeInterval: 600, repeats: false) { [weak self] _ in
+        idleTimer = Timer.scheduledTimer(withTimeInterval: Self.sumUpAfterIdle, repeats: false) { [weak self] _ in
             Task { @MainActor in
                 guard let self, !self.isThinking, self.messages.contains(where: { message in message["role"]?.string == "assistant" }) else { return }
                 await self.wrapUp(self.messages)
@@ -1251,10 +1274,15 @@ final class SmithBrain {
         let transcript = messages
         let began = conversationBegan
         let notes = conversationNotes
+        // What was said, word for word, for Chronicles (unless they just had it saved by asking)
+        let spoken = chatAlreadySavedByAsking ? nil : chatTranscript
         clearChat()
         let checkpoint = summaryID
         summaryID = nil
+        forgetConversationUnderWay()
         guard transcript.contains(where: { message in message["role"]?.string == "assistant" }) else { return }
+        // The chat closes: its transcript is saved to Chronicles, then it is summed up
+        if let spoken { await saveClosedChat(spoken) }
         await wrapUp(transcript, replacing: checkpoint, startedAt: began, notes: notes)
     }
 

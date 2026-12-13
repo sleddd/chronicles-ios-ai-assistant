@@ -141,8 +141,11 @@ public enum MemoryDigest {
     static func lastTalked(_ summaries: [ConversationSummary], now: Date, timeZone: TimeZone) -> String? {
         guard let last = newestSummary(summaries) else { return nil }
         let when = Day.ago(last.day, today: Day.key(for: now, in: timeZone))
-        return when == "today" ? "earlier today" : when
+        return when == "today" ? earlierToday : when
     }
+
+    /// How a conversation had today is told.
+    public static let earlierToday = "earlier today"
 
     /// The newest conversation: by the day it was had, then by when it was saved.
     static func newestSummary(_ summaries: [ConversationSummary]) -> ConversationSummary? {

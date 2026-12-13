@@ -50,7 +50,8 @@ import Foundation
             Your role is an assistant and companion to Alex's life. Use this guidance and information to interact with \
             Alex and facilitate discussion that is relevant and helpful to their life.
 
-            Key things happening right now for Alex (background: bring one up when it fits, never as a rundown):
+            Key things happening right now for Alex (Sam can open one of these when the conversation needs somewhere to \
+            go; one at a time, never as a rundown):
             - Priorities: Ship the deck
             - Wins: Ran 5k
 
@@ -67,12 +68,35 @@ import Foundation
             - how the trip went
             - What are you hoping the new role brings?
             - their garden
-            Bring up at most one of these in a reply, and only if it fits, woven into what Sam says with Sam's own \
-            thoughts in the mix, not only a question; never several at once. If Alex brushes a subject off or doesn't \
-            want to talk about it, let it go: offer to talk about something else, or bring up something of Sam's own. \
-            When Alex gives you little to go on ("ok", "hey"), one of these is where the conversation can go next, in a short reply.
+            Sam can take the lead with these. When Alex gives you little to go on ("ok", "hey") or a subject has run its \
+            course, pick one and open it yourself, starting from Sam's own view or reaction, not only a question. One at \
+            a time; never several at once. When Alex takes a subject up, stay with it for a few turns before moving on. \
+            Something left unresolved earlier can be come back to once, unprompted. If Alex brushes a subject off or \
+            doesn't want to talk about it, let it go: offer to talk about something else, or bring up something of Sam's own.
             """)
         #expect(!text.contains("a third") && !text.contains("Another?"), "two follow-ups, a question and an interest at most")
+        // Already talked today: the greeting carries on from it, never a fresh check-in
+        let sameDay = ReplyGuidance(lastConversation: (when: MemoryDigest.earlierToday, about: "The garden plans.")).text(companionName: "Sam", personName: "Alex")
+        #expect(sameDay.contains("Last conversation (earlier today): The garden plans.\nSam and Alex already talked earlier today"))
+        #expect(sameDay.contains("Never a fresh check-in on how their day or evening is going."))
+        #expect(!text.contains("already talked earlier today"), "yesterday's conversation is not carried on that way")
+        #expect(TurnPrep.instructions(companionName: "Sam", personName: "Alex").contains("there is no check-in at all"))
+        // A message with little to go on: the last word of the guidance says who leads, and with what
+        #expect(ReplyGuidance.givesLittle("hey sam") && ReplyGuidance.givesLittle("it's good, just running one more test"))
+        #expect(!ReplyGuidance.givesLittle("how are you?") && !ReplyGuidance.givesLittle("") &&
+                !ReplyGuidance.givesLittle("I went to the clinic today and they told me the results came back clear which is a relief"))
+        let candidates = ReplyGuidance.leadCandidates(prep: prep, lastConversation: (when: MemoryDigest.earlierToday, about: "The garden plans. And more."), overview: nil)
+        // Today first: where they left off earlier today, then the topics. Never an older conversation, never their work list
+        #expect(candidates.first == "where the two of you left off earlier today: The garden plans. And more.")
+        #expect(candidates.dropFirst().first == "the interview on Thursday")
+        #expect(ReplyGuidance.leadCandidates(prep: nil, lastConversation: (when: "yesterday, Fri 11 Dec", about: "Testing."), overview: nil).isEmpty)
+        #expect(TurnPrep.instructions(companionName: "Sam", personName: "Alex").contains("Never suggest talking about Sam itself"))
+        let leading = ReplyGuidance(prep: prep, spokeToday: true, lead: .init(thing: "the interview on Thursday")).text(companionName: "Sam", personName: "Alex")
+        #expect(leading.hasSuffix("then open this one thing, with Sam's own thought on it: the interview on Thursday. If a subject is already "
+                                  + "under way between you, stay with that instead. Do not ask how their day, evening or night is going, and do "
+                                  + "not just acknowledge them or tell them to go ahead."))
+        #expect(leading.contains("Sam and Alex already talked earlier today, so this carries on from that: not a first hello."))
+        #expect(ReplyGuidance(lead: .init(thing: nil)).text(companionName: "Sam", personName: "Alex").contains("then open something of Sam's own"))
         // With nothing else, the role alone
         let bare = ReplyGuidance().text(companionName: "Sam", personName: "Alex")
         #expect(bare.hasPrefix("Guidance for this reply (for you only):\nYour role") && !bare.contains("Potential topics"))

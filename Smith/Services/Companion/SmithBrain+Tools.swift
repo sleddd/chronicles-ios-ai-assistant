@@ -115,6 +115,8 @@ extension SmithBrain {
     /// This conversation as (who said it, exactly what was said), in order.
     private func transcriptLines() async -> [(speaker: String, text: String)] {
         await MainActor.run {
+            // (Read when they ask for the chat to be saved: what is said up to here needn't be saved again when it closes)
+            chatSavedByAskingAt = lines.count
             let name = store.settings.name
             return lines.compactMap { line -> (speaker: String, text: String)? in
                 switch line.who {

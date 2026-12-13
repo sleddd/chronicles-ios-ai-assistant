@@ -1,0 +1,23 @@
+import Foundation
+
+/// The conversation under way, as it is kept sealed on the device after each reply: if the app
+/// quits or is restarted before the conversation is summed up, it is summed up at the next
+/// unlock, so the next conversation can carry on from it.
+public struct ConversationUnderWay: Codable, Sendable {
+    public var began: Date
+    /// What was said (no system notes).
+    public var messages: [JSONValue]
+    /// The summary it already has, if it was summed up part-way (brought up to date, not added again).
+    public var summaryID: UUID?
+    /// The memories formed in it.
+    public var notes: [UUID]
+    /// What was said, word for word ("Me: …", one turn after another), to save to Chronicles when it closes.
+    public var transcript: String?
+    /// They already had it saved in this conversation, up to here: not saved a second time.
+    public var savedByAsking: Bool?
+
+    public init(began: Date, messages: [JSONValue], summaryID: UUID?, notes: [UUID], transcript: String? = nil, savedByAsking: Bool? = nil) {
+        self.began = began; self.messages = messages; self.summaryID = summaryID; self.notes = notes
+        self.transcript = transcript; self.savedByAsking = savedByAsking
+    }
+}

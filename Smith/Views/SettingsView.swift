@@ -58,6 +58,7 @@ struct SettingsView: View {
             Toggle("Reference saved memories", isOn: store.setting(\.referenceSavedMemories))
             Toggle("Reference chat history", isOn: store.setting(\.referenceChatHistory))
             Toggle("Reference Chronicles entries", isOn: store.setting(\.referenceChroniclesEntries))
+            Toggle("Save chats to Chronicles when they close", isOn: store.setting(\.saveChatsToChronicles))
             Button(app.brain.dreaming ? "Dreaming…" : "Dream now") { Task { await app.brain.dream(asked: true) } }
                 .buttonStyle(.tap).foregroundStyle(Theme.planAccent).font(Theme.rounded(13, .medium)).disabled(app.brain.dreaming)
             Button("See what \(settings.name) remembers") { app.navigate(to: .aboutMe) }

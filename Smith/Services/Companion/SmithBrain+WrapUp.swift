@@ -41,7 +41,8 @@ extension SmithBrain {
             if let earlier, store.conversations.contains(where: { conversation in conversation.id == earlier }) {
                 store.editConversation(earlier, text: result.summary, noteIDs: drewOn)
             } else {
-                let newSummary = ConversationSummary(day: today, text: result.summary, noteIDs: drewOn)
+                // (The day it took place, which for one summed up at the next launch may not be today)
+                let newSummary = ConversationSummary(day: day, text: result.summary, noteIDs: drewOn)
                 store.addConversation(newSummary)
                 if !messages.isEmpty { summaryID = newSummary.id }
             }
@@ -54,6 +55,65 @@ extension SmithBrain {
         }
         await dream()
         await refreshMemorySummary()
+    }
+
+    // MARK: a conversation cut off
+
+    /// Where the conversation under way is kept (`ConversationUnderWay`), sealed in the vault.
+    static let underWayFile = "conversation-under-way.smith"
+
+    /// Keeps the conversation as it stands (after a reply), off the main thread.
+    func keepConversationUnderWay() {
+        guard store.settings.memoryEnabled, chronicles.isUnlocked,
+              messages.contains(where: { message in message["role"]?.string == "assistant" }) else { return }
+        let kept = ConversationUnderWay(began: conversationBegan, messages: messages.filter { message in message["role"]?.string != "system" },
+                                        summaryID: summaryID, notes: Array(conversationNotes),
+                                        transcript: chatTranscript, savedByAsking: chatAlreadySavedByAsking)
+        let file = Self.underWayFile
+        Task.detached(priority: .utility) { _ = EncryptedFile.write(kept, file) }
+    }
+
+    /// Nothing under way any more (it was summed up and ended).
+    func forgetConversationUnderWay() {
+        let file = Self.underWayFile
+        Task.detached(priority: .utility) { _ = EncryptedFile.write(ConversationUnderWay?.none, file) }
+    }
+
+    /// At unlock: a conversation that was cut off before it was summed up is summed up now.
+    func sumUpConversationCutOff() async {
+        let file = Self.underWayFile
+        let kept = await Task.detached(priority: .utility) { EncryptedFile.read(ConversationUnderWay?.self, file) ?? nil }.value
+        guard let kept, messages.isEmpty, kept.messages.contains(where: { message in message["role"]?.string == "assistant" }) else { return }
+        forgetConversationUnderWay()
+        // Its transcript goes to Chronicles first, as it would have when it closed
+        if let transcript = kept.transcript, kept.savedByAsking != true { await saveClosedChat(transcript) }
+        await wrapUp(kept.messages, replacing: kept.summaryID, startedAt: kept.began, notes: Set(kept.notes))
+    }
+
+    // MARK: the transcript, saved when a chat closes
+
+    /// This chat word for word ("Me: …", then the companion by name), as "save this conversation" writes it.
+    var chatTranscript: String {
+        let name = CompanionName.resolved(store.settings.name)
+        return SaveConversationTool.format(lines.compactMap { line -> (speaker: String, text: String)? in
+            switch line.who {
+            case .you: ("Me", line.text)
+            case .smith: (name, line.text)
+            case .note, .resources, .dayList: nil
+            }
+        }.filter { turn in !turn.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+    }
+
+    /// They had this chat saved by asking, and little has been said since: closing doesn't save it again.
+    var chatAlreadySavedByAsking: Bool {
+        chatSavedByAskingAt.map { savedAt in lines.count - savedAt <= Self.linesSinceAskedSave } ?? false
+    }
+    static let linesSinceAskedSave = 3
+
+    /// A closed chat's transcript, saved to Chronicles when the setting is on.
+    func saveClosedChat(_ transcript: String) async {
+        guard store.settings.saveChatsToChronicles, chronicles.isUnlocked else { return }
+        _ = await chronicles.saveChatTranscript(transcript)
     }
 
     /// Dreaming (see `MemoryDreaming`): everything remembered gone back over, in batches. Duplicates

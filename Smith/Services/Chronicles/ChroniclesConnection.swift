@@ -794,6 +794,18 @@ final class ChroniclesConnection {
         return await save { _ = try await writer.saveWellness(entryID: entryID, day: today, set: set, addWater: 0, topicID: topic) }
     }
 
+    /// A chat's transcript, word for word, as a Journal entry tagged "saved chat" (as "save this
+    /// conversation" saves one). False when it wasn't saved: locked, no Journal, or Journal kept from AI.
+    func saveChatTranscript(_ transcript: String) async -> Bool {
+        let words = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty, let writer = liveWriter, let topic = await sync?.topicID(named: ["Journal"]),
+              !hiddenTopicIDs.contains(topic) else { return false }
+        return await save {
+            _ = try await writer.createEntry(content: ChroniclesShapes.html(words),
+                                             metadata: ["_taxonomyId": .number(Double(topic)), "_customFields": ["tags": ["saved chat"]]])
+        }
+    }
+
     // MARK: the entry editor
 
     /// The topics an entry can be written in, by name.

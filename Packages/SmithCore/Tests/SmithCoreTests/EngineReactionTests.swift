@@ -185,7 +185,7 @@ import Foundation
         let guidance = ReplyGuidance(personMood: personMood).text(companionName: "Sam", personName: "Alex")
         #expect(guidance.contains("their life.\n\n- How Alex seems"))
         #expect(guidance.contains("match their energy rather than outpacing it"))
-        #expect(!guidance.contains("Bring up at most one"), "no notes, no directive about them")
+        #expect(!guidance.contains("take the lead with these"), "no notes, no directive about them")
         let note = MomentNote.text(engine: engine, personality: .sam, state: state, personName: "Alex", now: engineTestDate,
                                    timeZone: TimeZone(identifier: "UTC")!, previousMessageAt: nil)
         #expect(!note.contains("How Alex seems"), "it lives in the guidance, not the note")

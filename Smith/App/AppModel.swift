@@ -103,6 +103,8 @@ final class AppModel {
             self.restoreDraftsAfterUnlock()
             // What can be recalled, brought up to date in the background
             self.brain.recall.refresh(force: true)
+            // A conversation cut off before it was summed up (the app quit) is summed up now
+            Task { await self.brain.sumUpConversationCutOff() }
         }
         chronicles.onAIChoiceChanged = { [unowned self] in self.brain.refreshHeadline() }
         ReminderNotifier.shared.start()
