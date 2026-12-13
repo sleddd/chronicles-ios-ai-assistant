@@ -36,7 +36,10 @@ struct KindFieldsForm: View {
     /// The label sits on its first control's line of text.
     private static func labelTop(_ control: KindControl?) -> CGFloat {
         switch control {
-        case .chips, .taskStatus, .milestoneStatus, .weekdays: 9
+        case .chips, .taskStatus, .milestoneStatus, .weekdays, .clearableChips, .mood, .scale, .yesNo, .links: 9
+        case .checklist, .shoppingItems, .ingredients: 2
+        case .steps: 15
+        case .stepper: 12
         case .toggle: 4
         case .dateTime: 17
         case .money, .itemList, .trainingCategories, .trainingPhases: 15
@@ -129,6 +132,47 @@ struct KindFieldsForm: View {
                                         set: { values[key] = .array($0.map { .number(Double($0)) }) }))
         case .counter(let key):
             EntryCounter(label: label, count: Binding(get: { current[key]?.int ?? 1 }, set: { values[key] = .number(Double($0)) }))
+        case .clearableChips(let key, let options):
+            let chosen = current[key]?.string ?? ""
+            EntryChips(label: label, options: options, selected: chosen.isEmpty ? nil : chosen) { picked in
+                values[key] = .string(picked == chosen ? "" : picked)
+            }
+        case .mood:
+            let chosen = KindForms.mood(of: current)
+            EntryChips(label: label, options: KindForms.moods.map { mood in KindOption(String(mood.value), mood.label) },
+                       selected: chosen == 0 ? nil : String(chosen)) { picked in
+                let value = Int(picked) ?? 0
+                values.merge(KindForms.moodFields(value == chosen ? 0 : value)) { _, new in new }
+            }
+        case .scale(let key, let words):
+            let chosen = current[key]?.int ?? 0
+            EntryChips(label: label, options: words.enumerated().map { index, word in KindOption(String(index + 1), word) },
+                       selected: chosen == 0 ? nil : String(chosen)) { picked in
+                let value = Int(picked) ?? 0
+                values[key] = .number(Double(value == chosen ? 0 : value))
+            }
+        case .yesNo(let key):
+            let chosen = current[key]?.bool
+            EntryChips(label: label, options: [KindOption("yes", "Yes"), KindOption("no", "No")],
+                       selected: chosen.map { answer in answer ? "yes" : "no" }) { picked in
+                let answer = picked == "yes"
+                values[key] = chosen == answer ? .null : .bool(answer)
+            }
+        case .stepper(let key, let maximum, let step, let unit):
+            EntryStepper(label: label, value: Binding(get: { current[key]?.double ?? 0 }, set: { values[key] = .number($0) }),
+                         maximum: maximum, step: step, unit: unit)
+        case .checklist(let key, let noun, let ticks):
+            EntryChecklist(items: array(key), noun: noun, ticks: ticks)
+        case .shoppingItems(let key):
+            ShoppingItemsField(items: array(key))
+        case .ingredients(let key):
+            IngredientsField(items: array(key))
+        case .steps(let key):
+            StepsField(steps: array(key))
+        case .links(let key, let options, let addLabel, let emptyText):
+            EntryLinkChips(ids: Binding(get: { (current[key]?.array ?? []).compactMap(\.int) },
+                                        set: { values[key] = .array($0.map { .number(Double($0)) }) }),
+                           options: options, addLabel: addLabel, emptyText: emptyText)
         }
     }
 

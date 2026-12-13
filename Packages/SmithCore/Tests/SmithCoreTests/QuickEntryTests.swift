@@ -98,7 +98,7 @@ import Foundation
     @Test func kindFormsAndDefaults() throws {
         #expect(KindForms.rows(for: .event)?.map(\.label) == ["When", "Repeats", "Where", "Notes"])
         #expect(KindForms.rows(for: .meeting)?.first?.label == "About")
-        #expect(KindForms.rows(for: .recipe) == nil)
+        #expect(EntryKind.allCases.allSatisfy { kind in KindForms.rows(for: kind) != nil }, "every kind has its form in the quick entry")
         let input = EntryInput(topicID: 5, topicName: "Event", text: "Dinner at Ana's", kindFields: ["startDate": "2026-12-12", "startTime": "19:00"])
         let fields = try #require(EntryComposer.compose(input, fields: [])?.metadata["_customFields"])
         #expect(fields["eventName"] == "Dinner at Ana's")
@@ -181,4 +181,77 @@ import Foundation
         #expect(menu.metadata["_customFields"]?["weekStart"] == "2026-12-14")
         #expect(menu.content.isEmpty)
     }
+
+    // MARK: the last five forms
+
+    private static let noon = ISO8601DateFormatter().date(from: "2026-12-12T20:00:00Z")!
+
+    @Test func winsAreWrittenAsTheirTitleOverAList() throws {
+        #expect(KindForms.rows(for: .wins)?.map(\.label) == ["Wins"])
+        let wins: JSONValue = [["id": "w1", "text": "New glasses arrived"], ["id": "w2", "text": "  "], ["id": "w3", "text": "Returned the parcel"]]
+        let input = EntryInput(topicID: 7, topicName: "Wins", kindFields: ["wins": wins])
+        let composed = try #require(EntryComposer.compose(input, fields: [], now: Self.noon))
+        let title = ChroniclesShapes.listTitle("Wins", day: Day.key(for: Self.noon))
+        #expect(composed.content == "<p>\(title)</p><ul><li><p>New glasses arrived</p></li><li><p>Returned the parcel</p></li></ul>")
+        #expect(composed.metadata["_customFields"]?["wins"]?.array?.count == 2, "an empty line isn't kept")
+        // Edited later: the list keeps the title it has
+        let edited = EntryInput(topicID: 7, topicName: "Wins", text: "Wins: 11/04/2026\nNew glasses arrived", kindFields: ["wins": [["id": "w1", "text": "New glasses arrived"]]])
+        #expect(try #require(EntryComposer.compose(edited, fields: [], now: Self.noon)).content.hasPrefix("<p>Wins: 11/04/2026</p>"))
+    }
+
+    @Test func prioritiesGetTheDaysTitleAndKeepTheirTicks() throws {
+        #expect(KindForms.rows(for: .priorities)?.map(\.label) == ["Priorities"])
+        let input = EntryInput(topicID: 8, topicName: "Priorities", kindFields: ["priorities": [["id": "p1", "text": "Call the clinic", "done": true], ["id": "p2", "text": "Ship the deck"]]])
+        let composed = try #require(EntryComposer.compose(input, fields: [], now: Self.noon))
+        #expect(composed.content == "<p>\(ChroniclesShapes.listTitle("Priorities", day: Day.key(for: Self.noon)))</p>")
+        let saved = PriorityList.items(from: composed.metadata["_customFields"]?["priorities"])
+        #expect(saved.map(\.text) == ["Call the clinic", "Ship the deck"] && saved.map(\.done) == [true, false])
+    }
+
+    @Test func aShoppingListHasATitleItemsNotesAndRecipes() throws {
+        #expect(!EntryKind.shoppingList.hidesText, "it has a title to write")
+        let rows = try #require(KindForms.rows(for: .shoppingList, context: KindForms.Context(recipes: [RecipeRef(id: "41", name: "Lentil soup")])))
+        #expect(rows.map(\.label) == ["Items", "Notes", "Recipes"])
+        #expect(rows[2].controls.first?.control == .links(key: "linkedRecipeIds", options: [KindOption("41", "Lentil soup")],
+                                                         addLabel: "Link a recipe", emptyText: "No recipes yet."))
+        let items: JSONValue = [["id": "s1", "name": "Eggs", "category": "dairy", "checked": false]]
+        let untitled = try #require(EntryComposer.compose(EntryInput(topicID: 12, topicName: "Shopping List", kindFields: ["items": items]), fields: [], now: Self.noon))
+        #expect(untitled.content.hasPrefix("<p>Shopping list created on Dec "))
+        #expect(untitled.metadata["_customFields"]?["notes"] == "" && untitled.metadata["_customFields"]?["linkedRecipeIds"] == [])
+        let titled = try #require(EntryComposer.compose(EntryInput(topicID: 12, topicName: "Shopping List", text: "Weekend shop", kindFields: ["items": items]), fields: []))
+        #expect(titled.content == "<p>Weekend shop</p>")
+        #expect(KindForms.shoppingCategories.map(\.value).first == "produce" && KindForms.shoppingCategories.count == 10)
+    }
+
+    @Test func aRecipeHasItsDetailsIngredientsAndMethod() throws {
+        #expect(KindForms.rows(for: .recipe)?.map(\.label) == ["Description", "Details", "Difficulty", "Ingredients", "Method", "Shopping lists"])
+        let input = EntryInput(topicID: 9, topicName: "Recipes", text: "Lentil soup", kindFields: [
+            "servings": "4", "ingredients": [["id": "i1", "amount": "2 cups", "name": "lentils"]], "steps": [["id": "t1", "title": "", "text": "Simmer."]]])
+        let fields = try #require(EntryComposer.compose(input, fields: [])?.metadata["_customFields"])
+        #expect(fields["recipeName"] == "Lentil soup" && fields["servings"] == "4" && fields["instructions"] == "" && fields["linkedShoppingListIds"] == [])
+        // "2 cups rice" added is an amount and a name
+        #expect(KindForms.splitIngredient("2 cups rice") == ("2 cups", "rice"))
+        #expect(KindForms.splitIngredient("1/2 tsp salt") == ("1/2 tsp", "salt"))
+        #expect(KindForms.splitIngredient("3 large eggs") == ("3 large", "eggs"))
+        #expect(KindForms.splitIngredient("A pinch of salt") == ("", "A pinch of salt"))
+    }
+
+    @Test func aWellnessCheckInHasItsMoodCycleAndDay() throws {
+        let labels = try #require(KindForms.rows(for: .wellness)?.map(\.label))
+        #expect(labels == ["Water", "Sleep", "Mood", "Cycle", "Rested when you woke", "Woke in the night", "Did you dream?", "Ate today",
+                           "Work day", "Social time", "Procrastinated", "Stress level", "Notes"])
+        // The scale or a word beside it, one or the other
+        #expect(KindForms.moodFields(4) == ["moodScore": 4, "moodWord": ""])
+        #expect(KindForms.moodFields(7) == ["moodScore": 0, "moodWord": "stressed"])
+        #expect(KindForms.mood(of: ["moodScore": 0, "moodWord": "sick"]) == 8 && KindForms.mood(of: ["moodScore": 3]) == 3 && KindForms.mood(of: [:]) == 0)
+        // Edited from the journal: a flow logged makes it a period day; its own date stays
+        let input = EntryInput(topicID: 3, topicName: "Wellness", kindFields: ["date": "2026-12-01", "flowIntensity": "light", "sleepHours": 7.5])
+        let fields = try #require(EntryComposer.compose(input, fields: [], now: Self.noon)?.metadata["_customFields"])
+        #expect(fields["periodToday"] == true && fields["date"] == "2026-12-01" && fields["waterGoal"] == 8)
+        // Today's check-in, as the form opens with it
+        var day = WellnessDay(entryID: "5", date: "2026-12-12")
+        day.water = 3; day.mood = 4; day.wokeAtNight = false
+        #expect(day.formFields == ["waterGlasses": 3, "moodScore": 4, "wokeAtNight": false])
+    }
 }
+

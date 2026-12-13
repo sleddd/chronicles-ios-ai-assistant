@@ -40,6 +40,27 @@ public enum KindControl: Equatable, Sendable {
     case percent(key: String, verbKey: String)
     /// Tags, as the entry's own tags are added.
     case tags(key: String)
+    /// Pills, one chosen or none: the chosen one tapped again clears it ("").
+    case clearableChips(key: String, options: [KindOption])
+    /// A list of {id, text} lines edited in place, with a box to add one: with round ticks
+    /// ({id, text, done}: priorities) or without (wins).
+    case checklist(key: String, noun: String, ticks: Bool)
+    /// A shopping list's items: {id, name, category, checked}, each ticked off, named and filed by aisle.
+    case shoppingItems(key: String)
+    /// A recipe's ingredients: {id, amount, name}; "2 cups rice" added is split into the two.
+    case ingredients(key: String)
+    /// A recipe's method: numbered steps {id, title, text}.
+    case steps(key: String)
+    /// Links to other entries by id (a list's recipes, a recipe's lists): chips with ×, and the rest to link.
+    case links(key: String, options: [KindOption], addLabel: String, emptyText: String)
+    /// A number stepped down and up from 0 (glasses of water, hours of sleep).
+    case stepper(key: String, maximum: Double, step: Double, unit: String)
+    /// The mood of a wellness check-in: the 1–5 scale (moodScore) or a word beside it (moodWord), one or the other.
+    case mood
+    /// 1–5 as five joined buttons named by `words`; the chosen one tapped again clears it (0).
+    case scale(key: String, words: [String])
+    /// Yes, No, or not answered (null).
+    case yesNo(key: String)
     /// An empty training plan's offer to start from the mountaineering template.
     case trainingTemplate
     /// A media item's cover, and Find cover & details (which fills the blank details too).
@@ -139,8 +160,10 @@ public enum KindForms {
     public struct Context: Equatable, Sendable {
         public var recipes: [RecipeRef]
         public var trainingCategories: [String]
-        public init(recipes: [RecipeRef] = [], trainingCategories: [String] = []) {
-            self.recipes = recipes; self.trainingCategories = trainingCategories
+        /// The active shopping lists (entry id, title), for a recipe to link.
+        public var shoppingLists: [KindOption]
+        public init(recipes: [RecipeRef] = [], trainingCategories: [String] = [], shoppingLists: [KindOption] = []) {
+            self.recipes = recipes; self.trainingCategories = trainingCategories; self.shoppingLists = shoppingLists
         }
     }
 
@@ -294,9 +317,95 @@ public enum KindForms {
             ]
         case .menuPlan:
             return [KindRow("Week starting", [.menuWeek(weekKey: "weekStart", daysKey: "days")])]
-        case .recipe, .shoppingList, .priorities, .wins, .wellness:
-            return nil
+        case .recipe:
+            return [
+                KindRow("Description", [.text(key: "description", placeholder: "A short, appetizing one-liner…")]),
+                KindRow("Details", [
+                    .clearableChips(key: "category", options: recipeCategories),
+                    .text(key: "cuisine", placeholder: "Cuisine, e.g. Italian"),
+                    .number(key: "servings", placeholder: "4", caption: "Servings", unit: nil, asText: true),
+                    .number(key: "prepTime", placeholder: "10", caption: "Prep time", unit: "min", asText: true),
+                    .number(key: "cookTime", placeholder: "20", caption: "Cook time", unit: "min", asText: true),
+                    .number(key: "calories", placeholder: "320", caption: "Calories", unit: "kcal", asText: true),
+                ]),
+                KindRow("Difficulty", [.clearableChips(key: "difficulty", options: [KindOption("easy", "Easy"), KindOption("medium", "Medium"), KindOption("hard", "Hard")])]),
+                KindRow("Ingredients", [.ingredients(key: "ingredients")]),
+                KindRow("Method", [.steps(key: "steps")]),
+                KindRow("Shopping lists", [.links(key: "linkedShoppingListIds", options: context.shoppingLists,
+                                                  addLabel: "Link a list", emptyText: "No shopping lists to link yet.")]),
+            ]
+        case .shoppingList:
+            return [
+                KindRow("Items", [.shoppingItems(key: "items")]),
+                KindRow("Notes", [.longText(key: "notes", placeholder: "General notes for this shopping list")]),
+                KindRow("Recipes", [.links(key: "linkedRecipeIds", options: context.recipes.map { recipe in KindOption(recipe.id, recipe.name) },
+                                           addLabel: "Link a recipe", emptyText: "No recipes yet.")]),
+            ]
+        case .priorities:
+            return [KindRow("Priorities", [.checklist(key: "priorities", noun: "priority", ticks: true)])]
+        case .wins:
+            return [KindRow("Wins", [.checklist(key: "wins", noun: "win", ticks: false)])]
+        case .wellness:
+            return [
+                KindRow("Water", [.stepper(key: "waterGlasses", maximum: 20, step: 1, unit: "glasses")]),
+                KindRow("Sleep", [.stepper(key: "sleepHours", maximum: 12, step: 0.5, unit: "hours")]),
+                KindRow("Mood", [.mood]),
+                KindRow("Cycle", [.clearableChips(key: "flowIntensity", options: [KindOption("light", "Light"), KindOption("medium", "Medium"), KindOption("heavy", "Heavy")])]),
+                KindRow("Rested when you woke", [.scale(key: "sleepQuality", words: WellnessDay.rested)]),
+                KindRow("Woke in the night", [.yesNo(key: "wokeAtNight")]),
+                KindRow("Did you dream?", [.yesNo(key: "dreamed")]),
+                KindRow("Ate today", [.clearableChips(key: "eating", options: [KindOption("too_little", "Too little"), KindOption("just_right", "Just right"), KindOption("too_much", "Too much")])]),
+                KindRow("Work day", [.scale(key: "workDay", words: WellnessDay.quality)]),
+                KindRow("Social time", [.scale(key: "social", words: WellnessDay.quality)]),
+                KindRow("Procrastinated", [.scale(key: "procrastination", words: WellnessDay.procrastinationWords)]),
+                KindRow("Stress level", [.scale(key: "stress", words: WellnessDay.stressWords)]),
+                KindRow("Notes", [.longText(key: "notes", placeholder: "Anything else about your day")]),
+            ]
         }
+    }
+
+    public static let recipeCategories = [KindOption("breakfast", "Breakfast"), KindOption("lunch", "Lunch"), KindOption("dinner", "Dinner"),
+                                          KindOption("snack", "Snack"), KindOption("dessert", "Dessert")]
+
+    /// A shopping list's aisles, in the order a list is sorted by.
+    public static let shoppingCategories = [
+        KindOption("produce", "Produce"), KindOption("meat", "Meat"), KindOption("dairy", "Dairy"), KindOption("bakery", "Bakery"),
+        KindOption("frozen", "Frozen"), KindOption("beverages", "Beverages"), KindOption("sundries", "Sundries"),
+        KindOption("personal_care", "Personal Care"), KindOption("household", "Household"), KindOption("other", "Other"),
+    ]
+
+    /// The moods of a check-in as its picker shows them, low to high: the 1–5 scale, with Sick,
+    /// Stressed and Calm as words beside it (6, 7, 8 in the picker; saved as the word).
+    public static let moods: [(value: Int, label: String)] = [
+        (8, "Sick"), (1, "Very low"), (7, "Stressed"), (2, "Low"), (3, "Okay"), (6, "Calm"), (4, "Good"), (5, "Great"),
+    ]
+    static let moodWords = ["calm", "stressed", "sick"]
+
+    /// The picker's value for a check-in: its score 1–5, a word as 6–8, or 0 (Chronicles' moodOf).
+    public static func mood(of fields: [String: JSONValue]) -> Int {
+        let score = fields["moodScore"]?.int ?? 0
+        if (1...5).contains(score) { return score }
+        return fields["moodWord"]?.string.flatMap { word in moodWords.firstIndex(of: word) }.map { index in 6 + index } ?? 0
+    }
+
+    /// What is kept for a picker value: the score or the word, the other cleared (Chronicles' moodFields).
+    public static func moodFields(_ value: Int) -> [String: JSONValue] {
+        if (1...5).contains(value) { return ["moodScore": .number(Double(value)), "moodWord": ""] }
+        let word = moodWords.indices.contains(value - 6) ? moodWords[value - 6] : ""
+        return ["moodScore": 0, "moodWord": .string(word)]
+    }
+
+    /// "2 cups rice" as amount "2 cups" and name "rice"; words with no amount in front are all name
+    /// (Chronicles' splitIngredient).
+    public static func splitIngredient(_ text: String) -> (amount: String, name: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pattern = #"^((?:\d+(?:[./]\d+)?|[¼½¾⅓⅔⅛])(?:\s*(?:-|to)\s*\d+(?:[./]\d+)?)?(?:\s+(?:cups?|c|tbsps?|tablespoons?|tsps?|teaspoons?|g|grams?|kg|ml|l|liters?|litres?|oz|ounces?|lbs?|pounds?|cloves?|pinch(?:es)?|cans?|slices?|pieces?|handfuls?|sprigs?|bunch(?:es)?|sticks?|large|medium|small))?)\s+(.+)$"#
+        guard let expression = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+              let match = expression.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
+              let amountRange = Range(match.range(at: 1), in: trimmed), let nameRange = Range(match.range(at: 2), in: trimmed) else {
+            return ("", trimmed)
+        }
+        return (String(trimmed[amountRange]).trimmingCharacters(in: .whitespaces), String(trimmed[nameRange]).trimmingCharacters(in: .whitespaces))
     }
 
     /// What a new entry of this kind starts with (EntryForm's defaults; Meals' meal by the hour).
@@ -323,7 +432,13 @@ public enum KindForms {
         case .media: return ["mediaTitle": "", "mediaType": "book", "creator": "", "album": "", "season": "", "year": "", "genre": "",
                              "rating": 0, "shelf": "", "progress": 0, "notes": "", "link": "", "cover": .null]
         case .menuPlan: return ["weekStart": .string(Day.key(for: now)), "days": [:]]
-        default: return [:]
+        case .recipe: return ["description": "", "category": "", "servings": "", "prepTime": "", "cookTime": "", "calories": "",
+                              "difficulty": "", "cuisine": "", "ingredients": [], "steps": [], "instructions": "", "linkedShoppingListIds": []]
+        case .shoppingList: return ["items": [], "notes": "", "linkedRecipeIds": []]
+        case .priorities: return ["priorities": []]
+        case .wins: return ["wins": []]
+        case .wellness: return ["date": .string(Day.key(for: now)), "waterGlasses": 0, "waterGoal": 8, "moodScore": 0, "sleepHours": 0,
+                                "sleepQuality": 0, "periodToday": false, "flowIntensity": ""]
         }
     }
 

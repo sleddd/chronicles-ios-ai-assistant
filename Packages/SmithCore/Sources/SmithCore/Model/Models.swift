@@ -404,6 +404,24 @@ public struct WellnessDay: Codable, Equatable, Sendable {
         flowIntensity = customFields["flowIntensity"]?.string
     }
 
+    /// The check-in as the quick entry's form holds it (Chronicles' field names): only what has been answered.
+    public var formFields: [String: JSONValue] {
+        var fields: [String: JSONValue] = [:]
+        if water > 0 { fields["waterGlasses"] = .number(Double(water)) }
+        if sleepHours > 0 { fields["sleepHours"] = .number(sleepHours) }
+        if mood > 0 { fields["moodScore"] = .number(Double(mood)) }
+        if sleepQuality > 0 { fields["sleepQuality"] = .number(Double(sleepQuality)) }
+        if stress > 0 { fields["stress"] = .number(Double(stress)) }
+        if workDay > 0 { fields["workDay"] = .number(Double(workDay)) }
+        if social > 0 { fields["social"] = .number(Double(social)) }
+        if procrastination > 0 { fields["procrastination"] = .number(Double(procrastination)) }
+        if let eating, !eating.isEmpty { fields["eating"] = .string(eating) }
+        if let wokeAtNight { fields["wokeAtNight"] = .bool(wokeAtNight) }
+        if let dreamed { fields["dreamed"] = .bool(dreamed) }
+        if let flowIntensity, !flowIntensity.isEmpty { fields["flowIntensity"] = .string(flowIntensity) }
+        return fields
+    }
+
     static let moods = ["Very low", "Low", "Okay", "Good", "Great"]
     static let quality = ["Poor", "Fair", "OK", "Good", "Great"]
     static let rested = ["Not at all", "A little", "Somewhat", "Mostly", "Fully"]

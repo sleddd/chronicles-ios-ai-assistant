@@ -46,7 +46,8 @@ struct QuickEntryCard<Trailing: View>: View {
                 if isTextOnly {
                     plainWriting
                 } else if !(kind?.hidesText ?? false) {
-                    EntryFieldRow(label: kind?.nameField != nil || TopicFields.titleField(of: fields) != nil ? "Title" : "Text", labelTop: 22, showsLine: false) { boxedWriting }
+                    EntryFieldRow(label: kind?.nameField != nil || kind == .shoppingList || TopicFields.titleField(of: fields) != nil ? "Title" : "Text",
+                                  labelTop: 22, showsLine: false) { boxedWriting }
                 }
                 // The kind's own form (a task's priority, an event's when and where…)
                 if let kind, let rows = KindForms.rows(for: kind, context: context) {
@@ -102,7 +103,8 @@ struct QuickEntryCard<Trailing: View>: View {
     }
 
     private func writingEditor(minHeight: CGFloat) -> some View {
-        let placeholder = kind == .task ? (kind?.namePlaceholder ?? Self.question) : Self.question
+        let placeholder = kind == .task ? (kind?.namePlaceholder ?? Self.question)
+            : kind == .shoppingList ? "Name this list, or leave it for today’s date" : Self.question
         return ZStack(alignment: .topLeading) {
             if draft.text.isEmpty {
                 Text(verbatim: placeholder)

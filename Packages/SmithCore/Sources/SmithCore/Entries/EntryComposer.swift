@@ -109,6 +109,29 @@ public enum EntryComposer {
             if !summary.isEmpty { content = "<p>\(ChroniclesShapes.escape(summary))</p>" }
         }
 
+        // A day's lists and a shopping list: their text as Chronicles' save writes it
+        let today = Day.key(for: now)
+        switch kind {
+        case .wins:
+            // Its title (the one it already has, when edited) over the wins as a list, from the fields
+            let items = (customFields["wins"]?.array ?? []).compactMap { win -> WinsList.Item? in
+                guard let id = win["id"]?.string, let words = win["text"]?.string, !words.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+                return WinsList.Item(id: id, text: words)
+            }
+            customFields["wins"] = ChroniclesShapes.wins(items)
+            let kept = text.range(of: #"Wins: \d{2}/\d{2}/\d{4}"#, options: .regularExpression).map { range in String(text[range]) }
+            content = ChroniclesShapes.winsContent(title: kept ?? ChroniclesShapes.listTitle("Wins", day: today), items)
+        case .priorities:
+            customFields["priorities"] = ChroniclesShapes.priorities(PriorityList.items(from: customFields["priorities"]))
+            if text.isEmpty { content = "<p>\(ChroniclesShapes.escape(ChroniclesShapes.listTitle("Priorities", day: today)))</p>" }
+        case .shoppingList:
+            if text.isEmpty { content = "<p>\(ChroniclesShapes.escape(ChroniclesShapes.shoppingListTitle(now, timeZone: TimeZone.current)))</p>" }
+        case .wellness:
+            // A day with a flow logged is a period day
+            if let flow = customFields["flowIntensity"]?.string { customFields["periodToday"] = .bool(!flow.isEmpty) }
+        default: break
+        }
+
         var metadata: [String: JSONValue] = ["_taxonomyId": .number(Double(input.topicID))]
         if !customFields.isEmpty { metadata["_customFields"] = .object(customFields) }
         return Composed(content: content, metadata: .object(metadata))

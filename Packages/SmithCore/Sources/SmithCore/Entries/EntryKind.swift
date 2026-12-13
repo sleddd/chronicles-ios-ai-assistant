@@ -97,7 +97,8 @@ public enum EntryKind: String, CaseIterable, Sendable {
     /// Kinds whose entries are their fields alone: no writing area (their text is made from the fields).
     public var hidesText: Bool {
         switch self {
-        case .wellness, .shoppingList, .menuPlan, .priorities, .wins, .exercise: true
+        // (A shopping list has its fields and a title of its own to write)
+        case .wellness, .menuPlan, .priorities, .wins, .exercise: true
         default: false
         }
     }

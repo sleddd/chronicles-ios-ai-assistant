@@ -777,6 +777,23 @@ final class ChroniclesConnection {
         } catch { return error.localizedDescription }
     }
 
+    /// Today's wellness check-in from the quick entry: one a day, so what was filled in goes into
+    /// today's (made when there isn't one). False when it couldn't be saved, with why in `lastError`.
+    func saveWellnessCheckIn(_ fields: [String: JSONValue]) async -> Bool {
+        guard let writer = liveWriter else { lastError = "Unlock Smith first."; return false }
+        let today = Day.key()
+        var set = fields.filter { field in !field.key.hasPrefix("_") && field.key != "date" }
+        // A day with a flow logged is a period day
+        if let flow = set["flowIntensity"]?.string { set["periodToday"] = .bool(!flow.isEmpty) }
+        guard !set.isEmpty else { return false }
+        let topic = await sync?.topicID(named: ["Wellness"])
+        if let topic, hiddenTopicIDs.contains(topic) {
+            lastError = "Wellness is kept from AI in Chronicles, so Smith can't save a check-in. You can add it in Chronicles."; return false
+        }
+        let entryID = await sync?.wellnessEntryID(day: today)
+        return await save { _ = try await writer.saveWellness(entryID: entryID, day: today, set: set, addWater: 0, topicID: topic) }
+    }
+
     // MARK: the entry editor
 
     /// The topics an entry can be written in, by name.

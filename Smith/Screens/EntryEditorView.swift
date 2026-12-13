@@ -39,7 +39,8 @@ struct EntryEditorView: View {
                             .font(Theme.openSans(14)).foregroundStyle(Theme.amber)
                     }
                     QuickEntryCard(topics: topics, fields: fields, categories: categories,
-                                   context: KindForms.Context(recipes: app.store.snapshot?.recipes ?? [], trainingCategories: app.store.snapshot?.trainingCategories ?? []),
+                                   context: KindForms.Context(recipes: app.store.snapshot?.recipes ?? [], trainingCategories: app.store.snapshot?.trainingCategories ?? [],
+                                                              shoppingLists: (app.store.snapshot?.shoppingLists ?? []).map { list in KindOption(list.entryID, list.title) }),
                                    draft: editing == nil ? $model.entryDraft : $editDraft,
                                    canSave: canSave, isSaving: isSaving, problem: problem, onSave: save) {
                         if editing != nil {
@@ -67,6 +68,12 @@ struct EntryEditorView: View {
         #if os(macOS)
         .frame(minWidth: 480, idealWidth: 860, minHeight: 520, idealHeight: 680)
         #endif
+        .task(id: topic?.id) {
+            // Wellness is one check-in a day: a new one opens with what today's already has, and saves into it
+            guard editing == nil, EntryKind.of(topicName: topic?.name) == .wellness, model.entryDraft.kindFields.isEmpty,
+                  let today = app.store.snapshot?.wellness.first(where: { day in day.date == Day.key() }) else { return }
+            model.entryDraft.kindFields = today.formFields
+        }
         .task(id: topic?.finance) {
             // A bill or spending is filed under one of Budget & bills' categories
             if topic?.finance != nil, categories.isEmpty { categories = await app.chronicles.budgetCategories() }
@@ -128,6 +135,15 @@ struct EntryEditorView: View {
     private func save() {
         if let finance = topic?.finance, case .success(let record)? = financeRecord, canSave {
             saveFinance(finance, record: record)
+            return
+        }
+        if editing == nil, canSave, let input, EntryKind.of(topicName: input.topicName) == .wellness {
+            isSaving = true; problem = nil
+            Task {
+                let saved = await app.chronicles.saveWellnessCheckIn(input.kindFields)
+                isSaving = false
+                if saved { app.entryDraft = EntryDraft(topicID: input.topicID); dismiss() } else { problem = app.chronicles.lastError ?? "Save failed. Your check-in is still here." }
+            }
             return
         }
         if let editing, canSave, let input {

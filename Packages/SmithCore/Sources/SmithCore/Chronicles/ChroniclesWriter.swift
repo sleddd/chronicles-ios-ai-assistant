@@ -762,6 +762,11 @@ public enum ChroniclesShapes {
         return "<p>\(escape(title))</p>" + list
     }
 
+    /// "Wins: 11/25/2026" and "Priorities: 11/25/2026": a day's list, by its date.
+    public static func listTitle(_ word: String, day: String) -> String {
+        Day.parse(day).map { year, month, dayOfMonth in String(format: "\(word): %02d/%02d/%04d", month, dayOfMonth, year) } ?? word
+    }
+
     /// A new Wins entry for today ("Wins: 11/25/2026").
     public static func newWins(_ items: [WinsList.Item], day: String, topicID: Int) -> (content: String, metadata: JSONValue) {
         let title = Day.parse(day).map { year, month, dayOfMonth in String(format: "Wins: %02d/%02d/%04d", month, dayOfMonth, year) } ?? "Wins"
