@@ -68,6 +68,12 @@ struct SmithSettings: Codable, Equatable {
     var privacyFromChronicles = false
 
     var memoryEnabled = true
+    /// What each reply may recall when it fits: saved memories, past conversations, their Chronicles entries.
+    var referenceSavedMemories = true
+    var referenceChatHistory = true
+    var referenceChroniclesEntries = true
+    /// The last dream (memory gone back over and tidied): when, and what it did.
+    var lastDream: DreamReport?
     var concerns = ConcernSettings()
     var freshness = Freshness.Settings()
     var goalMentionInBriefing = true

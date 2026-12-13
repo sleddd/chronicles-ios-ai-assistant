@@ -21,6 +21,13 @@ struct MemoryList: View {
             } message: { memory in Text(memory.text) }
     }
 
+    /// Every memory's date under it: when it happened if that is known, and when it was saved.
+    static func dateLine(_ memory: Fact) -> String {
+        let saved = "Saved " + memory.createdAt.formatted(date: .abbreviated, time: .omitted)
+        guard let occurredAt = memory.metadata?.occurredAt, !Calendar.current.isDate(occurredAt, inSameDayAs: memory.createdAt) else { return saved }
+        return "Happened " + occurredAt.formatted(date: .abbreviated, time: .omitted) + " · " + saved
+    }
+
     @ViewBuilder private var rows: some View {
         if memories.isEmpty {
             SurfaceCard { SmithText(emptyText, .detail) }
@@ -29,7 +36,7 @@ struct MemoryList: View {
                 ForEach(memories) { memory in
                     HStack(spacing: Theme.Space.tiny) {
                         Button { opened = memory } label: {
-                            ListRow(icon: icon, title: memory.text, accessory: .none)
+                            ListRow(icon: icon, title: memory.text, detail: Self.dateLine(memory), accessory: .none)
                         }
                         .buttonStyle(.tap)
                         .accessibilityHint("Opens it to change or delete")

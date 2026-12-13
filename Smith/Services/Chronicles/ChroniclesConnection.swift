@@ -721,6 +721,41 @@ final class ChroniclesConnection {
         } catch { return error.localizedDescription }
     }
 
+    /// Starts a fresh priorities list (a new Priorities entry; the old one stays). Returns nil
+    /// when saved, else why not. Through edit_priorities, so a topic kept from AI is never written.
+    func newPrioritiesList() async -> String? {
+        let tool = EditPrioritiesTool(actionContext(estimate: { _, _, _ in nil }, chips: false))
+        do {
+            let result = try await tool.run(["action": "new_list", "explicit": true])
+            return result.hasPrefix("Started") ? nil : result
+        } catch { return error.localizedDescription }
+    }
+
+    /// Starts a fresh, empty wins list (a new Wins entry; the old one stays). Returns nil when
+    /// saved, else why not.
+    func newWinsList() async -> String? {
+        await startWinsList(with: []) ? nil : (lastError ?? "That didn’t save.")
+    }
+
+    /// A new Wins entry for today holding `items`, never in a Wins topic kept from AI (Smith
+    /// couldn't see it afterwards, and every later win would start another one).
+    private func startWinsList(with items: [WinsList.Item]) async -> Bool {
+        guard let writer = liveWriter else { lastError = "Chronicles is locked."; return false }
+        guard let topic = await sync?.topicID(named: ["Wins"]) else {
+            lastError = "There's no Wins topic in Chronicles yet."; return false
+        }
+        guard !hiddenTopicIDs.contains(topic) else {
+            lastError = "Wins are kept from AI in Chronicles, so Smith can't start a list. You can start one in Chronicles."; return false
+        }
+        let today = Day.key()
+        return await WriteQueue.shared.run(WriteQueue.winsKey(day: today)) {
+            await save {
+                let shape = ChroniclesShapes.newWins(items, day: today, topicID: topic)
+                _ = try await writer.createEntry(content: shape.content, metadata: shape.metadata)
+            }
+        }
+    }
+
     /// Changes a task as asked on its sheet (fields in edit_task's words; "none" clears one).
     /// Returns nil when saved, else why not.
     func editTask(_ taskID: String, fields: [String: JSONValue]) async -> String? {
@@ -883,10 +918,11 @@ final class ChroniclesConnection {
     /// Adds a win (a new Wins entry for today when there isn't one). A tap of theirs, so it may
     /// write; but a new list is never made in a Wins topic kept from AI: Smith couldn't see it
     /// afterwards, and every later win would start another one.
-    func addWin(_ text: String) async -> Bool {
+    func addWin(_ text: String, newList: Bool = false) async -> Bool {
         let words = Self.oneLine(text)
         guard !words.isEmpty, let writer = liveWriter else { return false }
         let item = WinsList.Item(text: words)
+        if newList { return await startWinsList(with: [item]) }
         if let entry = store.snapshot?.wins.flatMap({ Int($0.entryID) }) {
             return await save { try await writer.updateWins(entryID: entry) { $0 + [item] } }
         }

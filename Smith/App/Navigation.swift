@@ -24,6 +24,8 @@ enum Route: Hashable {
     case goals, reminders, aboutMe
     case context
     case aiMemory(AIMemoryTab)
+    /// The whole written summary, to read.
+    case fullSummary
     /// The memories behind one part of the memory summary, to review, change or delete.
     case memorySection(MemorySummary.Section)
     case models

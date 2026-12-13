@@ -340,6 +340,27 @@ public struct AboutYouStore: Codable, Equatable, Sendable {
         return Double(shared) / Double(whole ? max(firstRoots.count, secondRoots.count) : min(firstRoots.count, secondRoots.count))
     }
 
+    /// How much two notes share in words alone (shared word roots over the shorter's), with no
+    /// judgement of whether they agree: for checking a duplicate the model named, which may say the
+    /// same thing one with "not" and one without ("would not accept" / "rejected"). At least two
+    /// shared roots, else 0.
+    static func overlap(_ firstNote: String, _ secondNote: String) -> Double {
+        let firstRoots = words(firstNote), secondRoots = words(secondNote)
+        guard !firstRoots.isEmpty, !secondRoots.isEmpty else { return 0 }
+        if holds(tokens(firstNote), tokens(secondNote)) || holds(tokens(secondNote), tokens(firstNote)) { return 1 }
+        let shared = firstRoots.intersection(secondRoots).count
+        guard shared >= 2 else { return 0 }
+        return Double(shared) / Double(min(firstRoots.count, secondRoots.count))
+    }
+
+    /// How much of a note's word roots another text still carries (0...1): whether new wording
+    /// still says what the note said, with no judgement of "not".
+    static func coverage(of note: String, in text: String) -> Double {
+        let noteRoots = words(note)
+        guard !noteRoots.isEmpty else { return 0 }
+        return Double(noteRoots.intersection(words(text)).count) / Double(noteRoots.count)
+    }
+
     /// A note's words in order, lower-cased ("doesn't" is "doesn", "t").
     static func tokens(_ text: String) -> [String] {
         text.lowercased().split(whereSeparator: { character in !character.isLetter && !character.isNumber }).map(String.init)

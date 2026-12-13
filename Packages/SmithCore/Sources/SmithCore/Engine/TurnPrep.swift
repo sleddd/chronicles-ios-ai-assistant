@@ -7,6 +7,8 @@ import Foundation
 public struct TurnPrep: Codable, Sendable, Equatable {
     /// Most items kept in each list, and the longest an item may be.
     public static let maxItems = 3
+    /// The most recalled candidates passed on to the reply.
+    public static let maxRecalled = 8
     public static let maxItemLength = 140
     /// Recent turns the assessor reads.
     public static let turnsRead = 8
@@ -19,12 +21,16 @@ public struct TurnPrep: Codable, Sendable, Equatable {
     /// What they said that belongs in one of their Chronicles topics ("soup for lunch → Meals"),
     /// for the companion to offer to save.
     public var couldSave: [String]
+    /// The recalled candidates (by tag, "R3") that bear on what they're talking about now: these go to the reply.
+    public var recalled: [String]
 
-    public init(followUps: [String] = [], questions: [String] = [], relevantInterests: [String] = [], couldSave: [String] = []) {
+    public init(followUps: [String] = [], questions: [String] = [], relevantInterests: [String] = [], couldSave: [String] = [],
+                recalled: [String] = []) {
         self.followUps = followUps
         self.questions = questions
         self.relevantInterests = relevantInterests
         self.couldSave = couldSave
+        self.recalled = recalled
     }
 
     public var isEmpty: Bool { followUps.isEmpty && questions.isEmpty && relevantInterests.isEmpty && couldSave.isEmpty }
@@ -34,6 +40,7 @@ public struct TurnPrep: Codable, Sendable, Equatable {
         case questions
         case relevantInterests = "relevant_interests"
         case couldSave = "could_save"
+        case recalled
     }
 
     /// The three lists are required; what could be saved may be left out.
@@ -43,6 +50,7 @@ public struct TurnPrep: Codable, Sendable, Equatable {
         questions = try container.decode([String].self, forKey: .questions)
         relevantInterests = try container.decode([String].self, forKey: .relevantInterests)
         couldSave = try container.decodeIfPresent([String].self, forKey: .couldSave) ?? []
+        recalled = try container.decodeIfPresent([String].self, forKey: .recalled) ?? []
     }
 
     // MARK: The request
@@ -52,7 +60,8 @@ public struct TurnPrep: Codable, Sendable, Equatable {
         "questions": ["type": "array", "items": ["type": "string"]],
         "relevant_interests": ["type": "array", "items": ["type": "string"]],
         "could_save": ["type": "array", "items": ["type": "string"]],
-    ], "required": ["follow_ups", "questions", "relevant_interests", "could_save"], "additionalProperties": false]
+        "recalled": ["type": "array", "items": ["type": "string"]],
+    ], "required": ["follow_ups", "questions", "relevant_interests", "could_save", "recalled"], "additionalProperties": false]
 
     /// The recent conversation as the assessor reads it: what they said and what the companion
     /// said, text only (tool results never reach it, so outside text can't steer it).
@@ -66,10 +75,14 @@ public struct TurnPrep: Codable, Sendable, Equatable {
     }
 
     public static func request(model: ClaudeModel, transcript: String, personContext: String?, carried: TurnPrep?,
-                               avoidedSubjects: [String], recentlyRaised: [String] = [],
+                               avoidedSubjects: [String], recentlyRaised: [String] = [], memoryCandidates: [String] = [],
                                companionName: String, personName: String?) -> ClaudeRequest {
         let person = EngineTexts.personName(personName)
         var sections = ["<conversation>\n\(transcript)\n</conversation>"]
+        if !memoryCandidates.isEmpty {
+            sections.append("<memory_candidates>\n" + memoryCandidates.enumerated().map { index, candidate in "[\(candidateTag(index))] \(candidate)" }
+                .joined(separator: "\n") + "\n</memory_candidates>")
+        }
         if let personContext, !personContext.isEmpty {
             sections.append("<known_about_\(Self.tagSafe(person))>\n\(personContext)\n</known_about_\(Self.tagSafe(person))>")
         }
@@ -96,6 +109,19 @@ public struct TurnPrep: Codable, Sendable, Equatable {
     /// The assessor's instructions with the names filled in (also shown in "See the full prompt").
     public static func instructions(companionName: String, personName: String?) -> String {
         EngineTexts.filled(EngineTexts.turnPrepInstructions, companion: companionName, person: EngineTexts.personName(personName))
+    }
+
+    /// The tag of the candidate at this position: R1, R2…
+    public static func candidateTag(_ index: Int) -> String { "R\(index + 1)" }
+
+    /// The positions of the candidates chosen, from their tags (unknown or repeated tags left out).
+    public func recalledPositions(of candidateCount: Int) -> [Int] {
+        var seen: Set<Int> = []
+        return recalled.compactMap { tag in
+            let digits = tag.trimmingCharacters(in: CharacterSet(charactersIn: "[] Rr"))
+            guard let number = Int(digits), (1...candidateCount).contains(number), seen.insert(number - 1).inserted else { return nil }
+            return number - 1
+        }
     }
 
     static func tagSafe(_ name: String) -> String {
@@ -126,7 +152,8 @@ public struct TurnPrep: Codable, Sendable, Equatable {
         guard let decoded = try? JSONDecoder().decode(TurnPrep.self, from: Data(jsonText.utf8)) else { return nil }
         let avoided = AvoidedSubjects(avoidedSubjects)
         return TurnPrep(followUps: tidied(decoded.followUps, avoided), questions: tidied(decoded.questions, avoided),
-                        relevantInterests: tidied(decoded.relevantInterests, avoided), couldSave: tidied(decoded.couldSave, AvoidedSubjects([])))
+                        relevantInterests: tidied(decoded.relevantInterests, avoided), couldSave: tidied(decoded.couldSave, AvoidedSubjects([])),
+                        recalled: Array(decoded.recalled.prefix(maxRecalled)))
     }
 
     static func tidied(_ items: [String], _ avoided: AvoidedSubjects) -> [String] {
@@ -144,36 +171,60 @@ public struct TurnPrep: Codable, Sendable, Equatable {
 
     // MARK: The guidance for the reply
 
-    /// The guidance as it goes into the reply's prompt; nil when there is nothing to offer.
-    public func guidanceText(companionName: String, personName: String?) -> String? {
-        Self.guidanceText(prep: self, personMood: nil, companionName: companionName, personName: personName)
+    /// The potential topics and questions for the reply, best first: two follow-ups, a question and
+    /// an interest at most.
+    public var topics: [String] {
+        var seen: Set<String> = []
+        return (Array(followUps.prefix(2)) + Array(questions.prefix(1)) + Array(relevantInterests.prefix(1)))
+            .filter { item in seen.insert(item.lowercased()).inserted }
+    }
+}
+
+/// Everything the reply is given about them, in one block straight after Sam's reaction: Sam's role,
+/// how they seem, the key things happening right now, the last conversation, how they like Sam to
+/// be, what was recalled as relevant, the potential topics or questions, and what could be saved.
+public struct ReplyGuidance: Sendable {
+    /// Today's day key: the frame of reference for every date in it. nil leaves the line out.
+    public var today: String?
+    public var personMood: PersonMood?
+    /// `DayOverview.keyThingsText()`.
+    public var keyThings: String?
+    public var lastConversation: (when: String, about: String)?
+    public var likes: [String]
+    /// What was recalled for this message, a line each (`RecallIndex.briefLine`).
+    public var recalled: [String]
+    public var prep: TurnPrep?
+
+    public init(today: String? = nil, personMood: PersonMood? = nil, keyThings: String? = nil, lastConversation: (when: String, about: String)? = nil,
+                likes: [String] = [], recalled: [String] = [], prep: TurnPrep? = nil) {
+        self.today = today; self.personMood = personMood; self.keyThings = keyThings; self.lastConversation = lastConversation
+        self.likes = likes; self.recalled = recalled; self.prep = prep
     }
 
-    /// The guidance for the reply: how they seem, then what to take up, each with what to do with
-    /// it. Either may be missing (no reading yet; no notes this turn); nil when both are.
-    public static func guidanceText(prep: TurnPrep?, personMood: PersonMood?, companionName: String, personName: String?) -> String? {
-        let notes = prep.flatMap { prep in prep.isEmpty ? nil : prep }
-        guard notes != nil || personMood != nil else { return nil }
+    public func text(companionName: String, personName: String?) -> String {
         let person = EngineTexts.personName(personName)
-        var lines = [EngineTexts.turnPrepHeading]
-        if let personMood { lines.append(personMood.guidanceLine(companionName: companionName, personName: personName)) }
-        if let notes {
-            let lists: [(template: String, items: [String])] = [
-                (EngineTexts.turnPrepFollowUps, notes.followUps),
-                (EngineTexts.turnPrepQuestions, notes.questions),
-                (EngineTexts.turnPrepInterests, notes.relevantInterests),
-                (EngineTexts.turnPrepCouldSave, notes.couldSave),
-            ]
-            for list in lists where !list.items.isEmpty {
-                lines.append(list.template.replacingOccurrences(of: "{items}", with: list.items.joined(separator: "; ")))
-            }
+        var sections = [EngineTexts.turnPrepHeading + "\n" + EngineTexts.replyGuidanceRole]
+        if let today { sections.append(EngineTexts.todayLine.replacingOccurrences(of: "{today}", with: Day.long(today))) }
+        if let personMood {
+            sections.append(personMood.guidanceLine(companionName: companionName, personName: personName) + "\n" + EngineTexts.personMoodDirective)
         }
-        if personMood != nil { lines.append(EngineTexts.personMoodDirective) }
-        if let notes, !(notes.followUps.isEmpty && notes.questions.isEmpty && notes.relevantInterests.isEmpty) {
-            lines.append(EngineTexts.turnPrepDirective)
+        if let keyThings { sections.append(EngineTexts.keyThingsHeading + "\n" + keyThings) }
+        if let lastConversation {
+            sections.append(EngineTexts.lastConversationLine.replacingOccurrences(of: "{when}", with: lastConversation.when)
+                .replacingOccurrences(of: "{about}", with: lastConversation.about))
         }
-        if let notes, !notes.couldSave.isEmpty { lines.append(EngineTexts.turnPrepSaveDirective) }
-        return EngineTexts.filled(lines.joined(separator: "\n"), companion: companionName, person: person)
+        if !likes.isEmpty { sections.append(EngineTexts.likesHeading + "\n" + likes.map { like in "- " + like }.joined(separator: "\n")) }
+        if !recalled.isEmpty { sections.append(EngineTexts.recalledHeading + "\n" + recalled.map { line in "- " + line }.joined(separator: "\n")) }
+        let topics = prep?.topics ?? []
+        if !topics.isEmpty {
+            sections.append(EngineTexts.topicsHeading + "\n" + topics.map { topic in "- " + topic }.joined(separator: "\n")
+                            + "\n" + EngineTexts.turnPrepDirective)
+        }
+        if let couldSave = prep?.couldSave, !couldSave.isEmpty {
+            sections.append(EngineTexts.turnPrepCouldSave.replacingOccurrences(of: "{items}", with: couldSave.joined(separator: "; "))
+                            + "\n" + EngineTexts.turnPrepSaveDirective)
+        }
+        return EngineTexts.filled(sections.joined(separator: "\n\n"), companion: companionName, person: person)
     }
 }
 

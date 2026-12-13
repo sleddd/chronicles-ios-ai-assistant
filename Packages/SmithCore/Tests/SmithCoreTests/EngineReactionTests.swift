@@ -182,10 +182,10 @@ import Foundation
         let personMood = try #require(state.personMood)
         #expect(personMood.guidanceLine(companionName: "Sam", personName: "Alex")
             == "- How Alex seems, from their words: sounds frustrated; their mood over this conversation has been low, and their energy seems high.")
-        let guidance = try #require(TurnPrep.guidanceText(prep: nil, personMood: personMood, companionName: "Sam", personName: "Alex"))
-        #expect(guidance.hasPrefix("Use in this reply (for you only):\n- How Alex seems"))
+        let guidance = ReplyGuidance(personMood: personMood).text(companionName: "Sam", personName: "Alex")
+        #expect(guidance.contains("their life.\n\n- How Alex seems"))
         #expect(guidance.contains("match their energy rather than outpacing it"))
-        #expect(!guidance.contains("Draw on one of these"), "no notes, no directive about them")
+        #expect(!guidance.contains("Bring up at most one"), "no notes, no directive about them")
         let note = MomentNote.text(engine: engine, personality: .sam, state: state, personName: "Alex", now: engineTestDate,
                                    timeZone: TimeZone(identifier: "UTC")!, previousMessageAt: nil)
         #expect(!note.contains("How Alex seems"), "it lives in the guidance, not the note")

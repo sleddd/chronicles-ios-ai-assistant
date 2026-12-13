@@ -175,7 +175,8 @@ public struct DayOverview: Equatable, Sendable {
         if !exercise.isEmpty {
             lines.append("Exercise today: " + exercise.map { "\($0.time) \($0.routine.name) \($0.done ? "done" : "not yet")" }.joined(separator: "; "))
         }
-        if !wins.isEmpty { lines.append("Wins list: " + wins.map(\.text).joined(separator: "; ")) }
+        // Their wins list (Chronicles' dashboard), always said like the priorities
+        lines.append(WinsList.text(wins))
         for list in shoppingLists {
             let toGet = list.items.filter { !$0.checked }.map(\.name)
             lines.append("Shopping list (\(list.title)): " + (toGet.isEmpty ? "nothing left to get." : "still to get: " + toGet.joined(separator: ", ")))
@@ -185,6 +186,41 @@ public struct DayOverview: Equatable, Sendable {
         }
         return lines.joined(separator: "\n\n")
     }
+
+    /// The key things happening right now, compact, for the guidance: priorities, wins, events and
+    /// meetings, what's still on today's agenda, deadlines soon and what's overdue. nil when none.
+    public func keyThingsText() -> String? {
+        var lines: [String] = []
+        if !priorityItems.isEmpty {
+            lines.append("- Priorities: " + priorityItems.map { item in item.text + (item.done ? " (done)" : "") }.joined(separator: "; "))
+        }
+        if !wins.isEmpty { lines.append("- Wins: " + wins.map(\.text).joined(separator: "; ")) }
+        if !events.isEmpty {
+            lines.append("- Events and meetings today: " + events.map { event in
+                let when = event.allDay ? "all day" : [event.time, event.endTime].compactMap { time in time }.joined(separator: "–")
+                return (when.isEmpty ? "" : when + " ") + event.title + (event.isMeeting ? " (meeting)" : "")
+            }.joined(separator: "; "))
+        }
+        let agenda = tasksToday.filter(\.isOpen)
+        if !agenda.isEmpty {
+            lines.append("- Still on today's agenda: " + agenda.prefix(Self.keyThingsTaskLimit).map { task in
+                task.title + (task.scheduledTime.map { time in " (\(time))" } ?? "")
+            }.joined(separator: "; "))
+        }
+        if !deadlinesSoon.isEmpty {
+            lines.append("- Deadlines soon: " + deadlinesSoon.prefix(Self.keyThingsTaskLimit).map { task in
+                task.title + (task.deadline.map { deadline in " (\(Day.relative(deadline, today: today)))" } ?? "")
+            }.joined(separator: "; "))
+        }
+        if !overdue.isEmpty {
+            lines.append("- Overdue: " + overdue.prefix(3).map(\.title).joined(separator: "; ")
+                         + (overdue.count > 3 ? " and \(overdue.count - 3) more" : ""))
+        }
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
+    }
+
+    /// The most tasks named in each line of the key things.
+    static let keyThingsTaskLimit = 8
 
     func taskLine(_ task: PlanTask) -> String {
         var line = "- \(task.title)"

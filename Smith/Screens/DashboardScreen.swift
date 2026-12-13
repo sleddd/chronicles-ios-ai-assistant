@@ -141,7 +141,8 @@ struct DashboardScreen: View {
         TodaysFocusWidget(priorities: overview.priorityItems, isDone: { app.ticker.isDone($0) }, canTick: app.ticker.canTick,
                           onToggle: { priority in app.ticker.setPriority(priority, done: !app.ticker.isDone(priority)) },
                           onAdd: { text in await app.chronicles.addPriority(text) },
-                          onRemove: { priority in Task { await app.chronicles.removePriority(priority) } })
+                          onRemove: { priority in Task { await app.chronicles.removePriority(priority) } },
+                          onNewList: { await app.chronicles.newPrioritiesList() })
     }
 
     /// Home's widgets. Today's Plan with Priorities at the top, then Wellness with Meds (each pair two
@@ -235,7 +236,8 @@ struct DashboardScreen: View {
     private func winsWidget(_ overview: DayOverview) -> some View {
         WinsWidget(wins: overview.wins.map { (id: $0.id, text: $0.text) },
                    onAdd: { text in await app.chronicles.addWin(text) ? nil : (app.chronicles.lastError ?? "That didn’t save.") },
-                   onRemove: { winID in Task { await app.chronicles.removeWin(winID) } })
+                   onRemove: { winID in Task { await app.chronicles.removeWin(winID) } },
+                   onNewList: { await app.chronicles.newWinsList() })
     }
 
     private func habitsWidget(_ overview: DayOverview) -> some View {

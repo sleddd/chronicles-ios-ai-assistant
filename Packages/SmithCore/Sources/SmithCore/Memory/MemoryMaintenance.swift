@@ -10,8 +10,21 @@ public enum MemoryMaintenance {
     public static let interval: TimeInterval = 7 * 86_400
     /// The most memories read in one pass (newest first).
     public static let maxMemories = 300
-    /// How alike two memories must be (`AboutYouStore.likeness`) for a merge to count them as one.
+    /// How alike two memories must be (`AboutYouStore.likeness`) for a merge to count them as one,
+    /// and how alike an update's new wording must stay to its old one (still the same subject).
     static let sameMemoryLikeness = 0.6
+    static let sameSubjectLikeness = 0.25
+    /// How much a memory merged away must share in words with the one kept (`AboutYouStore.overlap`):
+    /// the model judges what is a duplicate; this only stops a merge of memories with little in common.
+    static let mergeOverlap = 0.4
+    /// How much of the kept memory's wording a merged wording must still carry.
+    static let mergedWordingCoverage = 0.6
+    /// The longest new wording, the longest insight, and the most insights in one pass.
+    static let maximumWording = 2000
+    static let maximumInsightLength = 300
+    static let maximumInsights = 5
+    /// The most operations asked for in one pass, so the answer stays well inside its length.
+    static let maximumOperations = 30
 
     public enum Operation: Equatable, Sendable {
         /// Genuine duplicates: the first id is kept (with `text` when given), the rest removed.
@@ -21,7 +34,22 @@ public enum MemoryMaintenance {
         case state([UUID], MemoryMetadata.State, supersededBy: UUID?)
         /// Related but distinct: linked.
         case associate([UUID])
+        /// Its wording brought up to what is current now (the old wording kept as a revision).
+        case update(UUID, text: String)
+        /// A new insight drawn from several memories (linked to them), held as inferred.
+        case insight(text: String, sources: [UUID], aboutCompanion: Bool)
+        /// Filed under the wrong kind: given this kind's tag in place of the other kinds' (the words stay as they are).
+        case file([UUID], tag: String)
     }
+
+    /// The kinds a memory can be refiled under, with what each is for (shown to the model).
+    static let filingKinds: [(tag: String, meaning: String)] = [
+        ("background", "a lasting fact about who they are and what they do"),
+        ("detail", "a small standalone fact: something they own, a song, film or dish they like"),
+        ("event", "what they did, felt or were doing on one day"),
+        ("preference", "an established like or dislike that shapes their choices"),
+        ("interest", "a subject or activity they pursue"),
+    ]
 
     /// Whether a pass is due: memory changed since the last one, and it was long enough ago.
     public static func due(_ store: AboutYouStore, now: Date = Date()) -> Bool {
@@ -52,16 +80,31 @@ public enum MemoryMaintenance {
         change nothing.
         associate: related but distinct memories worth connecting (an interest and an idea, an experience and a \
         later reflection, a project and a discovery).
+        update: one memory whose wording is out of date where later memories or recent conversations say what is \
+        current now (a project now finished, a plan that happened); give its id and the wording as it is now. Also a \
+        memory that claims more than was shown ("has always loved", "never", "everyone", "is obsessed with" from one \
+        mention): reword it to what was actually said or shown. Never for something they wrote themselves, never for \
+        an event.
+        insight: a pattern several memories or conversations show together, worth knowing ("tends to work late on \
+        app projects", "comes back to gardening when stressed"); give the ids it rests on (two or more) and one \
+        short sentence. Only what they clearly show, never a guess about who they are; at most a few, and none \
+        that an existing memory already says.
 
-        Never rewrite what happened in an event, and never generalize distinct experiences into one. Give a short \
-        reason for each operation.
+        file: a memory kept under the wrong kind (the kinds are in its tags). Give its ids and "as", one of: \
+        \(filingKinds.map { kind in "\(kind.tag) (\(kind.meaning))" }.joined(separator: "; ")). A passing moment kept as \
+        background is an event; a small fact kept as background or as a preference is a detail. Only what is clearly misfiled.
+
+        Never rewrite what happened in an event, and never generalize distinct experiences into one. Give a reason \
+        of a few words for each operation. At most \(maximumOperations) operations, the most useful first: \
+        duplicates and what is no longer current before links between related memories.
         """
     }
 
     public static var schema: JSONValue {
         ["type": "object", "properties": [
             "operations": ["type": "array", "items": ["type": "object", "properties": [
-                "op": ["type": "string", "enum": ["merge", "historical", "superseded", "associate"]],
+                "op": ["type": "string", "enum": ["merge", "historical", "superseded", "associate", "update", "insight", "file"]],
+                "as": ["type": "string", "enum": .array(filingKinds.map { kind in .string(kind.tag) })],
                 "ids": ["type": "array", "items": ["type": "string"]],
                 "by": ["type": "string"],
                 "text": ["type": "string"],
@@ -71,8 +114,11 @@ public enum MemoryMaintenance {
     }
 
     /// The memories as the model reads them: short id, text, and what matters for upkeep.
-    public static func input(_ store: AboutYouStore) -> String {
-        candidates(store).map { memory in
+    public static func input(_ store: AboutYouStore) -> String { lines(for: candidates(store)) }
+
+    /// These memories as the model reads them.
+    static func lines(for memories: [Fact]) -> String {
+        memories.map { memory in
             var parts = ["[\(AboutYouStore.shortID(memory))]", String(memory.text.prefix(500))]
             var meta = ["about: \(MemoryRecall.subject(of: memory).rawValue)"]
             if !memory.allTags.isEmpty { meta.append("tags: " + memory.allTags.joined(separator: ", ")) }
@@ -97,9 +143,26 @@ public enum MemoryMaintenance {
 
     /// The proposals that hold up: every id a memory that was read, and nothing that would lose
     /// something distinct. What doesn't hold up is dropped, never half applied.
-    public static func validated(_ text: String, store: AboutYouStore) -> [Operation] {
-        guard let response = try? JSONValue.parse(Data(text.utf8)) else { return [] }
-        let read = candidates(store)
+    /// `read`: the memories this pass was shown (all of them when none are given).
+    public static func validated(_ text: String, store: AboutYouStore, read givenRead: [Fact]? = nil,
+                                 allowInsights: Bool = true) -> [Operation] {
+        checked(text, store: store, read: givenRead, allowInsights: allowInsights)?.operations ?? []
+    }
+
+    /// Whether the answer is the whole JSON asked for (not one cut off and pieced together).
+    public static func isWhole(_ text: String) -> Bool { JSONSalvage.whole(text) != nil }
+
+    /// The proposals that pass the checks, and how many were proposed in all; nil when the answer
+    /// isn't the JSON asked for (cut off, or something else).
+    public static func checked(_ text: String, store: AboutYouStore, read givenRead: [Fact]? = nil,
+                               allowInsights: Bool = true) -> (operations: [Operation], proposed: Int)? {
+        // The JSON as asked for, or found inside other text (a model that wraps it in a sentence or a code
+        // fence), or an answer cut off at its length: every operation that arrived whole is still used
+        guard let response = JSONSalvage.whole(text)
+            ?? JSONSalvage.objects(in: text, listKey: "operations").map({ operations in ["operations": .array(operations)] as JSONValue })
+        else { return nil }
+        let read = givenRead ?? candidates(store)
+        var insightsKept = 0
         let byShort = Dictionary(read.map { (AboutYouStore.shortID($0), $0) }, uniquingKeysWith: { firstFact, _ in firstFact })
         func fact(_ idReference: String) -> Fact? {
             byShort[idReference.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))]
@@ -125,8 +188,11 @@ public enum MemoryMaintenance {
                 let text = theirs(keep) ? nil : merged.flatMap { $0.isEmpty || $0 == keep.text ? nil : String($0.prefix(2000)) }
                 // A merge says the same: the others must be near enough what the kept one says,
                 // and new wording must still say what the kept one said (never a different memory)
-                if let text, AboutYouStore.likeness(keep.text, text) < sameMemoryLikeness { continue }
-                guard facts.allSatisfy({ fact in fact.id == keep.id || AboutYouStore.likeness(fact.text, text ?? keep.text) >= sameMemoryLikeness }) else { continue }
+                // (Shared words only: two wordings of one thing can differ in "not", "rejected")
+                if let text, AboutYouStore.coverage(of: keep.text, in: text) < mergedWordingCoverage { continue }
+                guard facts.allSatisfy({ fact in
+                    fact.id == keep.id || max(AboutYouStore.overlap(fact.text, keep.text), AboutYouStore.overlap(fact.text, text ?? keep.text)) >= mergeOverlap
+                }) else { continue }
                 operations.append(.merge(keep: keep.id, remove: facts.map(\.id).filter { $0 != keep.id }, text: text))
                 used.formUnion(facts.map(\.id))
             case "historical":
@@ -145,10 +211,35 @@ public enum MemoryMaintenance {
             case "associate":
                 guard facts.count >= 2 else { continue }
                 operations.append(.associate(facts.map(\.id)))
+            case "update":
+                // One memory, not theirs, not an event, not already past; the new wording still about the same thing
+                guard facts.count == 1, let memory = facts.first, !used.contains(memory.id), !theirs(memory), !isEvent(memory),
+                      !MemoryDigest.isPast(memory),
+                      let wording = item["text"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !wording.isEmpty, wording != memory.text, wording.count <= maximumWording,
+                      AboutYouStore.overlap(memory.text, wording) >= sameSubjectLikeness else { continue }
+                operations.append(.update(memory.id, text: wording))
+                used.insert(memory.id)
+            case "insight":
+                // Rests on two or more memories, says something new, a few per pass, and only while it learns on its own
+                guard allowInsights, facts.count >= 2, insightsKept < maximumInsights,
+                      let wording = item["text"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !wording.isEmpty, wording.count <= maximumInsightLength,
+                      !MemoryDigest.available(store).contains(where: { existing in AboutYouStore.likeness(existing.text, wording) >= sameMemoryLikeness })
+                else { continue }
+                let aboutCompanion = facts.allSatisfy { fact in MemoryRecall.subject(of: fact) == .companion }
+                operations.append(.insight(text: wording, sources: facts.map(\.id), aboutCompanion: aboutCompanion))
+                insightsKept += 1
+            case "file":
+                // A known kind, and only memories not already filed under it; nothing is reworded
+                guard let tag = item["as"]?.string, filingKinds.contains(where: { kind in kind.tag == tag }) else { continue }
+                let misfiled = facts.filter { memory in !used.contains(memory.id) && !MemoryDigest.isPast(memory) && !memory.tagged(tag) }
+                guard !misfiled.isEmpty else { continue }
+                operations.append(.file(misfiled.map(\.id), tag: tag))
             default: continue
             }
         }
-        return operations
+        return (operations, response["operations"]?.array?.count ?? 0)
     }
 
     /// Applies checked operations. Returns a line for each change made.
@@ -209,6 +300,25 @@ public enum MemoryMaintenance {
                 if markedCount > 0 { done.append("Marked \(markedCount) \(markedCount == 1 ? "memory" : "memories") \(state.rawValue).") }
             case .associate(let ids):
                 if store.associate(ids, at: date) > 0 { done.append("Linked \(ids.count) related memories.") }
+            case .update(let id, let text):
+                guard store.facts.contains(where: { $0.id == id }) else { continue }
+                if store.revise(id, text: text, at: date) != nil { done.append("Brought a memory up to date.") }
+            case .file(let ids, let tag):
+                let otherKinds = Set(filingKinds.map(\.tag)).subtracting([tag])
+                for id in ids {
+                    guard let memory = store.facts.first(where: { $0.id == id }) else { continue }
+                    store.setTags(id, EntryTags.adding(tag, to: memory.allTags.filter { existing in !otherKinds.contains(existing) }), at: date)
+                    done.append("Filed a memory under \(tag).")
+                }
+            case .insight(let text, let sources, let aboutCompanion):
+                let stillThere = sources.filter { id in store.facts.contains { $0.id == id } }
+                guard stillThere.count >= 2 else { continue }
+                var metadata = MemoryMetadata()
+                metadata.evidence = .inferred
+                metadata.kinds = ["insight"]
+                metadata.relatedIDs = stillThere
+                store.remember(text, category: aboutCompanion ? .smith : .aboutYou, metadata: metadata, at: date)
+                done.append("Wrote a new insight.")
             }
         }
         store.lastMaintained = date

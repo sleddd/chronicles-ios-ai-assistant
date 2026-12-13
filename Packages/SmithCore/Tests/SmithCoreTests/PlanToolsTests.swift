@@ -239,6 +239,21 @@ import Testing
         #expect(renamed?[0].text == "Ship the launch deck" && renamed?[0].id == "p1")
         let (gone, removeMessage) = EditPrioritiesTool.apply("remove", to: items, item: "9", text: nil, position: nil)
         #expect(gone == nil && removeMessage == "There's no number 9 on the list.")
+        let (fresh, freshMessage) = EditPrioritiesTool.apply("new_list", to: items, item: nil, text: "Pay rent", position: nil)
+        #expect(fresh?.map(\.text) == ["Pay rent"] && freshMessage == "started a new priorities list with \"Pay rent\"")
+        #expect(EditPrioritiesTool.apply("new_list", to: items, item: nil, text: nil, position: nil).0 == [])
+    }
+
+    @Test func aNewPrioritiesListIsANewEntryAndTheOldOneStays() async throws {
+        let server = try planServer()
+        let fixture = try await setup(server)
+        #expect(try await fixture.tool("edit_priorities").run(["action": "new_list", "explicit": false]).contains("start a new priorities list"))
+        #expect(server.created.isEmpty)
+        #expect(try await fixture.tool("edit_priorities").run(["action": "new_list", "text": "Pay rent", "explicit": true])
+                == "Started a new priorities list with \"Pay rent\".")
+        let newList = fields(server, try #require(server.created.last))["priorities"]?.array ?? []
+        #expect(newList.map { $0["text"]?.string } == ["Pay rent"])
+        #expect(fields(server, 70)["priorities"]?.array?.count == 2, "the old list is kept")
     }
 
     @Test func prioritiesAreSavedToTheNewestList() async throws {
@@ -355,7 +370,12 @@ import Testing
         #expect(!all.contains { $0.entryID == "90" })
         #expect(fixture.snapshot.shoppingLists?.map(\.entryID) == ["91"])
         let overview = DayOverview.make(fixture.snapshot, today: "2026-11-25")
-        #expect(overview.contextText().contains("Wins list: Ran 5k"))
+        #expect(overview.contextText().contains("Wins list (1):\n- Ran 5k"))
+        #expect(try await WinsTool(snapshot: { fixture.snapshot }).run([:]) == "Wins list (1):\n- Ran 5k")
+        // The key things for the guidance carry the wins, whole
+        #expect(overview.keyThingsText()?.contains("- Wins: Ran 5k") == true)
+        #expect(!(overview.keyThingsText() ?? "").contains("CANARY"))
+        #expect(DayOverview.make(ChroniclesSnapshot(exportedAt: Date()), today: "2026-11-25").contextText().contains("Wins list: empty."))
         #expect(overview.contextText().contains("Shopping list (Weekend shop): still to get: Eggs"))
         #expect(!overview.contextText().contains("CANARY"))
 

@@ -32,6 +32,9 @@ public enum ConversationThreads {
     /// The threads a wrap-up found, saved; the ones it settled, closed. Learning paused: nothing
     /// new is saved, but settling still applies (it only closes what is there). Returns the ids
     /// of the threads saved.
+    /// How much a new open thread must share in words with one still open to be that thread again.
+    static let sameThreadOverlap = 0.6
+
     @discardableResult
     public static func record(_ result: WrapUpResult, in store: inout AboutYouStore, open asked: [Fact], at date: Date = Date()) -> [UUID] {
         // Settled: only threads that were offered to it, matched by their short id
@@ -48,10 +51,13 @@ public enum ConversationThreads {
         let stillOpen = current(store, now: date)
         for openThread in result.openThreads {
             // Already open in other words (a later wrap-up of the same conversation, or an earlier
-            // one): seen again, not added twice
-            if let same = stillOpen.first(where: { AboutYouStore.likeness($0.text, openThread.text) >= 0.6 }),
+            // one): seen again, not added twice, and worded as it stands now (the old wording kept as a
+            // revision). Matched by shared words alone: an update of the same thread can differ in "not"
+            if let same = stillOpen.first(where: { AboutYouStore.overlap($0.text, openThread.text) >= sameThreadOverlap }),
                let factIndex = store.facts.firstIndex(where: { $0.id == same.id }) {
-                store.facts[factIndex].lastSeen = date
+                if same.text != openThread.text { store.revise(same.id, text: openThread.text, at: date) }
+                if let revisedIndex = store.facts.firstIndex(where: { $0.id == same.id }) { store.facts[revisedIndex].lastSeen = date }
+                else { store.facts[factIndex].lastSeen = date }
                 continue
             }
             var threadMetadata = MemoryMetadata()

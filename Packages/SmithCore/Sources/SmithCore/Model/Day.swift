@@ -121,10 +121,34 @@ public enum Day {
         return shortFormat.string(from: parsedDate)
     }
 
+    /// How long ago a day was, counted from today, with the day itself as a frame of reference:
+    /// "today", "yesterday, Fri 11 Dec", "3 days ago, Wed 9 Dec", "2 weeks ago, Mon 23 Nov". A day
+    /// still to come reads as `relative` does.
+    public static func ago(_ day: String, today: String) -> String {
+        let days = daysBetween(day, today)
+        let howLongAgo: String
+        switch days {
+        case ..<0: return relative(day, today: today)
+        case 0: return "today"
+        case 1: howLongAgo = "yesterday"
+        case 2..<14: howLongAgo = "\(days) days ago"
+        case 14..<60: howLongAgo = "\(days / 7) weeks ago"
+        default: howLongAgo = "\(days / 30) months ago"
+        }
+        return howLongAgo + ", " + short(day)
+    }
+
+    /// "Saturday 12 December 2026"
+    public static func long(_ day: String) -> String {
+        guard let parsedDate = date(day) else { return day }
+        return longFormat.string(from: parsedDate)
+    }
+
     // Made once: these are asked for on every line of a day's review.
     // (DateFormatter is safe to read from any thread once set up.)
     private static let shortFormat = formatter("EEE d MMM")
     private static let weekdayFormat = formatter("EEEE")
+    private static let longFormat = formatter("EEEE d MMMM yyyy")
     private static func formatter(_ format: String) -> DateFormatter {
         let dateFormatter = DateFormatter()
         dateFormatter.timeZone = TimeZone(identifier: "UTC")

@@ -51,7 +51,7 @@ public enum MomentNote {
             + FeelingReasons.lines(companionName: companion, personName: personName, state: state)
             + [EngineTexts.filled(EngineTexts.reactionComesThrough, companion: companion, person: EngineTexts.personName(personName))]
 
-        // How they seem goes in the guidance for the reply (TurnPrep.guidanceText), with what to do with it
+        // How they seem goes in the guidance for the reply (ReplyGuidance), with what to do with it
         let sections = [
             EngineTexts.noteOpening,
             TimeNote.text(now: now, timeZone: timeZone, previousMessageAt: previousMessageAt,

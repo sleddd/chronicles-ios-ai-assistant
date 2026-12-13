@@ -340,13 +340,13 @@ public struct EditPrioritiesTool: LocalTool {
     public var changesData: Bool { true }
     public var name: String { "edit_priorities" }
     public var description: String {
-        "Their priorities list in Chronicles (the one on the dashboard): add an item, reword it, tick it off or untick it, move it to another place, or remove it."
+        "Their priorities list in Chronicles (the one on the dashboard): add an item, reword it, tick it off or untick it, move it to another place, or remove it. new_list starts a fresh list (the old one stays in Chronicles), with text as its first item if given."
     }
     public var inputSchema: JSONValue {
         ["type": "object", "properties": [
-            "action": ["type": "string", "enum": ["add", "rename", "done", "undone", "move", "remove"]],
-            "item": ["type": "string", "description": "Words from the item, or its number in the list (1 = first). Not for add."],
-            "text": ["type": "string", "description": "add / rename: the item's words"],
+            "action": ["type": "string", "enum": ["add", "rename", "done", "undone", "move", "remove", "new_list"]],
+            "item": ["type": "string", "description": "Words from the item, or its number in the list (1 = first). Not for add or new_list."],
+            "text": ["type": "string", "description": "add / rename: the item's words; new_list: the first item (optional)"],
             "position": ["type": "integer", "minimum": 1, "description": "add / move: where it goes (1 = top). Default: the end for add."],
             "explicit": explicitProperty,
         ], "required": ["action", "explicit"], "additionalProperties": false]
@@ -392,7 +392,10 @@ public struct EditPrioritiesTool: LocalTool {
             let (itemIndex, problem) = index(); guard let itemIndex else { return (nil, problem) }
             let removedItem = list.remove(at: itemIndex)
             return (list, "removed \"\(removedItem.text)\" from the priorities")
-        default: return (nil, "action must be add, rename, done, undone, move or remove.")
+        case "new_list":
+            guard !words.isEmpty else { return ([], "started a new priorities list") }
+            return ([.init(text: words, done: false, id: UUID().uuidString.lowercased())], "started a new priorities list with \"\(words)\"")
+        default: return (nil, "action must be add, rename, done, undone, move, remove or new_list.")
         }
     }
 
@@ -406,7 +409,8 @@ public struct EditPrioritiesTool: LocalTool {
         guard preview != nil else { return said }
         guard input["explicit"]?.bool == true else {
             // "ticked off \"Call Mum\"" → "tick off \"Call Mum\"", for the question
-            let verbs = [("added", "add"), ("reworded", "reword"), ("ticked off", "tick off"), ("unticked", "untick"), ("moved", "move"), ("removed", "remove")]
+            let verbs = [("added", "add"), ("reworded", "reword"), ("ticked off", "tick off"), ("unticked", "untick"), ("moved", "move"), ("removed", "remove"),
+                         ("started", "start")]
             let ask = verbs.first { said.hasPrefix($0.0) }.map { verbPair in verbPair.1 + said.dropFirst(verbPair.0.count) } ?? said
             return askFirst(ask)
         }
@@ -418,6 +422,8 @@ public struct EditPrioritiesTool: LocalTool {
 
         // One new list a day at a time: an add that waited while another made the list goes on that list
         return try await WriteQueue.shared.run(WriteQueue.prioritiesKey(day: context.today)) {
+            // A fresh list: a new Priorities entry, which becomes the one on the dashboard
+            if action == "new_list", let list = preview { return try await startList(list, said: said, writer) }
             var listEntryID = snapshot.priorities?.entryID.flatMap(Int.init)
             if listEntryID == nil { listEntryID = await context.snapshot()?.priorities?.entryID.flatMap(Int.init) }
             guard let entryID = listEntryID else {
@@ -435,7 +441,8 @@ public struct EditPrioritiesTool: LocalTool {
         if await context.isKeptFromAI(topic: topic) { return "They keep Priorities from AI, so you can't start a list. They can do it in Chronicles." }
         let shape = ChroniclesShapes.newPriorities(list, day: context.today, topicID: topic)
         let id = try await writer.createEntry(content: shape.content, metadata: shape.metadata, now: context.now())
-        let writeResult = WriteResult(summary: "Started a priorities list: \(said).", undo: .deleteEntry(id: id))
+        let summary = said.hasPrefix("started") ? said.prefix(1).uppercased() + said.dropFirst() + "." : "Started a priorities list: \(said)."
+        let writeResult = WriteResult(summary: summary, undo: .deleteEntry(id: id))
         await context.didWrite(writeResult)
         return writeResult.summary
     }

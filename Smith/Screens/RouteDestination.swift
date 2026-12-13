@@ -11,6 +11,7 @@ struct RouteDestination: View {
         case .aboutMe: LegacyPage(title: "Memory") { AboutYouView() }
         case .context: ContextScreen()
         case .aiMemory(let tab): AIMemoryScreen(initialTab: tab)
+        case .fullSummary: FullSummaryScreen()
         case .memorySection(let section): MemorySectionScreen(section: section)
         case .models: ModelsScreen()
         case .intelligence: IntelligenceScreen()

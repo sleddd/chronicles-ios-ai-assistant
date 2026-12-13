@@ -54,6 +54,7 @@ extension SmithBrain {
         case "plan_review": "Looked up: your plans for the days ahead"
         case "medications": "Looked up: your medications"
         case "priorities": "Looked up: your priorities list"
+        case "wins": "Looked up: your wins list"
         case "react": "Reacted to your message"
         case "discover_tools": "Finding the right tools"
         case "express": "Made a face"

@@ -36,10 +36,9 @@ import Testing
         var store = AboutYouStore()
         let kept = store.remember("Likes green tea in the morning with honey and lemon", category: .likes, at: now)
         let other = store.remember("Likes green tea with honey most mornings", category: .likes, at: now)
-        #expect(AboutYouStore.likeness(kept.text, other.text) >= MemoryMaintenance.sameMemoryLikeness)
+        #expect(AboutYouStore.overlap(kept.text, other.text) >= MemoryMaintenance.mergeOverlap)
         let drifted = "Green tea most mornings at the office desk"
-        #expect(AboutYouStore.likeness(other.text, drifted) >= MemoryMaintenance.sameMemoryLikeness)
-        #expect(AboutYouStore.likeness(kept.text, drifted) < MemoryMaintenance.sameMemoryLikeness)
+        #expect(AboutYouStore.coverage(of: kept.text, in: drifted) < MemoryMaintenance.mergedWordingCoverage)
         let rejected = MemoryMaintenance.validated(
             #"{"operations":[{"op":"merge","ids":["\#(shortID(kept))","\#(shortID(other))"],"text":"\#(drifted)","reason":"same"}]}"#, store: store)
         #expect(rejected.isEmpty)

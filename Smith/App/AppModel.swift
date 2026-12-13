@@ -99,7 +99,11 @@ final class AppModel {
         chronicles.onLock = { [unowned self] in self.lockedOut() }
         // The half-written drafts are sealed in the vault while its key is still here, and come back at unlock
         store.onBeforeVaultCloses = { [unowned self] in self.sealDraftsForLock() }
-        store.onVaultOpened = { [unowned self] in self.restoreDraftsAfterUnlock() }
+        store.onVaultOpened = { [unowned self] in
+            self.restoreDraftsAfterUnlock()
+            // What can be recalled, brought up to date in the background
+            self.brain.recall.refresh(force: true)
+        }
         chronicles.onAIChoiceChanged = { [unowned self] in self.brain.refreshHeadline() }
         ReminderNotifier.shared.start()
         // Not while locked, when the list is out of memory and the notifications already set
@@ -160,6 +164,7 @@ final class AppModel {
     func eraseEverything() {
         chronicles.disconnect()
         startOver()
+        brain.recall.erase()
         store.eraseAll()
         brain.refreshHeadline()
         handsFree = false

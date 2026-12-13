@@ -12,13 +12,18 @@ struct TodaysFocusWidget: View {
     var onAdd: (String) async -> String? = { _ in nil }
     /// Takes a priority off the list.
     var onRemove: ((PriorityList.Item) -> Void)? = nil
+    /// Starts a fresh priorities list; nil when saved, else why not. No button when nil.
+    var onNewList: (() async -> String?)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             WidgetHeader(title: "Today’s Priorities") {
                 TargetOutlineIcon(color: Theme.planAccent)
             } trailing: {
-                SmithText("\(priorities.filter(isDone).count)/\(priorities.count)", .widgetNote).lineLimit(1).fixedSize()
+                HStack(spacing: 20) {
+                    SmithText("\(priorities.filter(isDone).count)/\(priorities.count)", .widgetNote).lineLimit(1).fixedSize()
+                    if let onNewList { NewListButton(listName: "priorities", onStart: onNewList) }
+                }
             }
             DividedRows {
                 ForEach(priorities, id: \.key) { priority in

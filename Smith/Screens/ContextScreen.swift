@@ -36,7 +36,7 @@ struct ContextScreen: View {
         let companion = CompanionName.resolved(app.store.settings.name)
         RowGroup {
             ForEach(MemorySummary.Section.allCases, id: \.self) { section in
-                LinkRow(.memorySection(section), icon: "circle.hexagongrid", title: section.title(name: companion),
+                LinkRow(.memorySection(section), icon: "circle.hexagongrid", title: section.title(name: companion, user: SmithContext.userName(app.store.snapshot)),
                         accessory: .count(sections[section]?.count ?? 0))
             }
         }

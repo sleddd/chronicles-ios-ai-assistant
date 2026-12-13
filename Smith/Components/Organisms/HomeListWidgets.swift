@@ -6,11 +6,16 @@ struct WinsWidget: View {
     let onAdd: (String) async -> String?
     /// Takes a win off the list, by its id.
     var onRemove: ((String) -> Void)? = nil
+    /// Starts a fresh wins list; nil when saved, else why not. No button when nil.
+    var onNewList: (() async -> String?)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             WidgetHeader(title: "Wins") { symbol("trophy") } trailing: {
-                SmithText("\(wins.count) today", .widgetNote).lineLimit(1).fixedSize()
+                HStack(spacing: 20) {
+                    SmithText("\(wins.count) today", .widgetNote).lineLimit(1).fixedSize()
+                    if let onNewList { NewListButton(listName: "wins", onStart: onNewList) }
+                }
             }
             DividedRows(rowPadding: 14) {
                 ForEach(wins, id: \.id) { win in

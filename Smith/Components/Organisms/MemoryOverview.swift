@@ -11,9 +11,10 @@ struct MemoryOverview: View {
         let companion = CompanionName.resolved(store.settings.name)
         let sections = MemorySummary.inputs(store.aboutYou)
         let moments = sections[.shared]?.count ?? 0
-        NavigationLink(value: Route.aiMemory(.summary)) { summaryCard }
+        NavigationLink(value: Route.fullSummary) { summaryCard }
             .buttonStyle(.tap)
-        LinkRow(.aiMemory(.summary), icon: "text.alignleft", title: "Full Summary", detail: "Everything \(companion) keeps, section by section").surface()
+        LinkRow(.fullSummary, icon: "text.alignleft", title: "Full Summary", detail: "Everything \(companion) knows about you, written out to read").surface()
+        LinkRow(.aiMemory(.summary), icon: "slider.horizontal.3", title: "Manage Memory", detail: "The memories behind the summary, and memory settings").surface()
         LinkRow(.aiMemory(.summary), icon: "star", title: "Meaningful Moments", detail: "Highlights, wins, and what stood out", accessory: .count(moments)).surface()
         LinkRow(.aiMemory(.history), icon: "bubble.left", title: "Recent Conversations", detail: "Your latest chats with \(companion)", accessory: .count(store.conversations.count)).surface()
     }
@@ -21,7 +22,9 @@ struct MemoryOverview: View {
     /// The opening of the written summary as one plain paragraph, in a card like the widgets.
     private var summaryCard: some View {
         let store = app.store
-        let written = store.memorySummary.current(store.aboutYou).first?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        // The opening of the summary: its first part with text (the last written while it is being rewritten)
+        let written = store.memorySummary.shown(store.aboutYou, hasMaterial: store.settings.memoryEnabled)
+            .compactMap(\.fullText).first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let paragraph = written.isEmpty
             ? "Your memory is just beginning. It grows as you talk, and as you tell \(CompanionName.resolved(store.settings.name)) what to keep."
             : written

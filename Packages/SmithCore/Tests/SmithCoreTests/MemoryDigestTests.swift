@@ -11,7 +11,7 @@ import Testing
         return metadata
     }
 
-    @Test func openingHoldsOwnViewsStyleThreadsAndMeaningfulButNotPrivateOrPast() throws {
+    @Test func theCoreHoldsStyleAndOpenThreadsOnlyTheRestIsRecalled() throws {
         var store = AboutYouStore()
         let own = store.remember("I find tidal patterns fascinating", category: .smith)
         let style = store.remember("Prefers short replies in the morning", category: .style)
@@ -19,44 +19,25 @@ import Testing
                                 metadata: makeMetadata(kinds: ["prospective"], state: .unresolved))
         let moment = store.remember("Finished the first marathon", category: .aboutYou, metadata: makeMetadata(significance: .meaningful))
         let ordinary = store.remember("Owns a blue bicycle", category: .aboutYou)
-        let past = store.remember("I used to dislike jazz", category: .smith, metadata: makeMetadata(state: .superseded))
         let secret = store.remember("A private matter", category: .sensitive)
         let opening = try #require(MemoryDigest.opening(store: store, conversations: []))
-        // An ordinary memory comes in as an insight; the past and the private never do
-        for shown in [own, style, thread, moment, ordinary] {
+        for shown in [style, thread] {
             #expect(opening.text.contains(shown.text))
             #expect(opening.noteIDs.contains(shown.id))
         }
-        for left in [past, secret] { #expect(!opening.text.contains(left.text)) }
+        // Recalled when they fit, not inserted at the start; the private never
+        for left in [own, moment, ordinary, secret] { #expect(!opening.text.contains(left.text)) }
         #expect(opening.text.hasPrefix(MemoryDigest.header))
         #expect(MemoryDigest.opening(store: AboutYouStore(), conversations: []) == nil)
     }
 
-    @Test func openingIsBoundedAndTakesRecentSummaries() throws {
-        var store = AboutYouStore()
-        for ideaNumber in 0..<60 { store.remember("I keep thinking about idea number \(ideaNumber) " + String(repeating: "x", count: 200), category: .smith) }
+    @Test func theCoreTakesTheLastConversationOnly() throws {
         let summaries = (1...5).map { day in ConversationSummary(day: "2026-12-0\(day)", text: "Talked about topic \(day).",
-                                                          at: Date(timeIntervalSince1970: Double(day) * 1000), noteIDs: []) }
-        let opening = try #require(MemoryDigest.opening(store: store, conversations: summaries, maxCharacters: 4000))
-        #expect(opening.text.count < 5000)
-        #expect(opening.noteIDs.count <= 12)
-        #expect(opening.text.contains("Talked about topic 5.") || opening.summaryIDs.isEmpty)
-        #expect(!opening.text.contains("Talked about topic 1."))
-    }
-
-    @Test func matchesNeedSpecificOrSeveralWordsAndBringLinkedNotes() throws {
-        var store = AboutYouStore()
-        let music = store.remember("Talked about medieval polyphony and choirs", category: .aboutYou)
-        let linked = store.remember("I wonder whether stone vaults shaped how chants were written", category: .smith,
-                                metadata: makeMetadata(.reflection, kinds: ["associative"], related: [music.id]))
-        let unrelated = store.remember("Owns a blue bicycle", category: .aboutYou)
-        let hit = try #require(MemoryDigest.matches(store: store, conversations: [], message: "I heard some polyphony today", excluding: []))
-        #expect(hit.ids.contains(music.id) && hit.ids.contains(linked.id))
-        #expect(!hit.ids.contains(unrelated.id))
-        // A short common word alone isn't enough
-        #expect(MemoryDigest.matches(store: store, conversations: [], message: "the blue one", excluding: []) == nil)
-        // Already shown in this conversation: not again
-        #expect(MemoryDigest.matches(store: store, conversations: [], message: "polyphony again", excluding: hit.ids) == nil)
+                                                                 at: Date(timeIntervalSince1970: Double(day) * 1000), noteIDs: []) }
+        let opening = try #require(MemoryDigest.opening(store: AboutYouStore(), conversations: summaries))
+        #expect(opening.text.contains("It was about: Talked about topic 5."))
+        #expect(!opening.text.contains("topic 4"))
+        #expect(opening.summaryIDs.count == 1)
     }
 
     @Test func deletingANoteHidesOnlyTheSummariesThatDrewOnIt() {
@@ -95,21 +76,54 @@ import Testing
         #expect(!WrapUp.instructions(name: "Alex").contains("assistant"))
     }
 
-    @Test func tenOpenThreadsAndTenInsightsTakenInTurnAcrossKinds() throws {
+    @Test func atMostFiveOpenThreadsAtTheStart() throws {
         var store = AboutYouStore()
-        for number in 1...14 {
+        for number in 1...9 {
             store.remember("Unfinished thread \(number)", category: .aboutYou, metadata: makeMetadata(kinds: ["prospective"], state: .unresolved))
         }
-        for number in 1...12 { store.remember("Background fact \(number)", category: .aboutYou) }
-        for number in 1...3 { store.remember("Likes thing \(number)", category: .likes) }
         let opening = try #require(MemoryDigest.opening(store: store, conversations: [])).text
-        let threads = opening.components(separatedBy: "Unfinished thread ").count - 1
-        #expect(threads == MemoryDigest.openThreadLimit)
-        #expect(opening.contains("Insights about the user:"))
-        let insights = (opening.components(separatedBy: "Background fact ").count - 1) + (opening.components(separatedBy: "Likes thing ").count - 1)
-        #expect(insights == MemoryDigest.insightLimit)
-        // Taken in turn: all three likes make it in beside the many background facts
-        #expect(opening.components(separatedBy: "Likes thing ").count - 1 == 3)
+        #expect(opening.components(separatedBy: "Unfinished thread ").count - 1 == MemoryDigest.openThreadLimit)
     }
 }
+
+@Suite struct ReplyGuidanceMemoryTests {
+    @Test func datesAreCountedFromTodayWithTheDayItself() {
+        #expect(Day.ago("2026-12-12", today: "2026-12-12") == "today")
+        #expect(Day.ago("2026-12-11", today: "2026-12-12") == "yesterday, Fri 11 Dec")
+        #expect(Day.ago("2026-12-09", today: "2026-12-12") == "3 days ago, Wed 9 Dec")
+        #expect(Day.ago("2026-11-20", today: "2026-12-12") == "3 weeks ago, Fri 20 Nov")
+        #expect(Day.long("2026-12-12") == "Saturday 12 December 2026")
+        let guidance = ReplyGuidance(today: "2026-12-12").text(companionName: "Sam", personName: "Alex")
+        #expect(guidance.contains("Today is Saturday 12 December 2026. Every date here is counted from today"))
+    }
+
+    @Test func aConversationSavedAgainTodayIsStillAboutTheDayItWasHad() {
+        let now = ISO8601DateFormatter().date(from: "2026-12-12T15:00:00Z")!
+        let utc = TimeZone(identifier: "UTC")!
+        let resaved = ConversationSummary(day: "2026-12-11", text: "They talked about dinner.", at: now)
+        #expect(MemoryDigest.lastConversation([resaved], store: AboutYouStore(), now: now, timeZone: utc)?.when == "yesterday, Fri 11 Dec")
+    }
+
+    @Test func theLastConversationEndsAtASentenceNeverMidWord() {
+        let long = "They planned the garden. " + String(repeating: "They talked about seeds and soil. ", count: 20)
+        let ended = MemoryDigest.endedAtSentence(long, within: 120)
+        #expect(ended.hasSuffix(".") && ended.count <= 120)
+        let oneSentence = String(repeating: "word ", count: 80)
+        let cut = MemoryDigest.endedAtSentence(oneSentence, within: 50)
+        #expect(cut.hasSuffix("word…") && cut.count <= 51)
+        #expect(MemoryDigest.endedAtSentence("Short.", within: 50) == "Short.")
+    }
+
+    @Test func aRecalledItemIsOneShortLineWithWhereAndWhen() throws {
+        let entry = RecallItem(source: .chroniclesEntry, sourceID: "7", text: "Went to the concert.\nIt was great.",
+                               date: Date(timeIntervalSince1970: 40 * 86_400), label: "Journal")
+        // Dated from today, with the day itself as the frame of reference
+        let entryDay = Day.key(for: try #require(entry.date))
+        let line = RecallIndex.briefLine(entry, today: Day.addDays(entryDay, 3))
+        #expect(line == "Went to the concert. It was great. (their Journal entry, 3 days ago, \(Day.short(entryDay)))")
+        #expect(RecallIndex.briefLine(entry, today: entryDay).hasSuffix("(their Journal entry, today)"))
+        #expect(!line.contains("\n"))
+    }
+}
+
 

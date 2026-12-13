@@ -55,6 +55,11 @@ struct SettingsView: View {
         let settings = store.settings
         GlassCard(title: "Memory and concerns") {
             Toggle("Memory", isOn: store.setting(\.memoryEnabled))
+            Toggle("Reference saved memories", isOn: store.setting(\.referenceSavedMemories))
+            Toggle("Reference chat history", isOn: store.setting(\.referenceChatHistory))
+            Toggle("Reference Chronicles entries", isOn: store.setting(\.referenceChroniclesEntries))
+            Button(app.brain.dreaming ? "Dreaming…" : "Dream now") { Task { await app.brain.dream(asked: true) } }
+                .buttonStyle(.tap).foregroundStyle(Theme.planAccent).font(Theme.rounded(13, .medium)).disabled(app.brain.dreaming)
             Button("See what \(settings.name) remembers") { app.navigate(to: .aboutMe) }
                 .buttonStyle(.tap).foregroundStyle(Theme.planAccent).font(Theme.rounded(13, .medium))
             Text("\(settings.name) may mention a concern at most once a week:").font(Theme.rounded(13)).foregroundStyle(Theme.dim)

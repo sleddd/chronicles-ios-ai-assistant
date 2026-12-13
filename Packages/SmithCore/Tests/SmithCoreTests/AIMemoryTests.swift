@@ -59,7 +59,6 @@ import Testing
         store.remember("Prefers short replies in the morning", category: .style)
         let opening = try #require(MemoryDigest.opening(store: store, conversations: [], user: "Alex"))
         #expect(opening.text.contains("How Alex likes you to be"))
-        #expect(opening.text.contains("(about you"))
         #expect(opening.text.contains("(about Alex"))
         #expect(MemorySummary.Section.background.contextTitle(user: "Alex") == "Alex's background")
         #expect(MemorySummary.Section.background.contextTitle(user: nil) == "The user's background")
@@ -240,7 +239,7 @@ import Testing
         let parsed = MemorySummary.parse(#"{"sections":[{"section":"background","text":"Works as a carpenter."},{"section":"interests","text":"Not asked."}]}"#,
                                          asked: [.background])
         #expect(parsed == [.background: "Works as a carpenter."])
-        #expect(MemorySummary.instructions(name: "Sam").contains("Use only information supported by the supplied memories."))
+        #expect(MemorySummary.instructions(name: "Sam").contains("Use only information supported by what is supplied."))
     }
 
     @Test func theFoundationalPromptDescribesAIMemory() {
@@ -314,9 +313,9 @@ import Testing
     @Test func theOpeningSaysWhenTheyLastTalkedAndThatItIsNotAnAgenda() {
         let yesterday = ConversationSummary(day: "2026-12-08", text: "Talked about the interview on 9 December.", at: Self.now.addingTimeInterval(-86400))
         let text = MemoryDigest.opening(store: AboutYouStore(), conversations: [yesterday], now: Self.now, timeZone: Self.utc)?.text ?? ""
-        #expect(text.contains("Last conversation: yesterday."))
+        #expect(text.contains("Last conversation: yesterday, Tue 8 Dec."))
         #expect(text.contains("It provides awareness, not an agenda."))
-        #expect(MemoryDigest.lastTalked([yesterday], now: Self.now.addingTimeInterval(20 * 86400), timeZone: Self.utc) == "3 weeks ago")
+        #expect(MemoryDigest.lastTalked([yesterday], now: Self.now.addingTimeInterval(20 * 86400), timeZone: Self.utc) == "3 weeks ago, Tue 8 Dec")
         #expect(MemoryDigest.lastTalked([], now: Self.now, timeZone: Self.utc) == nil)
     }
 }
@@ -340,7 +339,7 @@ import Testing
         // Session 2, Wednesday evening: the opening knows when they talked and what is open
         let session2At = Self.at("2026-12-09T18:00:00Z")
         let opening2 = try #require(MemoryDigest.opening(store: store, conversations: conversations, now: session2At, timeZone: Self.utc)).text
-        #expect(opening2.contains("Last conversation: yesterday."))
+        #expect(opening2.contains("Last conversation: yesterday, Tue 8 Dec."))
         #expect(opening2.contains("Interview at the design studio"))
         #expect(opening2.contains("on 9 December"))   // the summary's date, not "tomorrow"
 
@@ -354,7 +353,7 @@ import Testing
         // Session 3, four days later: only the new thread is open; the interview is history
         let session3At = Self.at("2026-12-13T10:00:00Z")
         let opening3 = try #require(MemoryDigest.opening(store: store, conversations: conversations, now: session3At, timeZone: Self.utc)).text
-        #expect(opening3.contains("Last conversation: 4 days ago."))
+        #expect(opening3.contains("Last conversation: 4 days ago, Wed 9 Dec."))
         #expect(opening3.contains("Waiting to hear back"))
         #expect(!opening3.contains("[\(threadID)]"))
         #expect(store.facts.first { AboutYouStore.shortID($0) == threadID }?.metadata?.state == .historical)
@@ -363,7 +362,7 @@ import Testing
         let session4At = Self.at("2027-01-10T10:00:00Z")
         #expect(ConversationThreads.current(store, now: session4At).isEmpty)
         let opening4 = MemoryDigest.opening(store: store, conversations: conversations, now: session4At, timeZone: Self.utc)?.text ?? ""
-        #expect(!opening4.contains("Waiting to hear back from the design studio (") && opening4.contains("Last conversation: 4 weeks ago."))
+        #expect(!opening4.contains("Waiting to hear back from the design studio (") && opening4.contains("Last conversation: 4 weeks ago, Wed 9 Dec."))
         #expect(store.facts.count == 2)
     }
 }

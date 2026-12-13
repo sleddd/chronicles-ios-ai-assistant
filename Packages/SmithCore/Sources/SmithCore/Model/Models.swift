@@ -321,6 +321,12 @@ public struct WinsList: Codable, Equatable, Sendable {
     public var entryID: String
     public var day: String
     public var items: [Item]
+
+    /// The list as Smith reads it.
+    public static func text(_ items: [Item]) -> String {
+        guard !items.isEmpty else { return "Wins list: empty." }
+        return "Wins list (\(items.count)):\n" + items.map { win in "- " + win.text }.joined(separator: "\n")
+    }
 }
 
 /// One meal planned on a day in a weekly menu: which meal of the day, and what.

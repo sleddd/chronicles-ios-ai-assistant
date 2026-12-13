@@ -61,13 +61,14 @@ public enum MemoryTags {
 
     /// Foundational classifications for memories, with what each means (shown to the model).
     public static let foundational: [(tag: String, meaning: String)] = [
-        ("background", "personal and professional history"),
+        ("background", "lasting facts about who they are and what they do: personal and professional history, never what they did on one day"),
         ("personality", "characteristics and dispositions"),
         ("values", "principles and perspectives"),
         ("interest", "intellectual or recreational interests"),
-        ("preference", "likes and dislikes"),
+        ("preference", "established likes and dislikes that shape their choices"),
+        ("detail", "a small standalone fact about them: something they own, a song, film or dish they like; not their history, character or a lasting preference"),
         ("interaction", "how they like conversation to go: tone, words, boundaries"),
-        ("event", "experiences and incidents"),
+        ("event", "experiences and incidents, and passing moments: what they did, felt or were doing on a given day"),
         ("project", "projects and endeavors"),
         ("conversation", "conversational continuity"),
         ("idea", "concepts and intellectual explorations"),

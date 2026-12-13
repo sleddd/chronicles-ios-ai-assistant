@@ -123,6 +123,16 @@ public struct AboutThem: Codable, Sendable, Equatable {
         return AboutThem(interests: interests, ratherNotTalkAbout: ratherNot, likes: likes, dislikes: dislikes)
     }
 
+    /// The qualities they said they most value (asked when getting set up earlier), by name.
+    public static func values(from answers: QuestionnaireAnswers) -> [String] {
+        unique(answers.chosen(.valuedQualities).map { optionID in
+            valuedQualityLabels[optionID] ?? optionID.replacingOccurrences(of: "_", with: " ")
+        } + FreeTextItems.interests(from: answers.text(.valuedQualities)))
+    }
+    static let valuedQualityLabels = ["honesty": "honesty", "compassion": "compassion", "courage": "courage", "curiosity": "curiosity",
+                                      "individuality": "individuality", "integrity": "integrity", "creativity": "creativity",
+                                      "loyalty": "loyalty", "open_mindedness": "open-mindedness", "fairness": "fairness"]
+
     static func unique(_ items: [String]) -> [String] {
         var seen: Set<String> = []
         return items.filter { item in seen.insert(item.lowercased()).inserted }

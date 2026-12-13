@@ -34,7 +34,7 @@ struct AboutYouView: View {
             }
 
             ForEach(current, id: \.section) { item in
-                SectionLabel(item.section.title(name: name))
+                SectionLabel(item.section.title(name: name, user: SmithContext.userName(app.store.snapshot)))
                 Text(item.text).font(Theme.rounded(14)).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
             }
             if current.isEmpty && stale.isEmpty {

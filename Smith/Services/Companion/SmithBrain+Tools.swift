@@ -29,7 +29,7 @@ extension SmithBrain {
             TodayOverviewTool(context: fresh), FindTasksTool(snapshot: currentSnapshot), PlanReviewTool(snapshot: currentSnapshot, today: { smithContext.today }),
             GoalsProgressTool(snapshot: currentSnapshot), BillsDueTool(context: fresh),
             MedicationsTool(snapshot: currentSnapshot, today: { smithContext.today }), FindMediaTool(snapshot: currentSnapshot),
-            PrioritiesTool(snapshot: currentSnapshot),
+            PrioritiesTool(snapshot: currentSnapshot), WinsTool(snapshot: currentSnapshot),
         ]
         let actionContext = actions && chronicles.isUnlocked ? turnActionContext() : nil
         let chat: [LocalTool] = reads.map { readTool in FreshRead(readTool, before: synced) } + [
@@ -96,7 +96,7 @@ extension SmithBrain {
         return [AddTaskTool(actionContext), SetTaskStatusTool(actionContext), EditTaskTool(actionContext), TaskBlockersTool(actionContext), DeleteTaskTool(actionContext),
                 EditPrioritiesTool(actionContext), EditEventTool(actionContext), ApplyPlanTool(actionContext), UndoChangeTool(actionContext),
                 LogMealTool(actionContext, userMessage: userMessage, earlierMessages: earlierMessageTexts),
-                AddWinTool { [weak self] text in await self?.addWinFromChat(text) ?? "The win couldn't be added just now." },
+                AddWinTool { [weak self] text, newList in await self?.addWinFromChat(text, newList: newList) ?? "The win couldn't be added just now." },
                 UpdateWellnessTool(actionContext, userMessage: userMessage),
                 AddMediaTool(actionContext, userMessage: userMessage), UpdateMediaTool(actionContext, userMessage: userMessage), SaveNoteTool(actionContext),
                 AddRecipeTool(actionContext), UpdateRecipeTool(actionContext), AddToShoppingListTool(actionContext),

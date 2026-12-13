@@ -973,17 +973,18 @@ public struct UndoChangeTool: LocalTool {
 /// Adds a win to today's Wins list in Chronicles (starting it when there isn't one). Only with
 /// their go-ahead: they asked, or said yes when the companion offered.
 public struct AddWinTool: LocalTool {
-    /// Adds the win; returns what happened, in words for the model.
-    let add: @Sendable (String) async -> String
-    public init(add: @escaping @Sendable (String) async -> String) { self.add = add }
+    /// Adds the win (on a fresh list when the second value is true); returns what happened, in words for the model.
+    let add: @Sendable (String, Bool) async -> String
+    public init(add: @escaping @Sendable (String, Bool) async -> String) { self.add = add }
     public var changesData: Bool { true }
     public var name: String { "add_win" }
     public var description: String {
-        "Adds a win (something they got done or are glad about) to today's Wins list in Chronicles. Only when they asked or said yes."
+        "Adds a win (something they got done or are glad about) to their Wins list in Chronicles. new_list: true starts a fresh Wins list with it (the old one stays in Chronicles), only when they ask for a new list. Only when they asked or said yes."
     }
     public var inputSchema: JSONValue {
         ["type": "object", "properties": [
             "text": ["type": "string", "description": "The win, short, in their words."],
+            "new_list": ["type": "boolean", "description": "Start a fresh Wins list with this win. Default false."],
             "explicit": explicitProperty,
         ], "required": ["text", "explicit"], "additionalProperties": false]
     }
@@ -991,8 +992,11 @@ public struct AddWinTool: LocalTool {
     public func run(_ input: JSONValue) async throws -> String {
         let text = (input["text"]?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return "No win given." }
-        guard input["explicit"]?.bool == true else { return askFirst("add \"\(text)\" to today's wins") }
-        return await add(String(text.prefix(Self.maxLength)))
+        let newList = input["new_list"]?.bool == true
+        guard input["explicit"]?.bool == true else {
+            return askFirst(newList ? "start a new wins list with \"\(text)\"" : "add \"\(text)\" to today's wins")
+        }
+        return await add(String(text.prefix(Self.maxLength)), newList)
     }
 }
 
