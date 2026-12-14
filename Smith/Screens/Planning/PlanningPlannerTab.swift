@@ -15,7 +15,8 @@ private struct PlannerItem: Identifiable {
 
 /// The planner: a day's hours, a week, or a month, with calendar events and the tasks planned (or
 /// due) on each day, and the tasks with no day to the side (beneath on a phone). A task ticks here
-/// and opens to change, its day and time included.
+/// and opens to change; it drags to another day or hour, or back to Unscheduled; an empty hour
+/// tapped adds a task there.
 struct PlanningPlannerTab: View {
     enum Mode: String, CaseIterable, Hashable { case day, week, month
         var title: String { rawValue.capitalized }
@@ -27,6 +28,26 @@ struct PlanningPlannerTab: View {
     @State private var mode = Mode.day
     @State private var focusDay: String?
     @State private var showsIdeas = false
+    /// Tasks dropped somewhere and still saving: the day and time they were put on.
+    @State private var moved: [String: (day: String?, time: String?)] = [:]
+
+    /// What a dragged task carries: its id, marked as Smith's so other text isn't taken for one.
+    static let dragPrefix = "smith-plan-task:"
+
+    /// What a drop does to the task's time.
+    private enum TimeChange { case keep, clear, set(String) }
+
+    /// The tasks as they show: those dropped somewhere already there.
+    private var tasks: [PlanTask] {
+        guard !moved.isEmpty else { return board.tasks }
+        return board.tasks.map { task in
+            guard let place = moved[task.id] else { return task }
+            var shown = task
+            shown.scheduledDate = place.day
+            shown.scheduledTime = place.time
+            return shown
+        }
+    }
 
     private var day: String { focusDay ?? board.today }
     private static let hourHeight: CGFloat = 52
@@ -39,6 +60,7 @@ struct PlanningPlannerTab: View {
                 PlanSegmented(choices: Mode.allCases, selection: $mode) { $0.title }
                 PlanStepper(label: periodLabel, onBack: { step(-1) }, onForward: { step(1) })
                 PlanPill(title: "Today") { focusDay = nil }
+                PlanNewPill(title: "New task") { app.openPlanItem = .newTask(TaskPreset(day: day)) }
             }
             if isWide && mode != .month {
                 HStack(alignment: .top, spacing: Theme.Space.extraLarge) {
@@ -91,7 +113,7 @@ struct PlanningPlannerTab: View {
             return PlannerItem(id: "event-\(event.id)-\(day)", title: event.title, start: start,
                                end: start.map { start in Self.minutes(event.endTime).flatMap { $0 > start ? $0 : nil } ?? start + 60 }, task: nil)
         }
-        let tasks = board.tasks.filter { Planning.plannedDay($0) == day }.map { task in
+        let tasks = tasks.filter { Planning.plannedDay($0) == day }.map { task in
             // Timed only on the day it's planned for (a deadline alone places it, untimed, on that day)
             let start = task.scheduledDate == day ? Self.minutes(task.scheduledTime) : nil
             return PlannerItem(id: "task-\(task.id)", title: task.title, start: start,
@@ -131,6 +153,7 @@ struct PlanningPlannerTab: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .dropDestination(for: String.self) { payloads, _ in drop(payloads, on: stripDay, time: .keep) }
                 .accessibilityLabel(Day.long(stripDay))
                 .accessibilityAddTraits(isChosen ? .isSelected : [])
             }
@@ -165,7 +188,9 @@ struct PlanningPlannerTab: View {
                         .frame(width: Self.gutter, alignment: .leading).padding(.top, 8)
                     ForEach(days, id: \.self) { columnDay in
                         VStack(spacing: 4) { ForEach(untimedByDay[columnDay] ?? []) { block($0, isCompact: showsHeadings) } }
-                            .frame(maxWidth: .infinity, alignment: .top).padding(.horizontal, 2)
+                            .frame(maxWidth: .infinity, minHeight: 30, alignment: .top).padding(.horizontal, 2)
+                            .contentShape(Rectangle())
+                            .dropDestination(for: String.self) { payloads, _ in drop(payloads, on: columnDay, time: .clear) }
                     }
                 }
             }
@@ -177,14 +202,14 @@ struct PlanningPlannerTab: View {
                     }
                 }
                 ForEach(days, id: \.self) { columnDay in
-                    dayColumn(itemsByDay[columnDay]?.filter(\.isTimed) ?? [], firstHour: firstHour, hourCount: hours.count,
+                    dayColumn(itemsByDay[columnDay]?.filter(\.isTimed) ?? [], day: columnDay, firstHour: firstHour, hourCount: hours.count,
                               isToday: columnDay == board.today, isCompact: showsHeadings)
                 }
             }
         }
     }
 
-    private func dayColumn(_ items: [PlannerItem], firstHour: Int, hourCount: Int, isToday: Bool, isCompact: Bool) -> some View {
+    private func dayColumn(_ items: [PlannerItem], day columnDay: String, firstHour: Int, hourCount: Int, isToday: Bool, isCompact: Bool) -> some View {
         let lanes = Self.lanes(items)
         let laneCount = max(1, (lanes.values.max() ?? 0) + 1)
         return GeometryReader { proxy in
@@ -194,6 +219,12 @@ struct PlanningPlannerTab: View {
                     ForEach(0..<hourCount, id: \.self) { _ in
                         Rectangle().fill(Theme.planDivider.opacity(0.5)).frame(height: 0.5).frame(height: Self.hourHeight, alignment: .top)
                     }
+                }
+                // An empty stretch of the day, tapped: a new task at that time
+                .frame(maxWidth: .infinity, alignment: .top)
+                .contentShape(Rectangle())
+                .onTapGesture { location in
+                    app.openPlanItem = .newTask(TaskPreset(day: columnDay, time: Self.time(at: location.y, firstHour: firstHour)))
                 }
                 ForEach(items) { item in
                     let top = CGFloat((item.start ?? 0) - firstHour * 60) / 60 * Self.hourHeight
@@ -214,8 +245,42 @@ struct PlanningPlannerTab: View {
             }
         }
         .frame(height: CGFloat(hourCount) * Self.hourHeight)
+        .contentShape(Rectangle())
+        .dropDestination(for: String.self) { payloads, location in
+            drop(payloads, on: columnDay, time: .set(Self.time(at: location.y, firstHour: firstHour)))
+        }
         .overlay(alignment: .leading) { Rectangle().fill(Theme.planDivider.opacity(0.5)).frame(width: 0.5) }
         .frame(maxWidth: .infinity)
+    }
+
+    /// The time at a point down the hours, to the quarter hour: "09:15".
+    private static func time(at offset: CGFloat, firstHour: Int) -> String {
+        let minutes = firstHour * 60 + Int((max(0, offset) / hourHeight * 60 / 15).rounded(.down)) * 15
+        let clamped = min(minutes, 23 * 60 + 45)
+        return String(format: "%02d:%02d", clamped / 60, clamped % 60)
+    }
+
+    /// Tasks dropped on a day (nil: back to Unscheduled): shown there at once, saved in Chronicles after.
+    private func drop(_ payloads: [String], on newDay: String?, time change: TimeChange) -> Bool {
+        let taskIDs = payloads.compactMap { $0.hasPrefix(Self.dragPrefix) ? String($0.dropFirst(Self.dragPrefix.count)) : nil }
+        let dropped = taskIDs.compactMap { taskID in tasks.first { $0.id == taskID } }
+        guard !dropped.isEmpty else { return false }
+        for task in dropped {
+            let newTime: String? = switch change {
+            case .keep: newDay == nil ? nil : task.scheduledTime
+            case .clear: nil
+            case .set(let time): time
+            }
+            guard newDay != task.scheduledDate || newTime != task.scheduledTime else { continue }
+            moved[task.id] = (newDay, newTime)
+            var fields: [String: JSONValue] = ["scheduledDate": .string(newDay ?? "")]
+            if newTime != task.scheduledTime { fields["scheduledTime"] = .string(newTime ?? "") }
+            Task {
+                _ = await app.chronicles.editPlanEntry(task.id, kind: .task, fields: fields)
+                moved[task.id] = nil
+            }
+        }
+        return true
     }
 
     /// Side by side where they overlap: each timed item's lane, the first that is free when it starts.
@@ -252,9 +317,15 @@ struct PlanningPlannerTab: View {
             .padding(.horizontal, 8).padding(.vertical, 5)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(Theme.planCard, in: shape)
-            .overlay(shape.stroke(Theme.planDivider))
+            .overlay(shape.stroke(moved[task.id] == nil ? Theme.planDivider : Theme.planAccent))
             .clipShape(shape)
             .modifier(OpensTask(taskID: task.id))
+            .draggable(Self.dragPrefix + task.id) {
+                Text(verbatim: task.title).font(Theme.openSans(13)).foregroundStyle(Theme.planText)
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(Theme.planCard, in: shape)
+            }
+            .contextMenu { PlanTaskMenu(task: task) }
         } else {
             HStack(spacing: 6) {
                 Capsule().fill(Theme.planAccent).frame(width: 3)
@@ -293,7 +364,10 @@ struct PlanningPlannerTab: View {
                             block(item, isCompact: false)
                         }
                     }
+                    PlanAddRow(title: "Add a task") { app.openPlanItem = .newTask(TaskPreset(day: listDay)) }
                 }
+                .contentShape(Rectangle())
+                .dropDestination(for: String.self) { payloads, _ in drop(payloads, on: listDay, time: .keep) }
             }
         }
     }
@@ -346,6 +420,7 @@ struct PlanningPlannerTab: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .dropDestination(for: String.self) { payloads, _ in drop(payloads, on: gridDay, time: .keep) }
         .accessibilityLabel("\(Day.long(gridDay)), \(dayItems.count) planned")
         .accessibilityHint("Opens the day")
     }
@@ -354,9 +429,18 @@ struct PlanningPlannerTab: View {
 
     /// The tasks with no place on the calendar: overdue, open with no day, and the ideas (folded).
     private var unscheduledList: some View {
-        let lists = Planning.unscheduled(board.tasks, today: board.today, isDone: board.isDone)
+        let lists = Planning.unscheduled(tasks, today: board.today, isDone: board.isDone)
         return VStack(alignment: .leading, spacing: Theme.Space.medium) {
-            Text(verbatim: "Unscheduled").font(Theme.workSans(17)).foregroundStyle(Theme.planText)
+            HStack {
+                Text(verbatim: "Unscheduled").font(Theme.workSans(17)).foregroundStyle(Theme.planText)
+                Spacer()
+                Button { app.openPlanItem = .newTask(TaskPreset()) } label: {
+                    Image(systemName: "plus").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.planAccent)
+                        .frame(width: 30, height: 30).contentShape(Rectangle())
+                }
+                .buttonStyle(.tap)
+                .accessibilityLabel("Add a task with no day")
+            }
             if lists.overdue.isEmpty && lists.open.isEmpty && lists.ideas.isEmpty {
                 Text(verbatim: "Every task has a day.").font(Theme.openSans(13)).foregroundStyle(Theme.planSecondary)
             }
@@ -379,7 +463,12 @@ struct PlanningPlannerTab: View {
                 .buttonStyle(.plain)
                 if showsIdeas { ForEach(lists.ideas) { unscheduledRow($0, detail: nil) } }
             }
+            Text(verbatim: "Drag a task here to take it off the calendar.").font(Theme.openSans(11)).foregroundStyle(Theme.planSecondary)
         }
+        .padding(Theme.Space.medium)
+        .background(Color.white.opacity(0.02), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .contentShape(Rectangle())
+        .dropDestination(for: String.self) { payloads, _ in drop(payloads, on: nil, time: .clear) }
     }
 
     private func unscheduledGroup<Rows: View>(_ title: String, tint: Color = Theme.planSecondary, @ViewBuilder rows: () -> Rows) -> some View {
@@ -401,6 +490,12 @@ struct PlanningPlannerTab: View {
         }
         .padding(.vertical, 4)
         .modifier(OpensTask(taskID: task.id))
+        .draggable(Self.dragPrefix + task.id) {
+            Text(verbatim: task.title).font(Theme.openSans(13)).foregroundStyle(Theme.planText)
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .background(Theme.planCard, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .contextMenu { PlanTaskMenu(task: task) }
     }
 }
 

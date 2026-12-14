@@ -1086,3 +1086,81 @@ final class ChroniclesConnection {
         undoables.removeAll { $0.expires <= now }
     }
 }
+
+// MARK: Planning
+
+/// What Planning changes in Chronicles: a goal, a milestone or a task (each an entry in its topic).
+enum PlanEntryKind: Sendable {
+    case goal, milestone, task
+
+    /// The topic it lives in, by the names Chronicles gives it.
+    var topicNames: [String] {
+        switch self { case .goal: ["Goal", "Goals"]; case .milestone: ["Milestone", "Milestones"]; case .task: ["Task", "Tasks"] }
+    }
+    var word: String { switch self { case .goal: "goal"; case .milestone: "milestone"; case .task: "task" } }
+    /// The field its name is kept in.
+    var titleKey: String {
+        switch self { case .goal: "goalObjective"; case .milestone: "milestoneObjective"; case .task: "taskDescription" }
+    }
+}
+
+extension ChroniclesConnection {
+    /// One goal, milestone or task read fresh from Chronicles: its fields (its notes are only
+    /// here). nil when it can't be read.
+    func planEntryFields(_ entryID: String) async -> [String: JSONValue]? {
+        guard let writer = liveWriter, let entryNumber = Int(entryID) else { return nil }
+        return try? await writer.readEntry(id: entryNumber).metadata["_customFields"]?.object ?? [:]
+    }
+
+    /// A new goal, milestone or task, in the shape `shape` makes for its topic. Returns nil when
+    /// it was saved, else why not. Never in a topic kept from AI: Smith couldn't see it afterwards.
+    func addPlanEntry(_ kind: PlanEntryKind, shape: (Int) -> (content: String, metadata: JSONValue)) async -> String? {
+        guard let writer = liveWriter else { return "Unlock Smith first." }
+        guard let topic = await sync?.topicID(named: kind.topicNames) else {
+            return "There's no \(kind.word.capitalized) topic in Chronicles yet."
+        }
+        guard !hiddenTopicIDs.contains(topic) else {
+            return "Your \(kind.word)s are kept from AI in Chronicles, so Smith can't add one. You can add it in Chronicles."
+        }
+        let made = shape(topic)
+        return await save { _ = try await writer.createEntry(content: made.content, metadata: made.metadata) }
+            ? nil : (lastError ?? "That didn’t save.")
+    }
+
+    /// A goal, milestone or task changed: only the fields given, in Chronicles' names, on a fresh
+    /// read. A task's go through Chronicles' task editor rules (its deadline moves with its day, a
+    /// time needs a day). Returns nil when saved, else why not.
+    func editPlanEntry(_ entryID: String, kind: PlanEntryKind, fields: [String: JSONValue]) async -> String? {
+        guard !fields.isEmpty else { return nil }
+        guard let writer = liveWriter, let entryNumber = Int(entryID) else { return "Unlock Smith first." }
+        let today = Day.key()
+        let (isTask, titleKey) = (kind == .task, kind.titleKey)
+        return await save {
+            try await writer.editPlanEntry(id: entryNumber, fields: fields, isTask: isTask, titleKey: titleKey, today: today)
+        } ? nil : (lastError ?? "That didn’t save.")
+    }
+
+    /// Deletes a goal, milestone or task. Chronicles keeps a copy to put back. Nil when it went.
+    func deletePlanEntry(_ entryID: String) async -> String? {
+        guard let entryNumber = Int(entryID) else { return "That isn't in Chronicles." }
+        return await deleteEntry(entryNumber) ? nil : (lastError ?? "That wasn’t deleted.")
+    }
+
+    /// The vision and areas can be changed from here: unlocked, and the vision shared with AI.
+    var visionShared: Bool { isUnlocked && !hiddenFeatures.contains("vision") }
+
+    /// The vision and areas changed by `change`, on a fresh read of Chronicles' setting. Returns
+    /// nil when saved (or there was nothing to change), else why not.
+    func changeVision(_ change: @escaping @Sendable (JSONValue) -> JSONValue?) async -> String? {
+        guard let writer = liveWriter else { return "Unlock Smith first." }
+        guard !hiddenFeatures.contains("vision") else {
+            return "Your vision is kept from AI in Chronicles, so it can only be changed there."
+        }
+        // Anything of theirs seen in the setting before: then it must come back to be changed
+        let vision = store.snapshot?.vision
+        let expected = vision.map { seen in
+            seen.overall != nil || seen.areas.contains { $0.vision != nil || $0.photo != nil || $0.shown == true }
+        } ?? false
+        return await save { try await writer.updateGoalCategories(expected: expected, change) } ? nil : (lastError ?? "That didn’t save.")
+    }
+}

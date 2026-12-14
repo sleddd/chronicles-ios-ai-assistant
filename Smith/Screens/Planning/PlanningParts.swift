@@ -335,3 +335,91 @@ struct PlanEmpty: View {
     let text: String
     var body: some View { SmithText(text, .detail).padding(.vertical, Theme.Space.large) }
 }
+
+/// The page's New button: filled in the accent, as Chronicles' are ("New goal").
+struct PlanNewPill: View {
+    let title: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: "plus").font(.system(size: 11, weight: .bold))
+                Text(verbatim: title).font(Theme.openSans(13, .semibold))
+            }
+            .foregroundStyle(Theme.planButtonText)
+            .padding(.horizontal, 14).frame(height: 34)
+            .background(Theme.planAccent, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.tap)
+    }
+}
+
+/// A milestone's diamond as a tick: reached, or not yet. Shows the change at once, saved after.
+struct MilestoneTick: View {
+    @Environment(AppModel.self) private var app
+    let milestone: Milestone
+    var size: CGFloat = 11
+    @State private var pendingDone: Bool?
+
+    var body: some View {
+        let stored = milestone.status == "completed"
+        let isDone = pendingDone ?? stored
+        Button {
+            let wanted = !isDone
+            pendingDone = wanted
+            Task {
+                _ = await app.chronicles.editPlanEntry(milestone.id, kind: .milestone,
+                                                       fields: PlanningEdits.milestoneStatusFields(wanted ? "completed" : "not_started"))
+                pendingDone = nil
+            }
+        } label: {
+            MilestoneMark(isDone: isDone, size: size).frame(width: 28, height: 32).contentShape(Rectangle())
+        }
+        .buttonStyle(.tap)
+        .disabled(!app.chronicles.isUnlocked || pendingDone != nil)
+        .accessibilityLabel(isDone ? "Mark “\(milestone.title)” not reached" : "Mark “\(milestone.title)” reached")
+    }
+}
+
+/// "+ Add a milestone" at the foot of what's under a goal (or a milestone, or a day).
+struct PlanAddRow: View {
+    let title: String
+    var indent = 0
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: "plus").font(.system(size: 11, weight: .bold))
+                Text(verbatim: title).font(Theme.openSans(13, .medium))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(Theme.planAccent)
+            .padding(.leading, 14 + CGFloat(indent) * 26 + 6).padding(.trailing, 14).padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.planDivider.opacity(0.6)).frame(height: 0.5) }
+    }
+}
+
+/// Quick changes from a row's menu, saved straight to Chronicles.
+@MainActor
+enum PlanQuickEdit {
+    static func setGoalStatus(_ goal: Goal, _ status: String, app: AppModel) {
+        Task { _ = await app.chronicles.editPlanEntry(goal.id, kind: .goal, fields: ["goalStatus": .string(status)]) }
+    }
+
+    /// A task planned for a day (nil: off the calendar), its time kept only when it stays on that day.
+    static func planTask(_ task: PlanTask, on day: String?, app: AppModel) {
+        var fields: [String: JSONValue] = ["scheduledDate": .string(day ?? "")]
+        if day == nil { fields["scheduledTime"] = "" }
+        Task { _ = await app.chronicles.editPlanEntry(task.id, kind: .task, fields: fields) }
+    }
+
+    static func setPriority(_ task: PlanTask, _ priority: String, app: AppModel) {
+        Task { _ = await app.chronicles.editPlanEntry(task.id, kind: .task, fields: ["priority": .string(priority)]) }
+    }
+}

@@ -47,6 +47,8 @@ final class AppModel {
     var showAddTask = false
     /// The task open in its sheet (tapped on Home or Today), if any.
     var openTask: OpenedTask?
+    /// A goal, milestone, new task, or part of the vision open to change (from Planning), if any.
+    var openPlanItem: PlanEditorItem?
     /// What was typed in the entry editor and not yet saved: it is there again next time it opens.
     var entryDraft = EntryDraft()
     /// There is an AI to talk to. Without one Home is a greeting and the day, with no Sam and no message bar.
@@ -128,6 +130,7 @@ final class AppModel {
         brain.conversationMode = false
         handsFree = false
         openTask = nil
+        openPlanItem = nil
         showEntryEditor = false
         showAddTask = false
         showMore = false

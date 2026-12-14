@@ -36,6 +36,7 @@ struct AppShell: View {
         .sheet(isPresented: $model.showAddTask) { AddTaskSheet().smithSheet().environment(app) }
         .sheet(isPresented: $model.showMore) { MoreMenu().smithSheet().environment(app) }
         .sheet(item: $model.openTask) { openedTask in TaskDetailSheet(taskID: openedTask.id).smithSheet().environment(app) }
+        .sheet(item: $model.openPlanItem) { item in PlanEditorSheet(item: item).smithSheet().environment(app) }
         // Offered once, the first time the app is open with an AI and no companion kept: getting to
         // know them (four questions), then the voice, then the look. Only finishing or Skip for now
         // answers it (each saves that it was asked), so it can't be swiped away unanswered; locking
@@ -71,7 +72,7 @@ struct AppShell: View {
 
     /// The questionnaire shows when it's still to be offered and nothing else is open over the app.
     private var showsCompanionQuestionnaire: Bool {
-        app.needsCompanionQuestionnaire && !app.showEntryEditor && !app.showAddTask && !app.showMore && app.openTask == nil
+        app.needsCompanionQuestionnaire && !app.showEntryEditor && !app.showAddTask && !app.showMore && app.openTask == nil && app.openPlanItem == nil
     }
 
     @ViewBuilder private var tabScreen: some View {

@@ -19,6 +19,7 @@ struct PlanningGoalsTab: View {
         var title: String { self == .area ? "Area" : "None" }
     }
 
+    @Environment(AppModel.self) private var app
     let board: PlanningBoard
     let isWide: Bool
     @State private var grouping = Grouping.area
@@ -35,9 +36,10 @@ struct PlanningGoalsTab: View {
             PlanControls(note: note(goals)) {
                 PlanMenuPill(label: "Group", choices: Grouping.allCases, selection: $grouping) { $0.title }
                 PlanMenuPill(label: "Status", choices: PlanStatusFilter.allCases, selection: $status) { $0.title }
+                PlanNewPill(title: "New goal") { app.openPlanItem = .goal(id: nil, area: nil) }
             }
             if goals.isEmpty {
-                PlanEmpty(text: board.goals.isEmpty ? "No goals yet. Goals made in Chronicles show here." : "No goals to show.")
+                PlanEmpty(text: board.goals.isEmpty ? "No goals yet. Press New goal to set your first." : "No goals to show.")
             } else {
                 VStack(spacing: 0) {
                     if isWide { PlanColumnHeadings(columns: Self.columns) }
@@ -77,11 +79,12 @@ struct PlanningGoalsTab: View {
                         AnyView(PlanDueText(deadline: goal.targetDate, today: board.today, isDone: isDone)),
                         AnyView(Text(verbatim: taskCount).font(Theme.openSans(13)).foregroundStyle(Theme.planText).monospacedDigit())],
                 narrowDetail: AnyView(narrowFacts(goal, taskCount: taskCount, isDone: isDone)),
-                onOpen: milestones.isEmpty ? nil : { toggle(goal.id) }) {
-            PlanDisclosure(isOpen: isOpen, isHidden: milestones.isEmpty, title: goal.title) { toggle(goal.id) }
+                onOpen: { app.openPlanItem = .goal(id: goal.id, area: nil) }) {
+            PlanDisclosure(isOpen: isOpen, title: goal.title) { toggle(goal.id) }
         } narrowTrailing: {
             PlanProgressLabel(percent: progress.percent)
         }
+        .contextMenu { goalMenu(goal) }
         if isOpen {
             ForEach(milestones) { milestone in
                 let figures = board.figures(milestone)
@@ -91,10 +94,26 @@ struct PlanningGoalsTab: View {
                                 AnyView(PlanDayText(day: milestone.startOn, today: board.today)),
                                 AnyView(PlanDueText(deadline: milestone.targetDate, today: board.today, isDone: milestoneDone)),
                                 AnyView(Text(verbatim: figures.count).font(Theme.openSans(13)).foregroundStyle(Theme.planText).monospacedDigit())],
-                        narrowDetail: milestone.targetDate.map { AnyView(PlanDueText(deadline: $0, today: board.today, isDone: milestoneDone)) }) {
-                    MilestoneMark(isDone: milestoneDone).frame(width: 24, height: 32)
+                        narrowDetail: milestone.targetDate.map { AnyView(PlanDueText(deadline: $0, today: board.today, isDone: milestoneDone)) },
+                        onOpen: { app.openPlanItem = .milestone(id: milestone.id, goalID: goal.id) }) {
+                    MilestoneTick(milestone: milestone)
                 } narrowTrailing: {
                     PlanProgressLabel(percent: figures.percent)
+                }
+            }
+            PlanAddRow(title: "Add a milestone", indent: 1) { app.openPlanItem = .milestone(id: nil, goalID: goal.id) }
+        }
+    }
+
+    /// A goal's menu: open it, add to it, or change its status.
+    @ViewBuilder private func goalMenu(_ goal: Goal) -> some View {
+        Button("Open", systemImage: "pencil") { app.openPlanItem = .goal(id: goal.id, area: nil) }
+        Button("Add a milestone", systemImage: "diamond") { app.openPlanItem = .milestone(id: nil, goalID: goal.id) }
+        Button("Add a task", systemImage: "checkmark.circle") { app.openPlanItem = .newTask(TaskPreset(goalID: goal.id)) }
+        Menu("Status") {
+            ForEach(PlanningEdits.goalStatuses, id: \.value) { choice in
+                Button { PlanQuickEdit.setGoalStatus(goal, choice.value, app: app) } label: {
+                    if goal.status == choice.value { Label(choice.label, systemImage: "checkmark") } else { Text(choice.label) }
                 }
             }
         }
@@ -141,9 +160,10 @@ struct PlanningMilestonesTab: View {
             PlanControls(note: note(milestones)) {
                 PlanMenuPill(label: "Group", choices: Grouping.allCases, selection: $grouping) { $0.title }
                 PlanMenuPill(label: "Status", choices: PlanStatusFilter.allCases, selection: $status) { $0.title }
+                PlanNewPill(title: "New milestone") { app.openPlanItem = .milestone(id: nil, goalID: nil) }
             }
             if milestones.isEmpty {
-                PlanEmpty(text: board.milestones.isEmpty ? "No milestones yet. Milestones made in Chronicles show here." : "No milestones to show.")
+                PlanEmpty(text: board.milestones.isEmpty ? "No milestones yet. Press New milestone to mark the way to a goal." : "No milestones to show.")
             } else {
                 VStack(spacing: 0) {
                     if isWide { PlanColumnHeadings(columns: Self.columns) }
@@ -200,13 +220,19 @@ struct PlanningMilestonesTab: View {
                         AnyView(PlanDueText(deadline: milestone.targetDate, today: board.today, isDone: isDone)),
                         AnyView(Text(verbatim: figures.count).font(Theme.openSans(13)).foregroundStyle(Theme.planText).monospacedDigit())],
                 narrowDetail: milestone.targetDate.map { AnyView(PlanDueText(deadline: $0, today: board.today, isDone: isDone)) },
-                onOpen: tasks.isEmpty ? nil : { toggle(milestone.id) }) {
+                onOpen: { app.openPlanItem = .milestone(id: milestone.id, goalID: nil) }) {
             HStack(spacing: 0) {
-                PlanDisclosure(isOpen: isOpen, isHidden: tasks.isEmpty, title: milestone.title) { toggle(milestone.id) }
-                MilestoneMark(isDone: isDone).frame(height: 32)
+                PlanDisclosure(isOpen: isOpen, title: milestone.title) { toggle(milestone.id) }
+                MilestoneTick(milestone: milestone)
             }
         } narrowTrailing: {
             PlanProgressLabel(percent: figures.percent)
+        }
+        .contextMenu {
+            Button("Open", systemImage: "pencil") { app.openPlanItem = .milestone(id: milestone.id, goalID: nil) }
+            Button("Add a task", systemImage: "checkmark.circle") {
+                app.openPlanItem = .newTask(TaskPreset(goalID: milestone.goalID, milestoneID: milestone.id))
+            }
         }
         if isOpen {
             ForEach(tasks) { task in
@@ -220,6 +246,10 @@ struct PlanningMilestonesTab: View {
                         onOpen: { app.openTask = OpenedTask(id: task.id) }) {
                     PlanTaskTick(task: task)
                 } narrowTrailing: { EmptyView() }
+                .contextMenu { PlanTaskMenu(task: task) }
+            }
+            PlanAddRow(title: "Add a task", indent: 1) {
+                app.openPlanItem = .newTask(TaskPreset(goalID: milestone.goalID, milestoneID: milestone.id))
             }
         }
     }
@@ -257,9 +287,10 @@ struct PlanningTasksTab: View {
             PlanControls(note: note) {
                 PlanMenuPill(label: "Show", choices: Showing.allCases, selection: $showing) { $0.title }
                 PlanMenuPill(label: "Group", choices: Grouping.allCases, selection: $grouping) { $0.title }
+                PlanNewPill(title: "New task") { app.openPlanItem = .newTask(TaskPreset()) }
             }
             if tasks.isEmpty {
-                PlanEmpty(text: board.tasks.isEmpty ? "No tasks yet." : "No tasks to show.")
+                PlanEmpty(text: board.tasks.isEmpty ? "No tasks yet. Press New task to add one." : "No tasks to show.")
             } else {
                 VStack(spacing: 0) {
                     if isWide { PlanColumnHeadings(columns: Self.columns) }
@@ -311,7 +342,15 @@ struct PlanningTasksTab: View {
                 : board.milestoneByID[ownerID]?.goalID.flatMap { board.goalByID[$0]?.title }
             PlanGroupHeading(title: title, aside: aside, trailing: ownerID.isEmpty || all.isEmpty ? nil : "\(all.filter(board.isDone).count) of \(all.count)",
                              isOpen: folded.isOpen(key)) { withAnimation(.easeInOut(duration: 0.2)) { folded.toggle(key) } }
-            if folded.isOpen(key) { ForEach(items) { row($0) } }
+            if folded.isOpen(key) {
+                ForEach(items) { row($0) }
+                if !ownerID.isEmpty {
+                    PlanAddRow(title: "Add a task") {
+                        app.openPlanItem = .newTask(grouping == .goal ? TaskPreset(goalID: ownerID)
+                                                    : TaskPreset(goalID: board.milestoneByID[ownerID]?.goalID, milestoneID: ownerID))
+                    }
+                }
+            }
         }
     }
 
@@ -331,6 +370,30 @@ struct PlanningTasksTab: View {
                        onOpen: { app.openTask = OpenedTask(id: task.id) }) {
             PlanTaskTick(task: task)
         } narrowTrailing: { EmptyView() }
+        .contextMenu { PlanTaskMenu(task: task) }
+    }
+}
+
+/// A task's menu: open it, plan it for today or tomorrow (or take it off the calendar), its priority.
+struct PlanTaskMenu: View {
+    @Environment(AppModel.self) private var app
+    let task: PlanTask
+
+    var body: some View {
+        let today = Day.key()
+        Button("Open", systemImage: "pencil") { app.openTask = OpenedTask(id: task.id) }
+        Button("Plan for today", systemImage: "sun.max") { PlanQuickEdit.planTask(task, on: today, app: app) }
+        Button("Plan for tomorrow", systemImage: "sunrise") { PlanQuickEdit.planTask(task, on: Day.addDays(today, 1), app: app) }
+        if task.scheduledDate != nil {
+            Button("Take off the calendar", systemImage: "calendar.badge.minus") { PlanQuickEdit.planTask(task, on: nil, app: app) }
+        }
+        Menu("Priority") {
+            ForEach(["urgent", "high", "medium", "low", "none"], id: \.self) { priority in
+                Button { PlanQuickEdit.setPriority(task, priority, app: app) } label: {
+                    if task.priority == priority { Label(priority.capitalized, systemImage: "checkmark") } else { Text(priority.capitalized) }
+                }
+            }
+        }
     }
 }
 

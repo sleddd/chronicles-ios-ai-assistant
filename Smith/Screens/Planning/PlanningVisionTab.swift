@@ -25,9 +25,13 @@ struct PlanningVisionTab: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.extraLarge) {
+            PlanControls {
+                PlanPill(title: "New area") { app.openPlanItem = .newArea }
+                PlanNewPill(title: "New goal") { app.openPlanItem = .goal(id: nil, area: openArea) }
+            }
             visionCard
             if areas.isEmpty {
-                PlanEmpty(text: "Areas show here once a goal is in one.")
+                PlanEmpty(text: "No areas yet. Give a goal an area, or press New area.")
             } else if columnCount == 1 {
                 VStack(spacing: Theme.Space.medium) {
                     ForEach(areas, id: \.name) { area in
@@ -52,21 +56,55 @@ struct PlanningVisionTab: View {
         }
     }
 
-    /// "YOUR VISION", then their words in thin italic.
+    /// "YOUR VISION", then their words in thin italic. Opens to write or change it.
     private var visionCard: some View {
-        VStack(alignment: .leading, spacing: Theme.Space.medium) {
-            Text(verbatim: "YOUR VISION").font(Theme.openSans(11, .semibold)).tracking(0.8).foregroundStyle(Theme.planSecondary)
-            if let vision = board.snapshot.vision.overall {
-                Text(verbatim: vision).font(Theme.workSans(17, .light).italic()).foregroundStyle(Theme.planText)
-                    .lineSpacing(7).fixedSize(horizontal: false, vertical: true)
-            } else {
-                SmithText("Write your vision on Planning in Chronicles, and it shows here.", .detail)
+        Button { app.openPlanItem = .vision } label: {
+            VStack(alignment: .leading, spacing: Theme.Space.medium) {
+                HStack {
+                    Text(verbatim: "YOUR VISION").font(Theme.openSans(11, .semibold)).tracking(0.8).foregroundStyle(Theme.planSecondary)
+                    Spacer()
+                    Image(systemName: "pencil").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.planSecondary)
+                }
+                if let vision = board.snapshot.vision.overall {
+                    Text(verbatim: vision).font(Theme.workSans(17, .light).italic()).foregroundStyle(Theme.planText)
+                        .lineSpacing(7).fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.leading)
+                } else {
+                    SmithText("Where do you want your life to go? Tap to write your vision.", .detail)
+                }
+            }
+            .padding(Theme.Space.extraLarge)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Theme.hairline))
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(.tap)
+        .accessibilityHint("Opens your vision to change")
+    }
+
+    /// An area's menu: its photo and vision, its place among the others, and taking it off the page.
+    @ViewBuilder private func areaMenu(_ area: VisionArea) -> some View {
+        let names = areas.map(\.name)
+        let place = names.firstIndex(of: area.name) ?? 0
+        Button("Change photo", systemImage: "photo") { app.openPlanItem = .areaPhoto(area.name) }
+        Button("Write its vision", systemImage: "pencil") { app.openPlanItem = .areaVision(area.name) }
+        Button("Add a goal", systemImage: "flag") { app.openPlanItem = .goal(id: nil, area: area.name) }
+        if place > 0 { Button("Move earlier", systemImage: "arrow.up") { move(names, from: place, to: place - 1) } }
+        if place < names.count - 1 { Button("Move later", systemImage: "arrow.down") { move(names, from: place, to: place + 1) } }
+        // Only one with no goals: one that has goals shows because of them
+        if !board.goals.contains(where: { $0.category?.caseInsensitiveCompare(area.name) == .orderedSame }) {
+            Button("Take off the Vision page", systemImage: "eye.slash", role: .destructive) {
+                let name = area.name
+                Task { _ = await app.chronicles.changeVision { PlanningEdits.withArea($0, name, shown: false) } }
             }
         }
-        .padding(Theme.Space.extraLarge)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Theme.hairline))
+    }
+
+    private func move(_ names: [String], from: Int, to: Int) {
+        var reordered = names
+        reordered.swapAt(from, to)
+        let order = reordered
+        Task { _ = await app.chronicles.changeVision { PlanningEdits.withAreaOrder($0, order) } }
     }
 
     private func tile(_ area: VisionArea, height: CGFloat) -> some View {
@@ -87,6 +125,7 @@ struct PlanningVisionTab: View {
                 .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.tap)
+        .contextMenu { areaMenu(area) }
         .accessibilityLabel(area.name)
         .accessibilityHint(isOpen ? "Closes this area" : "Opens this area’s vision, goals and week")
         .accessibilityAddTraits(isOpen ? .isSelected : [])
@@ -122,6 +161,7 @@ struct AreaPhoto: View {
 
 /// An opened area: its vision, its goals with how far each has got, and its tasks planned or due this week.
 private struct AreaDetail: View {
+    @Environment(AppModel.self) private var app
     let board: PlanningBoard
     let area: VisionArea
     let onShowGoals: () -> Void
@@ -135,13 +175,21 @@ private struct AreaDetail: View {
             return inWeek(task.scheduledDate) || inWeek(task.deadline)
         }
         VStack(alignment: .leading, spacing: Theme.Space.extraLarge) {
-            section("Vision") {
-                if let vision = area.vision {
-                    Text(verbatim: vision).font(Theme.workSans(16, .light).italic()).foregroundStyle(Theme.planText)
-                        .lineSpacing(6).fixedSize(horizontal: false, vertical: true)
-                } else {
-                    SmithText("No vision written for \(area.name) yet.", .detail)
+            HStack(spacing: Theme.Space.small) {
+                PlanPill(title: "Change photo") { app.openPlanItem = .areaPhoto(area.name) }
+                PlanPill(title: "Add a goal") { app.openPlanItem = .goal(id: nil, area: area.name) }
+            }
+            section("Vision", action: { app.openPlanItem = .areaVision(area.name) }) {
+                Button { app.openPlanItem = .areaVision(area.name) } label: {
+                    if let vision = area.vision {
+                        Text(verbatim: vision).font(Theme.workSans(16, .light).italic()).foregroundStyle(Theme.planText)
+                            .lineSpacing(6).fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        SmithText("Add a vision for \(area.name).", .detail).frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
+                .buttonStyle(.plain)
             }
             section("Goals", action: onShowGoals) {
                 if goals.isEmpty { SmithText("No goals in \(area.name) yet.", .detail) }
@@ -160,7 +208,10 @@ private struct AreaDetail: View {
                         if !meta.isEmpty { Text(verbatim: meta).font(Theme.openSans(12)).foregroundStyle(Theme.planSecondary) }
                     }
                     .padding(.vertical, 4)
+                    .contentShape(Rectangle())
+                    .onTapGesture { app.openPlanItem = .goal(id: goal.id, area: nil) }
                     .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isButton)
                 }
             }
             section("This week", aside: weekTasks.isEmpty ? nil : "\(weekTasks.filter(board.isDone).count) of \(weekTasks.count) done") {
