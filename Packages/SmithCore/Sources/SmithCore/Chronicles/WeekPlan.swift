@@ -57,7 +57,7 @@ func minutes(_ clockTime: String?) -> Int? {
 func hoursText(_ totalMinutes: Int) -> String { totalMinutes % 60 == 0 ? "\(totalMinutes / 60)h" : "\(totalMinutes / 60)h \(totalMinutes % 60)m" }
 
 /// The events that land on a day (repeats and multi-day ones included).
-func events(on day: String, in snapshot: ChroniclesSnapshot) -> [CalendarItem] {
+public func events(on day: String, in snapshot: ChroniclesSnapshot) -> [CalendarItem] {
     snapshot.calendar.filter { event in
         if event.repeatRule != nil { return !Recurrence.occurrences(start: event.startDate, rule: event.repeatRule, from: day, to: day).isEmpty }
         return event.startDate <= day && (event.endDate.flatMap { $0.isEmpty ? nil : $0 } ?? event.startDate) >= day

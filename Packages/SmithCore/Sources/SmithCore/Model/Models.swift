@@ -24,6 +24,8 @@ public struct PlanTask: Codable, Equatable, Sendable, Identifiable {
     public var taskType: String? = nil
     /// What's in the way ("Blocked by"). Optional so a snapshot saved before blockers were read still opens.
     public var blockerList: [TaskBlocker]? = nil
+    /// How long it's expected to take, in minutes (Chronicles' estimate), nil when it has none.
+    public var estimatedMinutes: Int? = nil
 
     public var isOpen: Bool { status != .done }
     public var priorityRank: Int { ["urgent": 0, "high": 1, "medium": 2, "low": 3][priority] ?? 4 }
@@ -106,6 +108,8 @@ public struct Goal: Codable, Equatable, Sendable, Identifiable {
     public var category: String?
     public var startOn: String?
     public var targetDate: String?
+    /// The day it was made: where its bar on the roadmap starts when it has no start date.
+    public var createdDay: String? = nil
 }
 
 public struct Milestone: Codable, Equatable, Sendable, Identifiable {
@@ -116,6 +120,8 @@ public struct Milestone: Codable, Equatable, Sendable, Identifiable {
     public var goalID: String?
     public var startOn: String?
     public var targetDate: String?
+    /// The day it was made: where its bar on the roadmap starts when it has no start date.
+    public var createdDay: String? = nil
 }
 
 public struct CalendarItem: Codable, Equatable, Sendable, Identifiable {
@@ -357,7 +363,18 @@ public struct ShoppingList: Codable, Equatable, Sendable {
     public var items: [Item]
 }
 
-public struct VisionArea: Codable, Equatable, Sendable { public var name: String; public var vision: String? }
+public struct VisionArea: Codable, Equatable, Sendable {
+    public var name: String
+    public var vision: String?
+    /// The header photo chosen for it in Chronicles: one of its wallpapers, by id. Nil for none, or for
+    /// their own photo (which stays encrypted in Chronicles).
+    public var photo: String? = nil
+    /// Made on Planning's Vision page, so it shows there even before it has a goal.
+    public var shown: Bool? = nil
+    public init(name: String, vision: String?, photo: String? = nil, shown: Bool? = nil) {
+        self.name = name; self.vision = vision; self.photo = photo; self.shown = shown
+    }
+}
 
 public struct Vision: Codable, Equatable, Sendable {
     public var overall: String?

@@ -187,6 +187,8 @@ struct DesignPreview: View {
         write(ImageRenderer(content: LettersPreview()), to: path.replacingOccurrences(of: ".png", with: "-letters.png"), scale: 2)
         write(ImageRenderer(content: HealthPreview()), to: path.replacingOccurrences(of: ".png", with: "-health.png"), scale: 1)
         write(ImageRenderer(content: CharactersLayoutPreview()), to: path.replacingOccurrences(of: ".png", with: "-characters.png"), scale: 1)
+        write(ImageRenderer(content: PlanningPreview(wide: false)), to: path.replacingOccurrences(of: ".png", with: "-planning.png"), scale: 2)
+        write(ImageRenderer(content: PlanningPreview(wide: true)), to: path.replacingOccurrences(of: ".png", with: "-planning-wide.png"), scale: 1)
         AccentPalette.shared.saved = "#a34f3d"
         write(ImageRenderer(content: ListWidgetsPreview()), to: path.replacingOccurrences(of: ".png", with: "-lists.png"), scale: 2)
         AccentPalette.shared.saved = nil

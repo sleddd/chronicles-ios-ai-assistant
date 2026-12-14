@@ -49,7 +49,7 @@ struct MoreMenuList: View {
                 row("Letters", detail: "Letters from \(app.store.settings.letterName)", icon: "envelope.open") { app.go(to: .home, route: .letters) }
             }
             section("Planning") {
-                row("Goals", detail: "What you’re working toward", icon: "flag") { app.go(to: .home, route: .goals) }
+                row("Planning", detail: "Vision · Goals · Milestones · Roadmap · Tasks · Planner", icon: "flag") { app.go(to: .home, route: .planning) }
                 row("Reminders", detail: "What to bring up, and when", icon: "bell") { app.go(to: .home, route: .reminders) }
             }
             section("Settings") {

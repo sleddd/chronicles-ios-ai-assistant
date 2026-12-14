@@ -103,10 +103,22 @@ public enum ExportParser {
         let builtIns = ["Health", "Career", "Finances", "Relationships", "Growth", "Home"]
         let added = (goalCategories["added"]?.array ?? []).compactMap(\.string)
         let areas = goalCategories["areas"]?.object ?? [:]
+        // In the order they were dragged into on Planning's Vision page; any never placed after, in the list's order
+        let areaOrder = (goalCategories["areaOrder"]?.array ?? []).compactMap { $0.string?.lowercased() }
+        let areaNames = (builtIns + added).filter { !hidden.contains($0.lowercased()) }.enumerated()
+            .sorted { first, second in
+                let rank = { (offset: Int, name: String) in areaOrder.firstIndex(of: name.lowercased()) ?? areaOrder.count + offset }
+                return rank(first.offset, first.element) < rank(second.offset, second.element)
+            }
+            .map(\.element)
         snapshot.vision = Vision(
             overall: nonEmpty(goalCategories["vision"]),
-            areas: (builtIns + added).filter { !hidden.contains($0.lowercased()) }.map { areaName in
-                VisionArea(name: areaName, vision: nonEmpty(areas[areaName.lowercased()]?["vision"]))
+            areas: areaNames.map { areaName in
+                let area = areas[areaName.lowercased()]
+                // A stock photo's id; "custom" is their own photo, which Smith can't show
+                let photo = nonEmpty(area?["photo"]).flatMap { $0 == "custom" ? nil : String($0.prefix(80)) }
+                return VisionArea(name: areaName, vision: nonEmpty(area?["vision"]), photo: photo,
+                                  shown: area?["shown"]?.bool == true ? true : nil)
             })
 
         snapshot.bills = keptFromAI.features.contains("bills") ? [] : bills(from: root["finance"] ?? [:])
@@ -249,7 +261,7 @@ public enum ExportParser {
             openChecklistItems: customFields["taskFormat"]?.string == "list"
                 ? (customFields["checklist"]?.array ?? []).filter { checklistItem in checklistItem["done"]?.bool != true }.count : 0,
             createdDay: entry.createdDay, taskType: nonEmpty(customFields["taskType"]),
-            blockerList: blockers.isEmpty ? nil : blockers)
+            blockerList: blockers.isEmpty ? nil : blockers, estimatedMinutes: estimate(customFields["estimatedMinutes"]))
     }
 
     static func goal(_ entry: EntryFields) -> Goal {
@@ -259,7 +271,13 @@ public enum ExportParser {
         return Goal(id: entry.id, title: name(customFields["goalObjective"], entry.content), status: status,
                     longTerm: customFields["goalType"]?.string == "long_term",
                     category: nonEmpty(customFields["goalCategory"]), startOn: day(customFields["startOn"]),
-                    targetDate: day(customFields["targetDate"]))
+                    targetDate: day(customFields["targetDate"]), createdDay: entry.createdDay)
+    }
+
+    /// An estimate in whole minutes, up to a calendar week; anything else is none.
+    static func estimate(_ field: JSONValue?) -> Int? {
+        guard let minutes = field?.double ?? field?.string.flatMap(Double.init), minutes > 0, minutes <= 7 * 24 * 60 else { return nil }
+        return Int(minutes.rounded())
     }
 
     static func milestone(_ entry: EntryFields) -> Milestone {
@@ -267,7 +285,7 @@ public enum ExportParser {
         let status = customFields["isCompleted"]?.bool == true ? "completed" : (customFields["milestoneStatus"]?.string ?? "not_started")
         return Milestone(id: entry.id, title: name(customFields["milestoneObjective"], entry.content), status: status,
                          goalID: idString(customFields["parentGoalId"]), startOn: day(customFields["startOn"]),
-                         targetDate: day(customFields["targetDate"]))
+                         targetDate: day(customFields["targetDate"]), createdDay: entry.createdDay)
     }
 
     static func calendarItem(_ entry: EntryFields, isMeeting: Bool) -> CalendarItem? {
