@@ -189,7 +189,8 @@ public struct ChatRunner: Sendable {
             // for: a banned phrase is cut from the sentence before it is shown or spoken
             // Some models write their tool-call markup into the reply as well as making the
             // call: it is never shown or spoken
-            let raw = ModelMarkup.strip(raw)
+            // …and a heart is only ever the red one
+            let raw = Hearts.onlyRed(ModelMarkup.strip(raw))
             let clean = phraseGuard.findBanned(in: raw).isEmpty ? raw : phraseGuard.scrub(raw, dropEmpty: true)
             guard !clean.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
             // After a tool ran, a model sometimes writes its whole answer again from the top:

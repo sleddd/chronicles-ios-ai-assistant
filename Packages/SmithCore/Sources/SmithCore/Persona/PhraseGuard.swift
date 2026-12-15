@@ -186,6 +186,26 @@ public struct PhraseGuard: Sendable {
     }
 }
 
+/// The only heart Sam uses is the red one. Whatever heart of another colour the model writes
+/// (orange, yellow, green, blue, purple, black, white, brown, pink, grey, or one of the pink
+/// decorated ones) is changed to the red heart before a reply is shown, so no other is ever seen.
+public enum Hearts {
+    public static let red = "\u{2764}\u{FE0F}"
+
+    /// Hearts of another colour, and the pink decorated ones (sparkling, growing, beating,
+    /// revolving, two hearts, with arrow, with ribbon, heart decoration).
+    static let others: Set<Character> = [
+        "🧡", "💛", "💚", "💙", "💜", "🖤", "🤍", "🤎", "🩷", "🩵", "🩶",
+        "💖", "💗", "💓", "💞", "💕", "💘", "💝", "💟",
+    ]
+
+    /// `text` with every heart of another colour made the red one.
+    public static func onlyRed(_ text: String) -> String {
+        guard text.contains(where: { others.contains($0) }) else { return text }
+        return String(text.flatMap { character in others.contains(character) ? Array(red) : [character] })
+    }
+}
+
 /// Text in asterisks is one of two things: a voice cue (*laughs*, *warmly*, *whispers*), which
 /// a voice performs and the screen leaves out, or emphasis (*keep*, *so* good), whose words
 /// are part of the sentence and must stay. Told apart by the words.

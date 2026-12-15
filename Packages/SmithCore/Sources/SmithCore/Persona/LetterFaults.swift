@@ -167,6 +167,25 @@ extension LetterMemory {
         return nil
     }
 
+    /// Whether a character is an emoji (a picture, not a digit or mark that only can be drawn as one).
+    static func isEmoji(_ character: Character) -> Bool {
+        let scalars = character.unicodeScalars
+        if scalars.contains(where: { $0.properties.isEmojiPresentation }) { return true }
+        // A text symbol asked to be drawn as a picture (❤ + U+FE0F), or built from several (flags, keycaps)
+        return scalars.contains { $0.properties.isEmoji } && scalars.contains { $0.value == 0xFE0F || $0.value == 0x20E3 }
+    }
+
+    /// Every emoji taken out, whatever else: a letter is words only. The space an emoji left
+    /// behind (two in a row, or one before a full stop or at a line's end) goes with it.
+    public static func withoutEmoji(_ letter: String) -> String {
+        guard letter.contains(where: isEmoji) else { return letter }
+        return String(letter.filter { !isEmoji($0) })
+            .replacingOccurrences(of: #"[ \t]{2,}"#, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"[ \t]+([,.!?;:])"#, with: "$1", options: .regularExpression)
+            .replacingOccurrences(of: #"(?m)[ \t]+$"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"(?m)^[ \t]+"#, with: "", options: .regularExpression)
+    }
+
     /// The greeting taken off, whatever else: the letter starts with its first sentence.
     public static func withoutGreeting(_ letter: String) -> String {
         guard let found = greeting(in: letter), let range = Range(found, in: letter) else { return letter }

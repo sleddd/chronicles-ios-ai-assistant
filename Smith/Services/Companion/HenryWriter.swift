@@ -157,6 +157,8 @@ enum HenryWriter {
         text = LetterMemory.withoutName(text, theirName: theirName)
         // …and it has no greeting: it starts with its first sentence
         text = LetterMemory.withoutGreeting(text)
+        // …and no emoji: a letter is words only
+        text = LetterMemory.withoutEmoji(text)
         // Still there after two rewrites: cut out, so it is never said
         // (the body only: the closing is never cut into)
         let parts = LetterMemory.splitClosing(text)

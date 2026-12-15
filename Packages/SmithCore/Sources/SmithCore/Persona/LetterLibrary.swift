@@ -35,7 +35,8 @@ public enum LetterTitles {
 
     /// The answer made a title: one line, no quotes or "Title:", at most six words; nil when nothing usable came back.
     public static func clean(_ answer: String) -> String? {
-        var line = answer.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        // (No emoji in a letter, its title included)
+        var line = LetterMemory.withoutEmoji(answer).split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
         line = line.replacingOccurrences(of: #"^\s*title\s*:\s*"#, with: "", options: [.regularExpression, .caseInsensitive])
         line = line.trimmingCharacters(in: CharacterSet(charactersIn: "\"'“”‘’*#.").union(.whitespaces))
         let words = line.split(whereSeparator: \.isWhitespace)

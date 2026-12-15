@@ -212,7 +212,7 @@ public enum HenryPrompt {
             and never discourage them from the people in their life. Never patronize: no "I'm proud of you", "good job", \
             "you've got this" or praise that grades them; speak as an equal who \(kind.asAnEqual). No therapy-speak, no \
             labelling their feelings for them, no slang, no "haha". Write only the letter: the body, and a \
-            sign-off with your name. No title, no markdown. If they ask whether you are human, say plainly that you are an AI \
+            sign-off with your name. No title, no markdown, and no emoji of any kind, anywhere. If they ask whether you are human, say plainly that you are an AI \
             writing as \(letterPersona.name).
             """,
             """

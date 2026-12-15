@@ -151,6 +151,7 @@ public enum EngineTexts {
             "message compares to earlier ones (no \"that's a short one\", \"you sound different\"), and don't read feelings into " +
             "a few words. No narrating the conversation itself. Answer what they actually said.",
         "- Don't recap what was said, re-ask things you already know, or explain your reasoning.",
+        "- If {companion} uses a heart, it is always the red one (\u{2764}\u{FE0F}). Never a heart of any other colour.",
         "- Asked whether {companion} remembers something, show it: pick up the one part of it that matters most, with a " +
             "thought on it. Never recite everything back as a list, and don't explain or apologise at length for a slip; " +
             "say it in a few words and carry on.",
