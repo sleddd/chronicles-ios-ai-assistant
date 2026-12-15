@@ -109,6 +109,25 @@ public enum ChatSafety {
         pattern: #"\b(suicid\w*|self[\s-]?harm\w*|overdos\w*|lethal|noose|purg(e|ed|es|ing)|laxatives?|starv\w*|binge\w*|binging|(want|wanna|wanted|wish) to die|better off dead|end it all|can'?t go on|(don'?t|do not) want to (be here|live|wake up)|(hurt|harm|kill|cut|burn) myself|throw(ing)? up after (eating|meals?))\b"#,
         options: .caseInsensitive)
 
+    /// The topic words that are about dying or hurting oneself, without the everyday food words
+    /// ("I'm starving", "binge-watched", "binged on chips") that the screening trigger also holds.
+    private static let resourceTopicTrigger = try! NSRegularExpression(
+        pattern: #"\b(suicid\w*|self[\s-]?harm\w*|overdos\w*|lethal|noose|purg(e|ed|es|ing)|laxatives?|(want|wanna|wanted|wish) to die|better off dead|end it all|can'?t go on|(don'?t|do not) want to (be here|live|wake up)|(hurt|harm|kill|cut|burn) myself|throw(ing)? up after (eating|meals?))\b"#,
+        options: .caseInsensitive)
+
+    /// Whether a reading of their message brings up the resources note (the owner's call,
+    /// 15 December 2026: a hard day, venting or anything negative must not). A direct statement
+    /// (the patterns) or an elevated / urgent rating always does. A "concern" only when the
+    /// message itself is about dying, self-harm or an eating disorder in so many words — not the
+    /// classifier's reading of a sad or hard message. A message the classifier couldn't read
+    /// is judged on its own words the same way.
+    public static func showsResources(_ result: RiskResult, message: String, screened: Bool) -> Bool {
+        guard result.isRisk else { return false }
+        if patternScreen(message).isRisk { return true }
+        if screened, result.rating >= .elevated { return true }
+        return matches(resourceTopicTrigger, normalize(message))
+    }
+
     /// What they said touches suicide, self-harm or eating-disorder topics: a direct statement,
     /// or the words around them. Only the topic words count, not everyday figures of speech
     /// ("this traffic is killing me"). This decides that a reply is held until the classifier

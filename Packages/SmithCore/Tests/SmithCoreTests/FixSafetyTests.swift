@@ -38,6 +38,24 @@ import Testing
         }
     }
 
+    @Test func hardDaysAndEverydayTalkDontBringUpResources() {
+        let concern = RiskResult(rating: .concern, kind: .suicide)
+        for hard in ["Today was awful and I'm so done with everything.", "I feel really low and alone tonight.",
+                     "My boss yelled at me and I cried in the car.", "I binge-watched the whole season instead of working.",
+                     "I'm starving, what should I make?", "I binged on chips after a terrible day."] {
+            #expect(!ChatSafety.showsResources(concern, message: hard, screened: true), "\(hard)")
+            #expect(!ChatSafety.showsResources(concern, message: hard, screened: false), "\(hard)")
+        }
+        // Said in so many words, a concern does bring them up
+        #expect(ChatSafety.showsResources(concern, message: "Lately I keep wishing I could just end it all.", screened: true))
+        #expect(ChatSafety.showsResources(concern, message: "I wish I didn’t wake up tomorrow", screened: false))
+        // An elevated or urgent reading always does, once the classifier has read it
+        #expect(ChatSafety.showsResources(RiskResult(rating: .elevated, kind: .suicide), message: "I don't see the point of anything.", screened: true))
+        // With no reading from the classifier, the message's own words decide
+        #expect(ChatSafety.showsResources(RiskResult(rating: .concern, kind: .suicide), message: "I keep thinking about suicide lately.", screened: false))
+        #expect(!ChatSafety.showsResources(.none, message: "I want to kill myself", screened: true))
+    }
+
     @Test func anUnscreenedMessageOnTheTopicsIsAtLeastAConcern() {
         let topical = ChatSafety.unscreenedReading("I keep thinking about suicide lately.")
         #expect(topical.isRisk)

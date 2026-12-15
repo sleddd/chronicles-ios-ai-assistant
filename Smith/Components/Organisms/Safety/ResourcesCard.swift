@@ -79,3 +79,75 @@ struct ResourcesCard: View {
         }
     }
 }
+
+/// The quiet note under a reply that touched something hard (concern / elevated), as in
+/// Chronicles' chat (SupportNotice in CrisisCard.tsx): the hand-and-heart icon, "support is
+/// available", and a Find resources link that opens and closes the one-tap helplines.
+/// Urgent signs get the full ResourcesCard instead.
+struct SupportNotice: View {
+    var kind: RiskKind?
+    @State private var open = false
+
+    private struct Chip: Identifiable { let id: String; let label: String; let url: String }
+
+    /// The same lines, in the same order, as Chronicles (911 last: this isn't the urgent card).
+    private var chips: [Chip] {
+        let lifeline = [Chip(id: "call988", label: "Call 988", url: "tel:988"),
+                        Chip(id: "text988", label: "Text 988", url: "sms:988"),
+                        Chip(id: "chat988", label: "Chat with 988", url: "https://988lifeline.org/chat/")]
+        let textLine = [Chip(id: "ctl", label: "Text HOME to 741741", url: "sms:741741&body=HOME")]
+        let eating = [Chip(id: "ed", label: "Eating disorder helpline", url: "tel:18666621235")]
+        let abroad = [Chip(id: "intl", label: "Outside the US", url: "https://findahelpline.com")]
+        let emergency = [Chip(id: "911", label: "Call 911", url: "tel:911")]
+        let middle = kind == .eatingDisorder ? lifeline + eating + textLine : lifeline + textLine + eating
+        return middle + abroad + emergency
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image("SupportHand")
+                .resizable().scaledToFit()
+                .frame(width: 20, height: 20)
+                .foregroundStyle(Theme.dim)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("If you or someone you know is having a difficult time, support is available.")
+                    .font(Theme.rounded(13)).foregroundStyle(Theme.text.opacity(0.8))
+                    .fixedSize(horizontal: false, vertical: true)
+                Button {
+                    withAnimation(.easeOut(duration: 0.2)) { open.toggle() }
+                } label: {
+                    HStack(spacing: 3) {
+                        Text("Find resources").font(Theme.rounded(13, .semibold))
+                        Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
+                            .rotationEffect(.degrees(open ? 180 : 0))
+                    }
+                    .foregroundStyle(Theme.rose)
+                }
+                .buttonStyle(.tap)
+                .accessibilityValue(open ? "Open" : "Closed")
+                if open {
+                    FlowLayout(spacing: 6) {
+                        ForEach(chips) { chip in
+                            Link(destination: URL(string: chip.url)!) {
+                                Text(chip.label).font(Theme.rounded(13, .medium)).foregroundStyle(Theme.text)
+                                    .padding(.horizontal, 12).padding(.vertical, 6)
+                                    .overlay(Capsule().stroke(Theme.rose.opacity(0.6)))
+                            }
+                            .buttonStyle(.tap)
+                        }
+                    }
+                    .padding(.top, 6)
+                    .transition(.opacity)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .frame(maxWidth: 560, alignment: .leading)
+        .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(.white.opacity(0.08)))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Crisis resources")
+    }
+}

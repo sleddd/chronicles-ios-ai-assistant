@@ -285,7 +285,12 @@ struct ChatView: View {
         case .note:
             Caption(line.text, size: 9, color: Theme.faint)
         case .resources:
-            ResourcesCard(kind: line.kind, urgent: app.safety.pinned)
+            // As in Chronicles' chat: a quiet note with Find resources, unless the sign was urgent
+            if line.urgent {
+                ResourcesCard(kind: line.kind, urgent: true)
+            } else {
+                SupportNotice(kind: line.kind)
+            }
         case .dayList:
             DayListCard(sections: line.list)
         }

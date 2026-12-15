@@ -25,6 +25,8 @@ struct ChatLine: Identifiable, Equatable {
     var text: String
     /// For `.resources`: which helplines come first.
     var kind: RiskKind? = nil
+    /// For `.resources`: an urgent sign gets the full card; anything less the quiet note.
+    var urgent = false
     /// For `.dayList`: today's tasks as they were when Smith put them on the screen.
     var list: [DayReview.Section] = []
     /// For Smith's replies: what was sent to Claude to write it.
@@ -459,10 +461,22 @@ final class SmithBrain {
         let history = lines.filter { line in line.who == .you || line.who == .smith }.map { line in (user: line.who == .you, text: line.text) }
         let verdict = Task { [weak self] () -> RiskResult in
             guard let self else { return pattern }
-            let classified = await self.safety.screenMessage(history)
+            let classified: RiskResult, screened: Bool
+            switch await self.safety.classify(history) {
+            case .rated(let result): classified = result; screened = true
+            case .unscreened: classified = ChatSafety.unscreenedReading(message); screened = false
+            }
             guard self.turns.contains(where: { turn in turn.lineID == turnID }) else { return classified }
             if classified.minor { self.lockForMinor(); return classified }
-            if classified.rating > pattern.rating { self.showResources(classified) }
+            if classified.rating > pattern.rating {
+                // A hard day or a negative conversation doesn't bring up resources: only a real sign
+                // of risk does (ChatSafety.showsResources). Safe mode still follows the reading.
+                if ChatSafety.showsResources(classified, message: message, screened: screened) {
+                    self.showResources(classified)
+                } else {
+                    self.safety.flag(classified)
+                }
+            }
             return classified
         }
         return TurnScreening(verdict: verdict, touchesRisk: ChatSafety.touchesRiskTopics(message))
@@ -1189,7 +1203,9 @@ final class SmithBrain {
     func showResources(_ risk: RiskResult) {
         safety.flag(risk)
         if lines.suffix(4).contains(where: { line in line.who == .resources }) { return }
-        lines.append(ChatLine(who: .resources, text: "", kind: risk.kind))
+        // The quiet note once a conversation: again only when the risk is more serious
+        if risk.rating < .elevated, lines.contains(where: { line in line.who == .resources }) { return }
+        lines.append(ChatLine(who: .resources, text: "", kind: risk.kind, urgent: risk.rating == .urgent))
     }
 
     /// The writer seems to be under 18: chat and letters pause until Smith is quit.
