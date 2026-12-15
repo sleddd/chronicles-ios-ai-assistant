@@ -19,8 +19,8 @@ struct FinanceBudgetTab: View {
                             onForward: { month = Finance.shiftMonth(month, 1) })
                 PlanPill(title: "This month") { month = String(Day.key().prefix(7)) }
             }
-            balancePanel
             budgetPanel(summary)
+            balancePanel
             let slices = Finance.spendingBreakdown(summary.rows)
             if !slices.isEmpty { FinanceBreakdown(slices: slices, totalCents: summary.billsCents + summary.spendingCents, isWide: isWide) }
             FinanceCategoryPanel(model: model, summary: summary, month: month, isWide: isWide, open: open)
@@ -34,7 +34,7 @@ struct FinanceBudgetTab: View {
     private var balancePanel: some View {
         let today = Day.key()
         let due = Finance.billsStillDue(model.book, today: today)
-        return FinancePanel(title: "Balance and bills",
+        return FinancePanel(title: "Overview",
                             trailing: model.book.balance == nil ? nil : AnyView(FinanceTextAction(title: "Update") { open(.balance) })) {
             if let snapshot = model.book.balance {
                 let now = Finance.balanceNow(snapshot, model.book)
