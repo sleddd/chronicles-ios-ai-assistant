@@ -50,6 +50,7 @@ struct MoreMenuList: View {
             }
             section("Planning") {
                 row("Planning", detail: "Vision · Goals · Milestones · Roadmap · Tasks · Planner", icon: "flag") { app.go(to: .home, route: .planning) }
+                row("Finance", detail: "Budget · Reports · Goals · Savings · Debts", icon: "dollarsign.circle") { app.go(to: .home, route: .finance) }
                 row("Reminders", detail: "What to bring up, and when", icon: "bell") { app.go(to: .home, route: .reminders) }
             }
             section("Settings") {

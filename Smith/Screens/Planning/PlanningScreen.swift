@@ -20,7 +20,7 @@ struct PlanningScreen: View {
 
     var body: some View {
         ScreenTemplate(title: "Planning", showsBack: true, showsWallpaper: true) {
-            PlanningTabBar(selection: $tab).padding(.top, Theme.Space.small)
+            UnderlineTabBar(tabs: Tab.allCases, selection: $tab) { $0.title }.padding(.top, Theme.Space.small)
         } content: {
             Group {
                 if let snapshot = app.store.snapshot {
@@ -46,21 +46,23 @@ struct PlanningScreen: View {
     }
 }
 
-/// Planning's six views as words in a row, the chosen one underlined in the accent, a line under
-/// them all. Scrolls sideways when they don't fit.
-struct PlanningTabBar: View {
-    @Binding var selection: PlanningScreen.Tab
+/// A screen's views as words in a row (Planning's six, Finance's five), the chosen one underlined
+/// in the accent, a line under them all. Scrolls sideways when they don't fit.
+struct UnderlineTabBar<Tab: Hashable>: View {
+    let tabs: [Tab]
+    @Binding var selection: Tab
+    let title: (Tab) -> String
     @Namespace private var mark
 
     var body: some View {
         VStack(spacing: 0) {
             ScrollView(.horizontal) {
                 HStack(spacing: 22) {
-                    ForEach(PlanningScreen.Tab.allCases, id: \.self) { tab in
+                    ForEach(tabs, id: \.self) { tab in
                         let isChosen = selection == tab
                         Button { withAnimation(.easeInOut(duration: 0.2)) { selection = tab } } label: {
                             VStack(spacing: 8) {
-                                Text(verbatim: tab.title).font(Theme.openSans(14, weightValue: isChosen ? 600 : 500))
+                                Text(verbatim: title(tab)).font(Theme.openSans(14, weightValue: isChosen ? 600 : 500))
                                     .foregroundStyle(isChosen ? Theme.planText : Theme.planSecondary)
                                 ZStack {
                                     Capsule().fill(.clear).frame(height: 2)

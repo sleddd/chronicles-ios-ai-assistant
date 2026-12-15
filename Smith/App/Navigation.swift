@@ -23,6 +23,7 @@ enum AppTab: String, CaseIterable, Hashable {
 enum Route: Hashable {
     /// Planning (Chronicles' vision, goals, milestones, roadmap, tasks and planner); goals opens it on Goals.
     case planning
+    case finance
     case goals, reminders, aboutMe
     case context
     case aiMemory(AIMemoryTab)

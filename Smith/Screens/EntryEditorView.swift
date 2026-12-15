@@ -89,7 +89,7 @@ struct EntryEditorView: View {
                                        fieldValues: form.fieldValues, kindFields: form.kindFields)
                 return
             }
-            // Budget & bills' forms, unless it is kept from AI (new ones only: they aren't entries)
+            // Budget & bills' forms, kept from AI or not (new ones only: they aren't entries)
             if app.chronicles.financeShared { topics += QuickFinance.allCases.map(EntryTopic.of) }
             // Nothing picked yet: Journal, as in Chronicles
             if model.entryDraft.topicID == nil || !topics.contains(where: { $0.id == model.entryDraft.topicID }) {

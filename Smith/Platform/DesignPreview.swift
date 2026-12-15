@@ -189,6 +189,8 @@ struct DesignPreview: View {
         write(ImageRenderer(content: CharactersLayoutPreview()), to: path.replacingOccurrences(of: ".png", with: "-characters.png"), scale: 1)
         write(ImageRenderer(content: PlanningPreview(wide: false)), to: path.replacingOccurrences(of: ".png", with: "-planning.png"), scale: 2)
         write(ImageRenderer(content: PlanningPreview(wide: true)), to: path.replacingOccurrences(of: ".png", with: "-planning-wide.png"), scale: 1)
+        write(ImageRenderer(content: FinancePreview(wide: false)), to: path.replacingOccurrences(of: ".png", with: "-finance.png"), scale: 2)
+        write(ImageRenderer(content: FinancePreview(wide: true)), to: path.replacingOccurrences(of: ".png", with: "-finance-wide.png"), scale: 1)
         AccentPalette.shared.saved = "#a34f3d"
         write(ImageRenderer(content: ListWidgetsPreview()), to: path.replacingOccurrences(of: ".png", with: "-lists.png"), scale: 2)
         AccentPalette.shared.saved = nil

@@ -7,6 +7,7 @@ struct RouteDestination: View {
     var body: some View {
         switch route {
         case .planning: PlanningScreen()
+        case .finance: FinanceScreen()
         case .goals: PlanningScreen(initialTab: .goals)
         case .reminders: LegacyPage(title: "Reminders") { RemindersView() }
         case .aboutMe: LegacyPage(title: "Memory") { AboutYouView() }

@@ -817,8 +817,9 @@ final class ChroniclesConnection {
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
-    /// Bill and Spending can be added: Budget & bills isn't kept from AI.
-    var financeShared: Bool { isUnlocked && !hiddenFeatures.contains("bills") }
+    /// Bill and Spending can be added from the quick entry: unlocked. (Whether or not Budget &
+    /// bills is kept from AI: that keeps it from the companion, which never sees what's added here.)
+    var financeShared: Bool { isUnlocked }
 
     /// Budget & bills' categories (none when it can't be read).
     func budgetCategories() async -> [QuickFinance.Category] {
@@ -1163,4 +1164,70 @@ extension ChroniclesConnection {
         } ?? false
         return await save { try await writer.updateGoalCategories(expected: expected, change) } ? nil : (lastError ?? "That didn’t save.")
     }
+}
+
+// MARK: Finance
+
+extension ChroniclesConnection {
+    /// Finance can be read and changed from here: unlocked. The Finance screen shows it even while
+    /// Budget & bills is kept from AI (the owner's call): keeping it from AI keeps it from the
+    /// companion — the sync leaves bills out of its snapshot (ChroniclesLive) — not from this screen.
+    var financeShown: Bool { isUnlocked }
+
+    /// Every finance record and the balance and income, opened, or why not.
+    func financeBook() async -> Result<FinanceBook, FinanceProblem> {
+        guard let writer = liveWriter else { return .failure(.locked) }
+        do { return .success(try await writer.financeBook()) }
+        catch ChroniclesError.keyChanged { Self.forgetQuickUnlock(); lock(); return .failure(.locked) }
+        catch { return .failure(.other(error.localizedDescription)) }
+    }
+
+    /// A new finance record. Nil when saved, else why not.
+    func addFinance(_ kind: FinanceKind, id: String, fields: [String: JSONValue]) async -> String? {
+        guard let writer = liveWriter else { return "Unlock Smith first." }
+        return await financeSave(refreshes: kind == .bills) { try await writer.addFinance(kind, id: id, fields: fields) }
+    }
+
+    /// A finance record changed on a fresh read. Nil when saved, else why not.
+    func updateFinance(_ kind: FinanceKind, id: String,
+                       _ change: @escaping @Sendable ([String: JSONValue]) throws -> [String: JSONValue]?) async -> String? {
+        guard let writer = liveWriter else { return "Unlock Smith first." }
+        return await financeSave(refreshes: kind == .bills) { try await writer.updateFinance(kind, id: id, change) }
+    }
+
+    /// Deletes a finance record (Chronicles keeps a copy to put back). Nil when it went.
+    func deleteFinance(_ kind: FinanceKind, id: String) async -> String? {
+        guard let writer = liveWriter else { return "Unlock Smith first." }
+        return await financeSave(refreshes: kind == .bills) { try await writer.deleteFinance(kind, id: id) }
+    }
+
+    func setBalance(_ snapshot: BalanceSnapshot) async -> String? {
+        guard let writer = liveWriter else { return "Unlock Smith first." }
+        return await financeSave { try await writer.setBalance(snapshot) }
+    }
+
+    func setIncome(monthlyCents: Int) async -> String? {
+        guard let writer = liveWriter else { return "Unlock Smith first." }
+        return await financeSave { try await writer.setIncome(monthlyCents: monthlyCents) }
+    }
+
+    /// A finance save: nil when it went, else why not in words. A bill's change brings the day's
+    /// picture up to date (Today shows bills due); nothing else there depends on these figures.
+    private func financeSave(refreshes: Bool = false, _ write: () async throws -> Void) async -> String? {
+        do {
+            try await write()
+            if refreshes { await refreshAfterWrite() }
+            return nil
+        } catch ChroniclesError.keyChanged {
+            Self.forgetQuickUnlock(); lock(); return ChroniclesError.keyChanged.errorDescription
+        } catch {
+            return "That didn’t save: \(error.localizedDescription)"
+        }
+    }
+}
+
+/// Why the Finance screen can't show anything.
+enum FinanceProblem: Error, Equatable {
+    case locked
+    case other(String)
 }

@@ -18,9 +18,9 @@ struct PlanningPreview: View {
         let width: CGFloat = wide ? 980 : 390
         HStack(alignment: .top, spacing: 24) {
             column(width: width) {
-                PlanningTabBar(selection: .constant(.vision))
+                UnderlineTabBar(tabs: PlanningScreen.Tab.allCases, selection: .constant(.vision)) { $0.title }
                 PlanningVisionTab(board: board, width: width - 48) {}
-                PlanningTabBar(selection: .constant(.goals))
+                UnderlineTabBar(tabs: PlanningScreen.Tab.allCases, selection: .constant(.goals)) { $0.title }
                 PlanningGoalsTab(board: board, isWide: wide)
             }
             column(width: width) {
