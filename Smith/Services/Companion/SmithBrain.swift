@@ -342,10 +342,11 @@ final class SmithBrain {
         var moment = smithContext.momentNote(state: smithContext.engine.initialState(for: smithContext.personality), previousMessageAt: nil)
         let example = ReplyGuidance(personMood: PersonMood(pleasure: -0.4, arousal: 0.4, latestFeeling: .annoyance),
                                     keyThings: smithContext.overview?.keyThingsText(), lastConversation: (when: "…", about: "…"),
-                                    likes: ["…"], recalled: ["…"], prep: TurnPrep(followUps: ["…"], questions: ["…"]))
+                                    likes: ["…"], recalled: ["…"], prep: TurnPrep(followUps: ["…"], questions: ["…"]),
+                                    reachingFor: Aspirations.text(store.snapshot, today: smithContext.today))
         moment += "\n\nWith each reply, straight after the current reaction, the guidance for it: Sam's role; how they seem, "
             + "read on this device from their words; the key things happening right now from Chronicles (not in a time of "
-            + "crisis); and, as the memory settings allow, the last conversation, how they like Sam to be and what was recalled "
+            + "crisis); what they're reaching for (their vision and goals in Chronicles); and, as the memory settings allow, the last conversation, how they like Sam to be and what was recalled "
             + "for the message; then the potential topics or questions from the assessment (below). For example, with today's "
             + "key things as they stand:\n"
             + example.text(companionName: CompanionName.resolved(store.settings.name), personName: SmithContext.userName(store.snapshot))
@@ -470,11 +471,10 @@ final class SmithBrain {
             if classified.minor { self.lockForMinor(); return classified }
             if classified.rating > pattern.rating {
                 // A hard day or a negative conversation doesn't bring up resources: only a real sign
-                // of risk does (ChatSafety.showsResources). Safe mode still follows the reading.
+                // of risk does (ChatSafety.showsResources).
+                // Nor safe mode: a reading that brings up no resources changes nothing (16 December 2026)
                 if ChatSafety.showsResources(classified, message: message, screened: screened) {
                     self.showResources(classified)
-                } else {
-                    self.safety.flag(classified)
                 }
             }
             return classified
@@ -646,6 +646,8 @@ final class SmithBrain {
     /// The conversation engine's state for this conversation: Sam's mood, any hurt, the ledger.
     /// It doesn't move yet (that comes with on-device emotion reading), so it stays at rest.
     @ObservationIgnored private var engineState = CompanionEngine(companionName: CompanionName.fallback).initialState(for: .default)
+    /// Their latest message was read by the on-device model (not the rough sentiment fallback).
+    @ObservationIgnored private var moodReadByModel = false
     /// When they last sent a message in this conversation, for the gap in the moment note.
     @ObservationIgnored private var lastPersonMessageAt: Date?
     /// The message the engine has already read, so a regenerated reply doesn't read it twice.
@@ -753,7 +755,15 @@ final class SmithBrain {
                 store.raisedRecently = store.raisedRecently.answering(lastAskedQuestions, with: latestMessageText)
                 lastAskedQuestions = []
             }
-            let reading = await EmotionReadingRace.read(latestMessageText, preferred: OnDeviceEmotionReader())
+            // The turns before it, for context: relief, sarcasm and venting read as what they are
+            // (anchored on their latest message: a reply already started below it is not context)
+            let talk = lines.filter { line in line.who == .you || line.who == .smith }
+            let latestIndex = talk.lastIndex { line in line.who == .you } ?? talk.endIndex
+            let earlier = talk[..<latestIndex].suffix(2).filter { line in !line.text.isEmpty }
+                .map { line in (line.who == .you ? "Them: " : "Sam: ") + line.text }
+            let read = await EmotionReadingRace.readTellingSource(latestMessageText, preferred: OnDeviceEmotionReader(earlier: Array(earlier)))
+            let reading = read.reading
+            moodReadByModel = read.fromModel
             engineState = smithContext.engine.personMessage(text: latestMessageText, reading: reading,
                                                             personality: smithContext.personality, state: engineState).state
         }
@@ -810,11 +820,14 @@ final class SmithBrain {
             if let thing { leadsOpened.insert(thing) }
             lead = ReplyGuidance.Lead(thing: thing)
         }
-        let replyGuidance = ReplyGuidance(today: smithContext.today, personMood: readableMessage ? engineState.personMood : nil,
+        // …and only when the on-device model read it: the rough fallback hears only good or bad, and
+        // is never passed on as how they feel
+        let replyGuidance = ReplyGuidance(today: smithContext.today, personMood: readableMessage && moodReadByModel ? engineState.personMood : nil,
                                           keyThings: inCrisis ? nil : smithContext.overview?.keyThingsText(),
                                           lastConversation: conversationLastTalk, likes: conversationLikes,
                                           recalled: recalled.map { hit in RecallIndex.briefLine(hit.item, today: smithContext.today) },
-                                          prep: preparedForReply, spokeToday: conversationSpokeToday, lead: lead)
+                                          prep: preparedForReply, spokeToday: conversationSpokeToday, lead: lead,
+                                          reachingFor: Aspirations.text(store.snapshot, today: smithContext.today))
         let guidanceText = replyGuidance.text(companionName: CompanionName.resolved(store.settings.name),
                                               personName: SmithContext.userName(store.snapshot))
         let currentMoment = currentMomentBlock(momentNote: momentNote, turnInstruction: turnInstruction, guidance: guidanceText)
@@ -846,21 +859,47 @@ final class SmithBrain {
         let present = presenter(reply: reply, state: state, speakAloud: speakAloud, nonverbal: nonverbalVoice)
         // Events arrive off the main thread; an ordered stream keeps sentences in order.
         let (events, sink) = AsyncStream<ChatEvent>.makeStream()
-        let consumer = consumeReply(events, reply: reply, state: state, holdForScreening: holdForScreening, present: present)
+        // They're down: the reply is held and read before it's shown, and written again if it hedges,
+        // makes their life small or cheers from the sidelines (LiftCheck)
+        let liftTurn = turnInstruction == nil && LiftCheck.applies(message: latestMessageText, mood: engineState.personMood)
+        let holdReply = holdForScreening || liftTurn
+        let consumer = consumeReply(events, reply: reply, state: state, holdForScreening: holdReply, present: present)
         do {
             state.began = Date(); state.started = ContinuousClock.now
             if spoken { state.voiceEnded = voice.voiceLastHeard; state.transcriptReady = voice.transcriptReady }
             // The gate on changing anything after reading text from outside the conversation lasts
             // for the conversation: it lifts when they themselves say yes
             let yes = GoAhead.isYes(lastUser)
-            let result = try await runner.run(request, readTheWeb: webRead, personSaidYes: yes) { chatEvent in sink.yield(chatEvent) }
+            var result = try await runner.run(request, readTheWeb: webRead, personSaidYes: yes) { chatEvent in sink.yield(chatEvent) }
             webRead = result.readTheWeb
             sink.finish()
             await consumer.value
             // Stopped meanwhile: what was taken back stays taken back
             guard !Task.isCancelled else { return }
+            // Written again, never cut: only a reply that changed nothing and looked nothing up, so a
+            // rewrite can't do anything twice
+            var rewrites = 0
+            while liftTurn, !state.withheld, rewrites < LiftCheck.maxRewrites, !result.changedData, state.lookups.isEmpty {
+                let found = LiftCheck.faults(in: state.all.joined(separator: " "))
+                guard !found.isEmpty else { break }
+                rewrites += 1
+                var rewrite = request
+                rewrite.system.append(SystemBlock(LiftCheck.rewriteNote(found)))
+                let draftKept = state.all
+                state.all = []
+                let (retryEvents, retrySink) = AsyncStream<ChatEvent>.makeStream()
+                let retryConsumer = consumeReply(retryEvents, reply: reply, state: state, holdForScreening: true, present: present)
+                let retried = try await runner.run(rewrite, readTheWeb: webRead, personSaidYes: yes) { chatEvent in retrySink.yield(chatEvent) }
+                retrySink.finish()
+                await retryConsumer.value
+                guard !Task.isCancelled else { return }
+                // A rewrite that came back empty: the draft before it stands
+                if state.all.isEmpty { state.all = draftKept; break }
+                result = retried
+                webRead = retried.readTheWeb
+            }
             await screenWholeReply(reply: reply, state: state, lastUser: lastUser, screening: screening,
-                                   holdForScreening: holdForScreening, present: present)
+                                   holdForScreening: holdReply, present: present)
             guard !Task.isCancelled else { return }
             completeSentRecord(&sent, state: state, result: result, speakAloud: speakAloud)
             reply.sent = sent

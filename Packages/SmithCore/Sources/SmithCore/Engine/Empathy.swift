@@ -26,7 +26,7 @@ enum EmpathyPhrases {
     static let decliningPhrase = #"\b(i don't want|i dont want|i do not want|i'd rather not|id rather not|i don't need|i dont need|not right now|not now|leave it|drop it|stop asking|stop telling|don't tell me|dont tell me|stop pushing|i said no|i'm working|im working|i'm busy|im busy)\b"#
 
     /// Asking to be alone, or telling the companion to go.
-    static let pushingAway = #"\b(want to be alone|wanna be alone|need to be alone|want some time alone|need some time alone|want to be by myself|need to be by myself|leave me alone|leave me be|go away|just go|please go|please leave|just leave|you should go|you should leave|need space|need some space|want space|want some space|i want you to leave|i want you to go|i need you to leave|i need you to go|don't want you here|dont want you here|get out of my (room|house|face|sight))\b"#
+    static let pushingAway = #"\b(want to be alone|wanna be alone|need to be alone|want some time alone|need some time alone|want to be by myself|need to be by myself|leave me alone|leave me be|go away|please just go(?![ ]+(ahead|on|to|and|with|for|back))|you should go|you should leave|need space|need some space|want space|want some space|i want you to leave|i want you to go|i need you to leave|i need you to go|don't want you here|dont want you here|get out of my (room|house|face|sight))\b"#
 
     static let strikingVerbs = "slap|slaps|slapped|slapping|smack|smacks|smacked|smacking|punch|punches|punched|punching|hit|hits|hitting|kick|kicks|kicked|kicking|shove|shoves|shoved|shoving|stomp|stomps|stomped|stomping|stamp|stamps|stamped|stamping|strike|strikes|struck|striking|headbutt|headbutts|headbutted|tackle|tackles|tackled|tackling|barrel|barrels|barrelled|barreled|barrelling|barreling"
     static let maximumWordsBeforeTarget = 3
@@ -35,8 +35,8 @@ enum EmpathyPhrases {
     /// A blow that is play, didn't happen, or is only talked about or apologised for isn't one.
     static let notARealBlow = #"\b(playful|playfully|gently|lightly|softly|teasing|teasingly|jokingly|mock|pretend|pretends|pretending|almost|nearly|never|not|won't|wont|wouldn't|wouldnt|couldn't|couldnt|didn't|didnt|don't|dont|accidentally|accident|sorry|apologise|apologize|forgive)\b|\bhit (you|me) up\b"#
 
-    /// An apology, or a reassurance that they haven't gone ("I'm back", "I'm not going anywhere").
-    static let makingAmends = #"\b(sorry|apologi[sz]e|apologi[sz]ing|apologies|my bad|forgive me|i didn't mean|i didnt mean|i did not mean|i shouldn't have|i shouldnt have|i should not have|i'm back|im back|i am back|i came back|i didn't leave|i didnt leave|i'm not leaving|im not leaving|i'm not going anywhere|im not going anywhere|i'm still here|im still here)\b"#
+    /// An apology. (Coming back is never one: their coming and going is never a hurt to make up for.)
+    static let makingAmends = #"\b(sorry|apologi[sz]e|apologi[sz]ing|apologies|my bad|forgive me|i didn't mean|i didnt mean|i did not mean|i shouldn't have|i shouldnt have|i should not have)\b"#
     /// Sympathy for them, not an apology ("sorry to hear that", "sorry you're having a hard time").
     static let sympathyNotApology = #"\bsorry (to hear|for your|about your|that you|you're|youre|you are)\b"#
 

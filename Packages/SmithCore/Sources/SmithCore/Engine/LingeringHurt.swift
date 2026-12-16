@@ -28,7 +28,8 @@ extension EngineTuning {
     /// A correction, a disagreement or the person's own hard day moves the mood and fades as
     /// usual; none of them becomes something carried (a correction changes what the companion
     /// understands, not how it feels about them).
-    public static let woundingMeanings: Set<SocialMeaning> = [.hostility, .rejection, .abandonment]
+    /// Never being left: their coming and going is never a hurt.
+    public static let woundingMeanings: Set<SocialMeaning> = [.hostility, .rejection]
 
     /// True when pleasure sits further below the resting mood than the margin allows.
     public func isCarryingHurt(mood: Mood, baseline: Mood) -> Bool {

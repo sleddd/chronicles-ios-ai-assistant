@@ -129,7 +129,7 @@ struct FakeSummarizer: JournalSummarizer {
         #expect(phraseGuard.scrub("Well done. The deck is at ten.") == "The deck is at ten.")
         // The clause goes with the phrase, so no sentence is left with a hole in it
         #expect(phraseGuard.scrub("Ah, the soundtrack— lovely choice for a work night.") == "Ah, the soundtrack.")
-        #expect(phraseGuard.scrub("That one is lovely, and it suits the evening.") == "And it suits the evening.")
+        #expect(phraseGuard.scrub("That one is lovely, and it suits the evening.") == "It suits the evening.")
         #expect(phraseGuard.scrub("That one is lovely.") == "That one is.")
         #expect(phraseGuard.scrub("That one is lovely.", dropEmpty: true) == "")
     }

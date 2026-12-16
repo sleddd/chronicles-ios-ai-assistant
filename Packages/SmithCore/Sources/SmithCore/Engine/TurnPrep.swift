@@ -189,6 +189,8 @@ public struct ReplyGuidance: Sendable {
     public var personMood: PersonMood?
     /// `DayOverview.keyThingsText()`.
     public var keyThings: String?
+    /// `Aspirations.text`: their vision and the goals they're going after.
+    public var reachingFor: String?
     public var lastConversation: (when: String, about: String)?
     public var likes: [String]
     /// What was recalled for this message, a line each (`RecallIndex.briefLine`).
@@ -206,8 +208,10 @@ public struct ReplyGuidance: Sendable {
     }
 
     public init(today: String? = nil, personMood: PersonMood? = nil, keyThings: String? = nil, lastConversation: (when: String, about: String)? = nil,
-                likes: [String] = [], recalled: [String] = [], prep: TurnPrep? = nil, spokeToday: Bool = false, lead: Lead? = nil) {
+                likes: [String] = [], recalled: [String] = [], prep: TurnPrep? = nil, spokeToday: Bool = false, lead: Lead? = nil,
+                reachingFor: String? = nil) {
         self.today = today; self.personMood = personMood; self.keyThings = keyThings; self.lastConversation = lastConversation
+        self.reachingFor = reachingFor
         self.likes = likes; self.recalled = recalled; self.prep = prep; self.spokeToday = spokeToday; self.lead = lead
     }
 
@@ -243,6 +247,7 @@ public struct ReplyGuidance: Sendable {
             sections.append(personMood.guidanceLine(companionName: companionName, personName: personName) + "\n" + EngineTexts.personMoodDirective)
         }
         if let keyThings { sections.append(EngineTexts.keyThingsHeading + "\n" + keyThings) }
+        if let reachingFor { sections.append(EngineTexts.reachingForHeading + "\n" + reachingFor) }
         if let lastConversation {
             // An earlier conversation today is carried into this one (not greeted over)
             let talkedToday = lastConversation.when == MemoryDigest.earlierToday
@@ -262,6 +267,8 @@ public struct ReplyGuidance: Sendable {
             sections.append(EngineTexts.turnPrepCouldSave.replacingOccurrences(of: "{items}", with: couldSave.joined(separator: "; "))
                             + "\n" + EngineTexts.turnPrepSaveDirective)
         }
+        // When they're down: lift them (near the end, where it weighs most)
+        if let personMood, personMood.isDown { sections.append(EngineTexts.liftLine) }
         // Last, so it is the nearest thing to the reply: who leads, and with what
         if let lead {
             sections.append(lead.thing.map { thing in EngineTexts.leadLine.replacingOccurrences(of: "{thing}", with: thing) } ?? EngineTexts.leadOwnLine)

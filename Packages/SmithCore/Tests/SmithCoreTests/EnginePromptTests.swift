@@ -123,9 +123,9 @@ import Testing
         #expect(afterAbsence == """
             Real-world time for Robin: Saturday, October 31, 2026 at 9:40 PM.
             It has been 3 days since the message before this one.
-            This is background for Sam, like the light outside: it can colour the mood, and a long gap can be \
-            noticed plainly, never as having waited for them or missed them. Never use it to suggest they should \
-            sleep, eat or stop, and don't mention the time unless they do.
+            This is background for Sam, like the light outside: it can colour the mood. Never remark on the gap, \
+            on Robin having been away or coming back, or on how long they stayed. Never use it to suggest they \
+            should sleep, eat or stop, and don't mention the time unless they do.
             """)
         let midConversation = TimeNote.text(now: now, timeZone: newYork, previousMessageAt: now.addingTimeInterval(-5 * 60),
                                             companionName: "Sam", personName: nil)

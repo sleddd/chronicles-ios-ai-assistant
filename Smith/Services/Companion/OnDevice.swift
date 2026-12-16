@@ -127,16 +127,23 @@ struct GeneratedEmotionReading {
 nonisolated struct OnDeviceEmotionReader: EmotionReader {
     /// Scores for each strength, on the 0…1 scale an emotion model gives.
     static let scoreByStrength: [GeneratedEmotionStrength: Double] = [.slight: 0.35, .clear: 0.6, .strong: 0.85]
+    /// The turns just before the message ("Them: …", "Sam: …"), so relief, sarcasm or venting reads
+    /// as what it is. Context only: the message alone is read.
+    var earlier: [String] = []
 
     func read(_ text: String) async -> EmotionReading? {
         guard OnDevice.isAvailable else { return nil }
         let session = LanguageModelSession(instructions: """
-            You read the emotions a person expresses in one chat message. Choose up to three from the given \
-            labels, each with a strength. Read what they mean, including mixed feelings; if nothing is \
-            expressed, choose neutral.
+            You read the emotions a person expresses in their latest chat message. Choose up to three from the given \
+            labels, each with a strength. Read what they mean in context, not single words: relief after something \
+            hard is relief, a joke or sarcasm is not distress, and venting about a thing is annoyance or frustration, \
+            not grief. Include mixed feelings; if nothing is expressed, choose neutral. The earlier turns are context \
+            only: rate the latest message.
             """)
+        let context = earlier.isEmpty ? "" : "Earlier in the conversation:\n" + earlier.map { String($0.prefix(600)) }.joined(separator: "\n") + "\n\n"
         do {
-            let generated = try await session.respond(to: String(text.prefix(2000)), generating: GeneratedEmotionReading.self).content
+            let generated = try await session.respond(to: context + "Latest message:\n" + String(text.prefix(2000)),
+                                                      generating: GeneratedEmotionReading.self).content
             var scores: [GoEmotion: Double] = [:]
             for emotion in generated.emotions {
                 guard let label = GoEmotion(rawValue: emotion.label.lowercased().trimmingCharacters(in: .whitespaces)) else { continue }

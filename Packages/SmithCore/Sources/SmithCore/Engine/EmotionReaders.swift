@@ -34,7 +34,14 @@ public enum EmotionReadingRace {
     public static let deadline: Duration = .milliseconds(1200)
 
     public static func read(_ text: String, preferred: (any EmotionReader)?, deadline: Duration = deadline) async -> EmotionReading {
-        guard let preferred else { return SentimentEmotionReader.reading(of: text) }
+        await readTellingSource(text, preferred: preferred, deadline: deadline).reading
+    }
+
+    /// The same, and whether the reading is the model's (false: the rough sentiment fallback,
+    /// which hears only good or bad and is never passed on as how the person feels).
+    public static func readTellingSource(_ text: String, preferred: (any EmotionReader)?,
+                                         deadline: Duration = deadline) async -> (reading: EmotionReading, fromModel: Bool) {
+        guard let preferred else { return (SentimentEmotionReader.reading(of: text), false) }
         let preferredReading = await withTaskGroup(of: EmotionReading?.self) { group in
             group.addTask { await preferred.read(text) }
             group.addTask {
@@ -45,6 +52,6 @@ public enum EmotionReadingRace {
             group.cancelAll()
             return first
         }
-        return preferredReading ?? SentimentEmotionReader.reading(of: text)
+        return preferredReading.map { ($0, true) } ?? (SentimentEmotionReader.reading(of: text), false)
     }
 }

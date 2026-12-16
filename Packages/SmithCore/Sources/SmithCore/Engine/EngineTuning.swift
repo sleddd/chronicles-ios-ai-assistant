@@ -156,7 +156,8 @@ public struct EngineTuning: Sendable {
             SocialMeaningWeights(meaning: .criticism, weights: [.disapproval: 1, .annoyance: 0.5]),
             SocialMeaningWeights(meaning: .intimacy, weights: [.love: 1, .desire: 0.6]),
             SocialMeaningWeights(meaning: .conflict, weights: [.annoyance: 0.6, .disapproval: 0.4, .anger: 0.4]),
-            SocialMeaningWeights(meaning: .abandonment, weights: [.grief: 1, .sadness: 0.6]),
+            // No "being left": they come and go as they like, and their own sadness or grief is theirs,
+            // never something done to the companion (the owner's decision, 16 December 2026)
         ],
         socialThreshold: 0.25,
         strongestEmotionCount: 3,

@@ -64,14 +64,15 @@ public enum MomentNote {
     }
 }
 
-/// The engine's part of the system prompt: who is who, and nothing more. The conduct rules
-/// (`StablePrefix`) and the lasting identity (`DispositionText.identityLines`) are kept in the
-/// engine but not sent, at the owner's request (2026-12-11): what Sam needs each turn is the
-/// current reaction, which goes with the message.
+/// The engine's part of the system prompt: who is who, and the owner's rules of 16 December
+/// (`EngineTexts.ownerRules`). The older conduct rules (`StablePrefix`) and the lasting identity
+/// (`DispositionText.identityLines`) are kept in the engine but not sent, at the owner's request
+/// (2026-12-11): what Sam needs each turn is the current reaction, which goes with the message.
 public enum CompanionSystemPrompt {
     public static func text(engine: CompanionEngine, personality: CompanionPersonality, personName: String?) -> String {
         let person = EngineTexts.personName(personName)
-        return ([EngineTexts.whoIsWho] + EngineTexts.openingParagraphs)
+        let rules = ([EngineTexts.ownerRulesHeading] + EngineTexts.ownerRules).joined(separator: "\n")
+        return ([EngineTexts.whoIsWho] + EngineTexts.openingParagraphs + [rules])
             .map { line in EngineTexts.filled(line, companion: engine.companionName, person: person) }
             .joined(separator: "\n\n")
     }

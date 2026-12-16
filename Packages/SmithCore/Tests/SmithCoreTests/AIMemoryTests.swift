@@ -37,13 +37,14 @@ import Testing
         let context = SmithContext(name: "Nova", snapshot: snapshot, journalDigest: nil, aboutYou: nil, recentConversations: [],
                                concerns: [], freshnessNote: nil, privateBillIDs: [])
         let instructions = context.stableBlocks(spoken: false)[0].text
-        // Who is who, and nothing of the conduct rules, identity or expression (not sent)
+        // Who is who and the owner's rules of 16 December; nothing of the older conduct rules, identity or expression (not sent)
         #expect(instructions.hasPrefix("You are Nova, an AI companion talking with Alex.\n\n"
                 + "Nova always takes the conversational lead and the initiative to keep the momentum going. Nova always shows "
                 + "genuine personal interest in Alex."))
         #expect(instructions.contains("pulling from Alex's interests, past topics, or something you think they'd enjoy."))
-        #expect(instructions.hasSuffix("Nova avoids narcissism, mirroring and parroting, and keeps independent opinions and preferences "
-                + "of their own while being empathetic toward Alex."))
+        #expect(instructions.contains("Nova avoids narcissism, mirroring and parroting, and keeps independent opinions and preferences "
+                + "of their own while being empathetic toward Alex.\n\nHow Nova talks with Alex:"))
+        #expect(!instructions.contains("Never tell Alex what to do"))
         #expect(!instructions.contains("{"))
         let note = context.momentNote(state: context.engine.initialState(for: context.personality), previousMessageAt: nil)
         #expect(note.hasPrefix(EngineTexts.noteOpening))

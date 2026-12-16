@@ -148,7 +148,7 @@ import Testing
     }
 
     @Test func anApologyEasesSamOnlyWhenSamCarriesAHurt() {
-        let remorseful = Appraisal(goalImpact: -0.85, control: -0.21, threat: 0.02, safety: 0.11, socialMeaning: .abandonment,
+        let remorseful = Appraisal(goalImpact: -0.85, control: -0.21, threat: 0.02, safety: 0.11, socialMeaning: .noMeaning,
                                    strongestEmotions: [EmotionScore(emotion: .remorse, score: 0.76),
                                                        EmotionScore(emotion: .sadness, score: 0.5)])
         func felt(carriesHurt: Bool) -> Appraisal {
@@ -159,15 +159,16 @@ import Testing
         #expect(whileHurt.socialMeaning == .repair)
         #expect(whileHurt.goalImpact > 0 && whileHurt.safety > 0.4)
         #expect(whileHurt.threat == 0)
-        #expect(felt(carriesHurt: false).socialMeaning != .abandonment, "an apology is never being left")
+        #expect(felt(carriesHurt: false).socialMeaning != .repair, "with nothing to make up for, an apology is no repair")
     }
 
     @Test func amendsAreRecognisedByTheirWords() {
-        for amends in ["I'm sorry I left so suddenly.", "my bad, I vanished on you", "Forgive me?", "I'm back!",
-                       "I didn't mean to just disappear", "I'm not going anywhere."] {
+        for amends in ["I'm sorry I snapped.", "my bad, that was rude", "Forgive me?", "I didn't mean it like that"] {
             #expect(EmpathyDetectors.makesAmends(amends), "\(amends)")
         }
-        for notAmends in ["Sorry to hear that.", "I'm sorry you're having a rough day.", "Back in a minute.", "What a day."] {
+        // Coming back is not an apology: leaving was never a hurt
+        for notAmends in ["Sorry to hear that.", "I'm sorry you're having a rough day.", "Back in a minute.", "What a day.",
+                          "I'm back!", "I'm not going anywhere."] {
             #expect(!EmpathyDetectors.makesAmends(notAmends), "\(notAmends)")
         }
     }

@@ -21,8 +21,9 @@ public struct PersonMood: Codable, Sendable, Equatable {
 
     /// How much each new message moves the running mood (the rest is what came before).
     static let newMessageShare = 0.5
-    /// The least an emotion must score, neutral discounted, to name their feeling.
-    static let namedFeelingMinimum = 0.2
+    /// The least an emotion must score, neutral discounted, to name their feeling: a clear one or a
+    /// strong one, never one only slightly there (a slight reading is too often wrong to pass on).
+    static let namedFeelingMinimum = 0.45
     /// Mood: at or above, "good"; at or below the negative, "low".
     static let moodThreshold = 0.25
     /// Energy: at or above, "high"; at or below the negative low mark, "low".
@@ -76,6 +77,15 @@ public struct PersonMood: Codable, Sendable, Equatable {
         return PersonMood(pleasure: roundedTo(2, previous.pleasure * keep + messagePleasure * newMessageShare),
                           arousal: roundedTo(2, previous.arousal * keep + messageEnergy * newMessageShare),
                           latestFeeling: strongest)
+    }
+
+    /// Feelings that mean they're down in this message.
+    static let downFeelings: Set<GoEmotion> = [.sadness, .grief, .disappointment, .remorse, .nervousness, .fear, .anger,
+                                               .annoyance, .embarrassment, .disapproval]
+
+    /// They're down: a low mood over the conversation, or a down feeling clearly in this message.
+    public var isDown: Bool {
+        pleasure <= -Self.moodThreshold || latestFeeling.map { Self.downFeelings.contains($0) } == true
     }
 
     // MARK: Saying it

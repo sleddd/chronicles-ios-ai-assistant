@@ -13,9 +13,10 @@ enum HenryWriter {
         let theirs = message?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         var day: String?
         if persona.drawOnMyDay, let snapshot = store.snapshot {
-            // Goals and the general journal digest only; no tasks, bills or health.
-            let goals = snapshot.goals.filter { $0.status == "in_progress" }.map(\.title).prefix(3)
-            day = ([goals.isEmpty ? nil : "Working toward: " + goals.joined(separator: ", ") + "."] + [store.journalDigestText])
+            // What they're reaching for (their vision and goals) and the general journal digest only;
+            // no tasks, bills or health
+            let reaching = Aspirations.text(snapshot).map { "What they're reaching for (what your encouragement speaks to):\n" + $0 }
+            day = ([reaching] + [store.journalDigestText])
                 .compactMap { $0 }.joined(separator: "\n")
         }
         // Never the same thing twice. Every earlier letter is read here, on the device:

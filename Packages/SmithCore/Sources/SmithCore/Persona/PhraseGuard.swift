@@ -12,7 +12,7 @@ public enum BannedPhrases {
         "fair enough", "okay, okay", "I know, I know", "ok, ok", "right back at you", "fair",
         "you're right", "my apologies", "apologies", "that is real", "that's real",
         "the loss is real", "sit with", "just be here", "I'm here for you", "lovely", "wonderful",
-        "there it is", "there she is", "I'm rooting for yyou",
+        "there it is", "there she is", "I'm rooting for you",
     ]
 
     /// Smith's own additions.
@@ -29,6 +29,14 @@ public enum BannedPhrases {
         "it sounds like you're feeling", "it sounds like you are feeling", "it's okay to feel",
         "it is okay to feel", "your feelings are valid", "hold space", "be gentle with yourself",
         "I'm glad you're talking to me", "I'm glad you reached out",
+        // Wellness language: telling them what is real, valid or what matters (they know)
+        "that's real", "that is real", "that's so real", "that's very real", "it's real", "it is real", "so real",
+        "the pain is real", "the struggle is real", "your feelings are real", "your pain is real", "feels real",
+        "not nothing", "that matters", "that really matters", "that does matter", "this matters", "it matters to you",
+        "that means something", "that counts", "that counts for something", "that's valid", "that is valid",
+        "completely valid", "totally valid", "makes sense that you", "makes total sense", "of course you feel",
+        "no small thing", "not a small thing", "that's a lot to carry", "that's a lot to hold", "that's a lot to deal with",
+        "that's heavy", "that is heavy", "that's a lot", "carrying a lot", "be kind to yourself",
         // Putting it off instead of supporting
         "we can talk about that", "we can talk about it",
         // Slang and filler
@@ -121,11 +129,32 @@ public struct PhraseGuard: Sendable {
                 var start = match.range.location, end = match.range.location + match.range.length
                 while start > 0, !Self.clauseEnds.contains(mutableText.character(at: start - 1)) { start -= 1 }
                 while end < mutableText.length, !Self.clauseEnds.contains(mutableText.character(at: end)) { end += 1 }
+                // The clause opened a sentence: a joining word left after it ("…, and the report is done")
+                // goes too, so what's left starts as a sentence
+                if Self.opensSentence(mutableText, at: start), end < mutableText.length,
+                   let joined = Self.joiningWordEnd(mutableText, after: end) { end = joined }
                 mutableText.replaceCharacters(in: NSRange(location: start, length: end - start), with: "")
             }
             scrubbed = mutableText as String
         }
         return scrubbed
+    }
+
+    /// Whether `location` starts a sentence: the text's start, or after a sentence's end and spaces.
+    private static func opensSentence(_ text: NSMutableString, at location: Int) -> Bool {
+        var index = location - 1
+        while index >= 0, let scalar = UnicodeScalar(text.character(at: index)), CharacterSet.whitespaces.contains(scalar) { index -= 1 }
+        guard index >= 0 else { return true }
+        return ".!?\n".utf16.contains(text.character(at: index))
+    }
+
+    /// Past a comma or dash and a joining word ("and", "but", "so", "yet") right after `location`:
+    /// where the rest of the sentence starts; nil when there's no such word.
+    private static func joiningWordEnd(_ text: NSMutableString, after location: Int) -> Int? {
+        let rest = text.substring(from: location) as NSString
+        let match = (try? NSRegularExpression(pattern: #"^[,;:—–]\s*(and|but|so|yet)\b\s*"#, options: .caseInsensitive))?
+            .firstMatch(in: rest as String, range: NSRange(location: 0, length: rest.length))
+        return match.map { location + $0.range.length }
     }
 
     private func tidy(_ text: String) -> String {
