@@ -40,7 +40,10 @@ public enum ReactionCompiler {
     /// Mood distance from rest that counts as fully stirred (dial units).
     static let fullyStirredDistance = 2.0
     /// A very steady companion shows only this share of what it feels.
-    static let steadiestShownShare = 0.5
+    static let steadiestShownShare = 0.9
+    /// At least this much of what it feels always shows (the owner's decision, 17 December 2026:
+    /// Sam is expressive, never a closed book).
+    static let leastShown = 0.35
     /// Below this, a feeling barely shows; above `strongly`, it shows clearly.
     static let barelyShows = 0.2
     static let showsClearly = 0.6
@@ -54,11 +57,14 @@ public enum ReactionCompiler {
     /// Pleasure and arousal this far above rest make playfulness lively rather than light.
     static let livelyPleasureRise = 0.3
     static let livelyArousalRise = 0.3
-    /// Stress from which the companion isn't in a playful frame.
-    static let tooStrainedToPlay = 1.0
-    /// How hard the person's last message landed before humor is out of place.
-    static let tooHeavyForPlay = -0.3
-    static let tooThreateningForPlay = 0.5
+    /// Stress from which the companion isn't in a playful frame. High, so ordinary frustration
+    /// carried over a few messages doesn't take humor away (the owner, 17 December 2026: humor was
+    /// "not in play" nine times in ten).
+    static let tooStrainedToPlay = 1.6
+    /// How hard the person's last message landed before humor is out of place: only a truly heavy
+    /// moment (grief, real fear), never a frustrated or disappointed one.
+    static let tooHeavyForPlay = -0.7
+    static let tooThreateningForPlay = 0.75
     /// The voice tags that mean the companion has a sense of humor at all.
     static let humorTags: Set<String> = ["dry", "banter", "absurd"]
 
@@ -71,13 +77,13 @@ public enum ReactionCompiler {
             + (state.mood.dominance - baseline.dominance) * (state.mood.dominance - baseline.dominance)).squareRoot()
         let felt = min(1, distanceFromRest / fullyStirredDistance)
         let steadiness = max(0, -personality.value(of: .reactivity)) / TraitDial.maximum
-        let shown = felt * (1 - (1 - steadiestShownShare) * steadiness)
+        let shown = max(leastShown, felt * (1 - (1 - steadiestShownShare) * steadiness))
 
         let lastMessage = FeelingReasons.lastPersonMessage(state)?.appraisal
         let basis = lastMessage.flatMap { appraisal in EngineTexts.socialMeaningPhrase(appraisal.socialMeaning) }
 
         return CompanionReaction(
-            feeling: label.label,
+            feeling: label.label + label.undertone.map { ", with something \($0) in it" }.orEmpty,
             shownIntensity: roundedTo(2, shown),
             basis: basis,
             warmth: warmth(personality: personality, state: state),
@@ -122,8 +128,14 @@ public enum ReactionCompiler {
     static func momentIsHeavy(state: CompanionEngineState, lastMessage: Appraisal?) -> Bool {
         if state.hurt != nil || state.stress >= tooStrainedToPlay { return true }
         guard let lastMessage else { return false }
-        return lastMessage.goalImpact <= tooHeavyForPlay || lastMessage.threat >= tooThreateningForPlay
+        if lastMessage.goalImpact <= tooHeavyForPlay || lastMessage.threat >= tooThreateningForPlay { return true }
+        // Grief, fear or deep sadness in what they said: never a moment for jokes. Frustration,
+        // annoyance and disappointment are, if humor comes naturally.
+        return lastMessage.strongestEmotions.contains { scored in (heavyEmotions[scored.emotion] ?? 2) <= scored.score }
     }
+
+    /// How strongly each emotion must be heard before the moment is too heavy for humor.
+    static let heavyEmotions: [GoEmotion: Double] = [.grief: 0.3, .fear: 0.5, .sadness: 0.6, .remorse: 0.6, .nervousness: 0.7]
 
     static func energy(mood: Mood, baseline: Mood) -> CompanionReaction.Energy {
         let arousalChange = mood.arousal - baseline.arousal

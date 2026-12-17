@@ -411,7 +411,12 @@ struct HomeTopPreview: View {
         VStack(alignment: .leading, spacing: 0) {
             ZStack(alignment: .top) {
                 WallpaperHero(wallpaperID: "own-4d55c7f5-19c5-4921-9dad-be2b7720b1ac", server: ChroniclesConnection.defaultServer).frame(height: DashboardScreen.heroHeight)
-                HomeHeader(greeting: "Afternoon, Alexandra.", date: "Wed, Dec 10", weatherIcon: "cloud.sun", weather: "54°", city: "Springfield") { OrbView(mode: .idle, size: HomeHeaderMetrics.orbSize) }
+                HomeHeader(greeting: "Afternoon, Alexandra.", date: "Wed, Dec 10", weatherIcon: "cloud.sun", weather: "54°", city: "Springfield") {
+                    VStack(spacing: CompanionOrbWithName.gapUnderOrb) {
+                        OrbView(mode: .idle, size: HomeHeaderMetrics.orbSize).frame(width: HomeHeaderMetrics.orbSize, height: HomeHeaderMetrics.orbSize)
+                        CompanionNamePill().frame(width: HomeHeaderMetrics.orbSize)
+                    }
+                }
                     .padding(.horizontal, Theme.Space.extraLarge).padding(.top, DashboardScreen.headerTop)
             }
             Color.clear.frame(height: 360)

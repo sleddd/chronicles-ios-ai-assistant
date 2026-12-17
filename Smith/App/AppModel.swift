@@ -26,16 +26,14 @@ final class AppModel {
     var pageDrafts = PageDrafts()
     var pendingOlderImport: URL?
     var showChat = false
-    /// The reply bubble over the screen, tucked away by its ×, and the reply it was tucked away on:
-    /// the next reply brings it back.
-    var peekHidden = false
-    var peekHiddenReplyID: UUID?
+    /// Where the companion's name tag is on screen (global coordinates): the chat panel hangs from it.
+    var nameTagFrame: CGRect = .zero
+    /// The chat fills the whole window instead of hanging under the name tag (kept until switched back).
+    var chatFullScreen = false
     /// The tab showing along the bottom bar.
     var tab: AppTab = .home
     /// The screens opened on top of the current tab's own (one stack: only one tab shows at a time).
     var navigationPath = NavigationPath()
-    /// A screen with its own writing (Letters) is showing: the companion's message box steps aside.
-    var hidesMessageBar = false
     /// The list of every screen, opened from More in the bar.
     var showMore = false
     /// The stopwatch on tasks (time tracked per task, today).

@@ -667,6 +667,8 @@ final class SmithBrain {
     @ObservationIgnored private var leadsOpened: Set<String> = []
     /// The fewest words in a message for how they seem to go with the reply.
     static let wordsToReadMood = 4
+    /// How hard the model thinks before a chat reply.
+    static let replyEffort = "medium"
     /// Notes from memory related to their latest message, and that message (a regenerated reply reuses them).
     /// What was recalled for their latest message (a regenerated reply reuses it).
     @ObservationIgnored private var messageRecall: (lineID: UUID, recall: MessageRecall)?
@@ -827,7 +829,8 @@ final class SmithBrain {
                                           lastConversation: conversationLastTalk, likes: conversationLikes,
                                           recalled: recalled.map { hit in RecallIndex.briefLine(hit.item, today: smithContext.today) },
                                           prep: preparedForReply, spokeToday: conversationSpokeToday, lead: lead,
-                                          reachingFor: Aspirations.text(store.snapshot, today: smithContext.today))
+                                          reachingFor: Aspirations.text(store.snapshot, today: smithContext.today),
+                                          voiceReminder: LinguisticLibrary.bundled?.profile(id: smithContext.linguisticProfileID).map(LinguisticPrompt.reminder))
         let guidanceText = replyGuidance.text(companionName: CompanionName.resolved(store.settings.name),
                                               personName: SmithContext.userName(store.snapshot))
         let currentMoment = currentMomentBlock(momentNote: momentNote, turnInstruction: turnInstruction, guidance: guidanceText)
@@ -836,10 +839,10 @@ final class SmithBrain {
         // and the whole reply afterwards
         let turnFlagged = screening?.touchesRisk ?? false
         let holdForScreening = safety.safeMode || turnFlagged
-        // Low: the quickest the models accept ("instant"), at the owner's request. The safety
-        // baseline goes last in the instructions only in a time of crisis: a message on the
-        // topics, or a conversation in safe mode.
-        var request = ClaudeRequest(model: store.settings.model, maxTokens: 16000, effort: "low",
+        // Medium: time to think about them before answering (the owner's choice, 17 December 2026;
+        // it was "low", the quickest). The safety baseline goes last in the instructions only in a
+        // time of crisis: a message on the topics, or a conversation in safe mode.
+        var request = ClaudeRequest(model: store.settings.model, maxTokens: 16000, effort: Self.replyEffort,
                                     system: ChatSafety.withBaseline(SmithContext.withMoment(instructions.blocks, moment: currentMoment),
                                                                     inCrisis: holdForScreening),
                                     messages: messages, tools: runner.toolDefinitions(webSearch: webSearch))
@@ -994,6 +997,8 @@ final class SmithBrain {
         if let interests = smithContext.companionIdentity?.personInterests, !interests.isEmpty {
             known.append("Their interests: " + interests.joined(separator: ", ") + ".")
         }
+        // What they're reaching for: their vision and goals, for what they want and hope for
+        if let reaching = Aspirations.text(store.snapshot, today: smithContext.today) { known.append("What they're reaching for:\n" + reaching) }
         let readTools = tools(smithContext, actions: false)
         // Chronicles as read for the assessment a moment ago, while still fresh: re-reading (and
         // syncing) with every message made it miss its deadline

@@ -46,6 +46,13 @@ public struct MoodLabel: Sendable, Equatable {
     /// ", strongly", ", faintly" or "".
     public let intensity: String
     public let show: String
+    /// A second feeling close behind the first ("curious"), for nuance; nil when none is near.
+    public var undertone: String? = nil
+}
+
+extension Optional where Wrapped == String {
+    /// The text, or "" for none.
+    var orEmpty: String { self ?? "" }
 }
 
 extension PersonalityLore {
@@ -54,6 +61,10 @@ extension PersonalityLore {
     private static let dialToPrototypeScale = 2.0
     private static let strongIntensityDistance = 1.1
     private static let faintIntensityDistance = 0.35
+    /// A second mood counts as an undertone when it is no further than this many times the first's
+    /// (squared) distance, or within this distance outright.
+    private static let undertoneRatio = 2.5
+    private static let undertoneFloor = 0.06
 
     public func moodLabel(for mood: Mood) -> MoodLabel {
         let scaledPleasure = mood.pleasure / Self.dialToPrototypeScale
@@ -61,11 +72,13 @@ extension PersonalityLore {
         let scaledDominance = mood.dominance / Self.dialToPrototypeScale
         var nearest: MoodPrototype?
         var nearestDistance = Double.infinity
+        var ranked: [(prototype: MoodPrototype, distance: Double)] = []
         for prototype in moodPrototypes {
             let pleasureGap = prototype.pleasure - scaledPleasure
             let arousalGap = prototype.arousal - scaledArousal
             let dominanceGap = prototype.dominance - scaledDominance
             let distance = pleasureGap * pleasureGap + arousalGap * arousalGap + dominanceGap * dominanceGap
+            ranked.append((prototype, distance))
             if distance < nearestDistance {
                 nearestDistance = distance
                 nearest = prototype
@@ -82,6 +95,13 @@ extension PersonalityLore {
                 intensity = ", faintly"
             }
         }
-        return MoodLabel(label: label, intensity: intensity, show: nearest?.show ?? "")
+        // A second feeling close behind (not neutral, not the same): the mood's nuance
+        let second = ranked.sorted { $0.distance < $1.distance }.dropFirst().first
+        let undertone = second.flatMap { candidate -> String? in
+            guard candidate.prototype.label != Self.neutralLabel, candidate.prototype.label != label,
+                  candidate.distance <= max(nearestDistance * Self.undertoneRatio, Self.undertoneFloor) else { return nil }
+            return candidate.prototype.label
+        }
+        return MoodLabel(label: label, intensity: intensity, show: nearest?.show ?? "", undertone: undertone)
     }
 }

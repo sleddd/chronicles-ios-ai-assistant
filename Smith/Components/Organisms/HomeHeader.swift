@@ -23,10 +23,8 @@ struct HomeHeader<Orb: View, BesideOrb: View>: View {
                 dayLine
             }
             Spacer(minLength: HomeHeaderMetrics.orbToText)
-            // Laid out at the orb's own size; its glow spills past it
-            orb.frame(width: HomeHeaderMetrics.orbSize, height: HomeHeaderMetrics.orbSize)
-                // Sam's latest reply while a conversation goes on, just left of the orb
-                .conversationPeekBeside(orbSize: HomeHeaderMetrics.orbSize)
+            // At least the orb's own size; its glow spills past it, and its name may sit under it
+            orb.frame(minWidth: HomeHeaderMetrics.orbSize, minHeight: HomeHeaderMetrics.orbSize)
             besideOrb
         }
     }

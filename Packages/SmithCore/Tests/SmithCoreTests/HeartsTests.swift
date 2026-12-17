@@ -130,7 +130,7 @@ struct AspirationsTests {
     }
 
     @Test func hopeIsAboutWhatTheyAreGoingAfter() {
-        #expect(EngineTexts.ownerRules.joined().contains("talking down to them"))
+        #expect(EngineTexts.ownerRules.joined().contains("says what it wishes and hopes for them"))
     }
 }
 
@@ -192,7 +192,7 @@ struct LiftAppliesTests {
     }
 
     @Test func aWorkOnlyLiftIsNotTheAim() {
-        #expect(EngineTexts.liftLine.contains("never only work or being productive"))
+        #expect(EngineTexts.liftLine.contains("never only work"))
     }
 }
 
@@ -205,6 +205,75 @@ struct OwnerRulesSentTests {
         #expect(prompt.contains("No wellness language"))
         #expect(prompt.contains("never dismissive of Robin's life"))
         #expect(prompt.contains("always the red one"))
+        #expect(prompt.contains("Sam gives them a pep talk instead: what Sam wishes for them, what they deserve and what Sam hopes they get"))
+        // Leading is sent, and nothing tells Sam to only react
+        #expect(prompt.contains("Sam takes a share of the lead"))
+        #expect(prompt.contains("however short, it leaves them something to come back to."))
+        #expect(!prompt.contains("reacts only to"))
         #expect(!prompt.contains("{companion}") && !prompt.contains("{person}"))
+    }
+}
+
+/// Before each reply, what they want and hope for is worked out for them, and the reply is told to fit it.
+struct TailoredReplyTests {
+    @Test func theGuidanceStepNotesWhatTheyWant() throws {
+        let answer = #"{"follow_ups":[],"questions":[],"relevant_interests":[],"could_save":[],"recalled":[],"they_want":["Their own design studio","A trip to Lisbon with their sister"]}"#
+        let prep = try #require(TurnPrep.parse(answer))
+        #expect(prep.theyWant == ["Their own design studio", "A trip to Lisbon with their sister"])
+        let text = ReplyGuidance(prep: prep).text(companionName: "Sam", personName: "Robin")
+        #expect(text.contains("What Robin wants and hopes for") && text.contains("- A trip to Lisbon with their sister"))
+        #expect(TurnPrep.instructions(companionName: "Sam", personName: "Robin").contains("In they_want"))
+        // An older answer without it still reads
+        #expect(TurnPrep.parse(#"{"follow_ups":[],"questions":[],"relevant_interests":[],"could_save":[],"recalled":[]}"#)?.theyWant == [])
+    }
+
+    @Test func theRuleSaysThinkFirstAndFitTheirLife() {
+        let prompt = CompanionSystemPrompt.text(engine: CompanionEngine(companionName: "Sam"), personality: .sam, personName: "Robin")
+        #expect(prompt.contains("Before each reply, Sam thinks carefully about what it knows of Robin"))
+        #expect(prompt.contains("never what could be said to anyone"))
+    }
+}
+
+/// Sam's feelings show, and they vary: more moods, and a second note when one is close behind.
+struct ExpressiveFeelingTests {
+    @Test func feelingsAreVariedAndNuanced() {
+        let engine = CompanionEngine(companionName: "Sam")
+        let labels = Set([Mood(pleasure: 1.2, arousal: 1.0, dominance: 0.6), Mood(pleasure: 1.4, arousal: 0.0, dominance: 0.4),
+                          Mood(pleasure: 0.8, arousal: 1.0, dominance: 0.0), Mood(pleasure: -1.0, arousal: 1.0, dominance: -0.2),
+                          Mood(pleasure: 0.4, arousal: 1.0, dominance: 1.4)].map { engine.lore.moodLabel(for: $0).label })
+        #expect(labels.count == 5, "\(labels)")
+        // No mood is described as quiet
+        #expect(!engine.lore.moodPrototypes.contains { $0.show.lowercased().contains("quiet") })
+    }
+
+    @Test func feelingShowsAtLeastOpenly() {
+        #expect(EngineExpression.intensityPhrase(ReactionCompiler.leastShown) == "openly")
+        #expect(EngineExpression.intensityPhrase(0.8) == "fully")
+    }
+}
+
+/// Wishes are said straight to them, never at a distance or closed with a maybe.
+struct DirectWishTests {
+    @Test func distantWishesAndMaybesAreSentBack() {
+        #expect(!LiftCheck.faults(in: "I hope there's a job that pays you properly.").isEmpty)
+        #expect(!LiftCheck.faults(in: "That future is still in play.").isEmpty)
+        #expect(LiftCheck.faults(in: "I wish you would have work that pays you properly, and you deserve a home that feels like yours.").isEmpty)
+    }
+
+    @Test func theRulesShowTheDirectForms() {
+        let rules = EngineTexts.ownerRules.joined()
+        #expect(rules.contains("I wish you would have") && rules.contains("never at a distance"))
+        #expect(EngineTexts.liftLine.contains("I wish you would have"))
+    }
+}
+
+/// Humor goes only in a truly heavy moment, not a frustrated one.
+struct HumorStaysTests {
+    @Test func frustrationKeepsHumorWithinReach() {
+        let engine = CompanionEngine(companionName: "Sam")
+        let state = engine.personMessage(text: "Ugh, the build failed again and I've lost an hour.",
+                                         reading: EmotionReading([.annoyance: 0.7, .disappointment: 0.5]),
+                                         personality: .sam, state: engine.initialState(for: .sam), at: Date()).state
+        #expect(ReactionCompiler.reaction(engine: engine, personality: .sam, state: state).playfulness != .earnest)
     }
 }

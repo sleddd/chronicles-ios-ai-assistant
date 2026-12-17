@@ -66,9 +66,7 @@ struct DashboardScreen: View {
                           weatherIcon: report.map { Self.weatherIcon($0.description) },
                           weather: report.map { "\(Int($0.temperature.rounded()))°" },
                           city: app.weather.placeName) {
-            if app.hasAI { TalkOrb(size: HomeHeaderMetrics.orbSize) }
-        } besideOrb: {
-            if app.hasAI { MuteButton().padding(.leading, MuteButton.gapFromOrb) }
+            if app.hasAI { CompanionOrbWithName(size: HomeHeaderMetrics.orbSize) }
         }
     }
 

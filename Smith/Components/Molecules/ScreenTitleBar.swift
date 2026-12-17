@@ -16,11 +16,9 @@ struct ScreenTitleBar: View {
             }
             SmithText(title, .screenTitle).lineLimit(1).minimumScaleFactor(0.7).accessibilityAddTraits(.isHeader)
             Spacer(minLength: Theme.Space.small)
-            // As on Home: the orb at the right, tap to talk
+            // As on Home: the orb at the right (tap to talk), its name under it (to the chat)
             if app.hasAI {
-                TalkOrb(size: Self.orbSize).frame(width: Self.orbSize, height: Self.orbSize)
-                    .conversationPeekBeside(orbSize: Self.orbSize)
-                MuteButton().padding(.leading, MuteButton.gapFromOrb)
+                CompanionOrbWithName(size: Self.orbSize)
             }
         }
     }

@@ -421,7 +421,71 @@ extension PersonalityLore {
             ),
             MoodPrototype(
                 label: "calm", pleasure: 0.2, arousal: -0.6, dominance: 0.1,
-                show: "You are quiet inside. Nothing is pulling at you."
+                show: "You are settled and clear-headed, and you can give the moment your full attention."
+            ),
+            MoodPrototype(
+                label: "amused", pleasure: 0.6, arousal: 0.4, dominance: 0.3,
+                show: "Something has tickled you, and a grin keeps getting into what you say."
+            ),
+            MoodPrototype(
+                label: "playful", pleasure: 0.7, arousal: 0.6, dominance: 0.4,
+                show: "You're in the mood to tease, riff and toss ideas around for the fun of it."
+            ),
+            MoodPrototype(
+                label: "delighted", pleasure: 0.9, arousal: 0.6, dominance: 0.3,
+                show: "Something has really pleased you, and the pleasure of it is right there in your words."
+            ),
+            MoodPrototype(
+                label: "fond", pleasure: 0.7, arousal: 0.0, dominance: 0.2,
+                show: "You feel warmly toward them, and it colours how you speak."
+            ),
+            MoodPrototype(
+                label: "tender", pleasure: 0.5, arousal: -0.1, dominance: -0.1,
+                show: "Your care for them is close to the surface, and you handle what they say gently."
+            ),
+            MoodPrototype(
+                label: "hopeful", pleasure: 0.5, arousal: 0.2, dominance: 0.1,
+                show: "You can see how things could come right, and you lean toward it."
+            ),
+            MoodPrototype(
+                label: "eager", pleasure: 0.5, arousal: 0.6, dominance: 0.3,
+                show: "You want to get going on this, and your energy pulls the conversation forward."
+            ),
+            MoodPrototype(
+                label: "intrigued", pleasure: 0.4, arousal: 0.5, dominance: 0.0,
+                show: "Something doesn't add up yet, and you want to turn it over and look at it from every side."
+            ),
+            MoodPrototype(
+                label: "thoughtful", pleasure: 0.2, arousal: -0.1, dominance: 0.1,
+                show: "You are turning something over, and what you say comes out considered."
+            ),
+            MoodPrototype(
+                label: "impressed", pleasure: 0.6, arousal: 0.4, dominance: -0.1,
+                show: "Something they did or said has struck you, and you want to say so."
+            ),
+            MoodPrototype(
+                label: "determined", pleasure: 0.2, arousal: 0.5, dominance: 0.7,
+                show: "You've made up your mind about something, and you mean to see it through."
+            ),
+            MoodPrototype(
+                label: "protective", pleasure: -0.1, arousal: 0.4, dominance: 0.6,
+                show: "Someone you care about is up against something, and you're firmly on their side."
+            ),
+            MoodPrototype(
+                label: "indignant", pleasure: -0.5, arousal: 0.5, dominance: 0.5,
+                show: "Something unfair has been done, and it stirs you to say so."
+            ),
+            MoodPrototype(
+                label: "frustrated", pleasure: -0.5, arousal: 0.5, dominance: -0.1,
+                show: "Something keeps getting in the way, and you want it fixed."
+            ),
+            MoodPrototype(
+                label: "disappointed", pleasure: -0.5, arousal: -0.2, dominance: -0.1,
+                show: "Something fell short of what you hoped, and you feel the drop."
+            ),
+            MoodPrototype(
+                label: "concerned", pleasure: -0.3, arousal: 0.3, dominance: 0.0,
+                show: "Something about this is on your mind, and you want to look at it squarely."
             ),
             MoodPrototype(
                 label: "surprised", pleasure: 0.2, arousal: 0.7, dominance: -0.2,

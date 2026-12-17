@@ -13,6 +13,10 @@ struct InputBar: View {
     var showsOrb = false
     /// A mic button in the box (in a chat, where the orb is beside Smith's bubble).
     var showsMic = false
+    /// The colour of the send and talk buttons.
+    var accent: Color? = nil
+    /// Smaller text and padding, for the chat panel.
+    var compact = false
     let onSend: () -> Void
     @FocusState private var typing: Bool
     /// Shift-Return was pressed: the newline it types is meant, not a send.
@@ -49,7 +53,7 @@ struct InputBar: View {
                     .help("Click to stop listening and edit")
             } else {
                 TextField("", text: $text, prompt: Text(prompt).foregroundStyle(Theme.faint), axis: .vertical)
-                    .textFieldStyle(.plain).font(Theme.rounded(17)).foregroundStyle(Theme.soft)
+                    .textFieldStyle(.plain).font(Theme.rounded(compact ? 15 : 17)).foregroundStyle(Theme.soft)
                     .lineSpacing(4).lineLimit(1...16)
                     .focusEffectDisabled()
                     .focused($typing)
@@ -80,17 +84,17 @@ struct InputBar: View {
             if answering {
                 roundButton("stop.fill", Theme.rose, "Stop") { app.stopAll() }.help("Stop (Esc)")
             } else if !listening, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                roundButton("arrow.up", Theme.teal, "Send", action: onSend).help("Send")
+                roundButton("arrow.up", accent ?? Theme.teal, "Send", action: onSend).help("Send")
             } else if showsMic {
                 // In a chat Smith sits beside his bubble, not by the box: the mic is here.
                 // While listening, a tap sends what was heard (a pause does too)
-                roundButton(listening ? "arrow.up" : "mic.fill", Theme.planAccent, listening ? "Send what you said" : "Talk") {
+                roundButton(listening ? "arrow.up" : "mic.fill", accent ?? Theme.planAccent, listening ? "Send what you said" : "Talk") {
                     app.orbTapped()
                 }
                 .help(listening ? "Send what you said" : "Talk to \(app.store.settings.name)")
             }
         }
-        .padding(.leading, 22).padding(.trailing, 12).padding(.vertical, 11)
+        .padding(.leading, compact ? 16 : 22).padding(.trailing, compact ? 8 : 12).padding(.vertical, compact ? 6 : 11)
         .fixedSize(horizontal: false, vertical: true)
         .background(Color.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(listening ? Theme.teal.opacity(0.45) : .white.opacity(0.1)))

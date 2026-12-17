@@ -12,24 +12,17 @@ struct AppShell: View {
         @Bindable var model = app
         ZStack {
             ScreenBackground()
-            if app.showChat {
-                ConversationScreen()
-            } else {
-                VStack(spacing: 0) {
-                    tabScreen
-                    if app.hasAI, !app.hidesMessageBar {
-                        // The whole width, with the page's side margins
-                        CompanionMessageBar()
-                            .frame(maxWidth: .infinity)
-                            .background { BarGlass() }
-                    }
-                    BottomTabBar(selection: app.tab, onSelect: { app.go(to: $0) },
-                                 onAdd: { app.showEntryEditor = true }, onMore: { app.showMore = true })
-                                                // Its buttons kept together in the middle; its glass the whole width
-                        .frame(maxWidth: BottomTabBar.buttonsWidth).frame(maxWidth: .infinity)
-                        .background { BarGlass().ignoresSafeArea(edges: .bottom) }
-                }
+            VStack(spacing: 0) {
+                // (No message box along the bottom: the companion's name under its orb opens the chat)
+                tabScreen
+                BottomTabBar(selection: app.tab, onSelect: { app.go(to: $0) },
+                             onAdd: { app.showEntryEditor = true }, onMore: { app.showMore = true })
+                                            // Its buttons kept together in the middle; its glass the whole width
+                    .frame(maxWidth: BottomTabBar.buttonsWidth).frame(maxWidth: .infinity)
+                    .background { BarGlass().ignoresSafeArea(edges: .bottom) }
             }
+            // The chat hangs under the companion's name tag, over the page
+            if app.showChat { chatPanel.transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topTrailing))) }
             if let importMessage = app.importMessage { banner(importMessage) }
         }
         .sheet(isPresented: $model.showEntryEditor) { EntryEditorView().smithSheet().environment(app) }
@@ -66,8 +59,41 @@ struct AppShell: View {
         }
         // Fresh from Chronicles: what it says now wins over what was ticked here
         .onChange(of: app.store.snapshot?.exportedAt) { app.ticker.clear() }
+        .animation(.easeOut(duration: 0.18), value: app.showChat)
+        .animation(.easeOut(duration: 0.2), value: app.chatFullScreen)
         .environment(\.colorScheme, .dark)
         .foregroundStyle(Theme.text)
+    }
+
+    /// The chat panel, its top right corner under the name tag's right end (kept on screen), as tall
+    /// as there is room for above the bar along the bottom. A tap outside it closes it.
+    @ViewBuilder private var chatPanel: some View {
+        if app.chatFullScreen {
+            CompanionChatPanel().background(ScreenBackground())
+        } else {
+            hangingChatPanel
+        }
+    }
+
+    private var hangingChatPanel: some View {
+        GeometryReader { proxy in
+            let shell = proxy.frame(in: .global)
+            let tag = app.nameTagFrame
+            let margin: CGFloat = 12
+            let width = min(CompanionChatPanel.preferredWidth, shell.width - margin * 2)
+            // The tag in the shell's own coordinates (none measured yet: the top right corner)
+            let tagBottom = tag == .zero ? 60 : tag.maxY - shell.minY + 26
+            let tagRight = tag == .zero ? shell.width - margin : tag.maxX - shell.minX
+            let left = min(max(margin, tagRight - width), shell.width - margin - width)
+            let height = max(260, min(620, shell.height - tagBottom - 110))
+            ZStack(alignment: .topLeading) {
+                Color.black.opacity(0.001).onTapGesture { app.leaveConversationOpen() }
+                    .accessibilityHidden(true)
+                CompanionChatPanel()
+                    .frame(width: width, height: height)
+                    .offset(x: left, y: tagBottom)
+            }
+        }
     }
 
     /// The questionnaire shows when it's still to be offered and nothing else is open over the app.

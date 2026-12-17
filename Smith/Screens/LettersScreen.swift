@@ -77,10 +77,8 @@ struct LettersScreen: View {
                 #endif
                 .smithSheet()
         }
-        // Letters have their own writing: no message box for the companion under them
-        .onAppear { app.hidesMessageBar = true }
         // A letter being written is finished and kept even if they leave the page meanwhile
-        .onDisappear { app.voice.stopSpeaking(); app.hidesMessageBar = false }
+        .onDisappear { app.voice.stopSpeaking() }
     }
 
     private var settings: SmithSettings { app.store.settings }

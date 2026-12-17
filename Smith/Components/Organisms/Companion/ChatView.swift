@@ -40,6 +40,11 @@ struct ChatView: View {
     @Environment(AppModel.self) private var app
     /// Room at the left and right of the bubbles.
     var sidePadding: CGFloat = 76
+    /// In the chat panel under the name tag: smaller text, no orb beside the replies (the panel's
+    /// header has it), and the replies tinted violet.
+    var compact = false
+    /// The room kept at the left of his bubbles for the orb beside the current one.
+    private var gutter: CGFloat { compact ? 0 : ChatBubbleStyle.orbGutter }
     /// Their latest message while it is being edited in its bubble (nil: not editing).
     @State private var rewrite: String?
     /// The pointer is over their latest message (Mac): its copy, edit and delete show.
@@ -69,12 +74,12 @@ struct ChatView: View {
                                 .transaction { $0.animation = nil }
                         }
                         UndoChips()
-                            .padding(.leading, ChatBubbleStyle.orbGutter)
+                            .padding(.leading, gutter)
                         Color.clear.frame(height: 1).id("bottom")
                     }
                     // Within the page's width, with room at both sides, and a gap under the tabs before the first bubble
                     .frame(maxWidth: HomeView.contentWidth)
-                    .padding(.horizontal, sidePadding).padding(.top, 36).padding(.bottom, 16)
+                    .padding(.horizontal, sidePadding).padding(.top, compact ? 12 : 36).padding(.bottom, compact ? 12 : 16)
                     .frame(maxWidth: .infinity)
                 }
                 // A new line slides into view; the reply being written follows its words without
@@ -205,17 +210,20 @@ struct ChatView: View {
                 HStack(alignment: .bottom, spacing: 0) {
                     // He sits beside his current bubble only (and beside the thinking bubble
                     // instead, while that shows); the others keep his place empty
-                    if line.id == app.brain.latestReplyID && !thinkingShown {
+                    if compact {
+                        EmptyView()
+                    } else if line.id == app.brain.latestReplyID && !thinkingShown {
                         SmithBeside()
                     } else {
                         Color.clear.frame(width: ChatBubbleStyle.orbGutter, height: 1)
                     }
                     ReplyText(blocks: EmoteText.formatted(lineID: line.id, text: line.text))
-                        .font(Theme.rounded(17)).foregroundStyle(Theme.soft)
+                        .font(Theme.rounded(compact ? 15 : 17)).foregroundStyle(compact ? Theme.text : Theme.soft)
                         .saturation(ChatBubbleStyle.emojiSaturation)
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 22).padding(.vertical, 20)
-                        .glassBubble(dark: true)
+                        .padding(.horizontal, compact ? 16 : 22).padding(.vertical, compact ? 12 : 20)
+                        .background(compact ? Theme.violet.opacity(0.28) : Color.clear, in: ChatBubbleStyle.shape(mine: false))
+                        .glassBubble(dark: !compact)
                         // Their reaction, on the bubble's top corner like one on a text message
                         .overlay(alignment: .topTrailing) {
                             if let reaction = line.reaction {
@@ -278,7 +286,7 @@ struct ChatView: View {
                     }
                 }
                 .frame(width: rowWidth, alignment: .leading)
-                .padding(.leading, ChatBubbleStyle.orbGutter + ChatBubbleStyle.rowInset)
+                .padding(.leading, gutter + ChatBubbleStyle.rowInset)
             }
             // Room under the hear / regenerate row before the next bubble
             .padding(.bottom, 14)

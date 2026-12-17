@@ -23,9 +23,13 @@ public struct TurnPrep: Codable, Sendable, Equatable {
     public var couldSave: [String]
     /// The recalled candidates (by tag, "R3") that bear on what they're talking about now: these go to the reply.
     public var recalled: [String]
+    /// What this person wants and hopes for in their own life, specific to them (from what is known
+    /// and what they've said): what a reply, above all a pep talk, speaks to.
+    public var theyWant: [String]
 
     public init(followUps: [String] = [], questions: [String] = [], relevantInterests: [String] = [], couldSave: [String] = [],
-                recalled: [String] = []) {
+                recalled: [String] = [], theyWant: [String] = []) {
+        self.theyWant = theyWant
         self.followUps = followUps
         self.questions = questions
         self.relevantInterests = relevantInterests
@@ -41,6 +45,7 @@ public struct TurnPrep: Codable, Sendable, Equatable {
         case relevantInterests = "relevant_interests"
         case couldSave = "could_save"
         case recalled
+        case theyWant = "they_want"
     }
 
     /// The three lists are required; what could be saved may be left out.
@@ -51,6 +56,7 @@ public struct TurnPrep: Codable, Sendable, Equatable {
         relevantInterests = try container.decode([String].self, forKey: .relevantInterests)
         couldSave = try container.decodeIfPresent([String].self, forKey: .couldSave) ?? []
         recalled = try container.decodeIfPresent([String].self, forKey: .recalled) ?? []
+        theyWant = try container.decodeIfPresent([String].self, forKey: .theyWant) ?? []
     }
 
     // MARK: The request
@@ -61,7 +67,8 @@ public struct TurnPrep: Codable, Sendable, Equatable {
         "relevant_interests": ["type": "array", "items": ["type": "string"]],
         "could_save": ["type": "array", "items": ["type": "string"]],
         "recalled": ["type": "array", "items": ["type": "string"]],
-    ], "required": ["follow_ups", "questions", "relevant_interests", "could_save", "recalled"], "additionalProperties": false]
+        "they_want": ["type": "array", "items": ["type": "string"]],
+    ], "required": ["follow_ups", "questions", "relevant_interests", "could_save", "recalled", "they_want"], "additionalProperties": false]
 
     /// The recent conversation as the assessor reads it: what they said and what the companion
     /// said, text only (tool results never reach it, so outside text can't steer it).
@@ -97,7 +104,7 @@ public struct TurnPrep: Codable, Sendable, Equatable {
         if !avoidedSubjects.isEmpty {
             sections.append("Subjects \(person) would rather not talk about (never include): " + avoidedSubjects.joined(separator: ", ") + ".")
         }
-        var request = ClaudeRequest(model: model, maxTokens: 400, effort: "low",
+        var request = ClaudeRequest(model: model, maxTokens: 600, effort: "low",
                                     system: [SystemBlock(instructions(companionName: companionName, personName: personName))],
                                     messages: [["role": "user", "content": .string(sections.joined(separator: "\n\n"))]],
                                     jsonSchema: schema)
@@ -135,6 +142,7 @@ public struct TurnPrep: Codable, Sendable, Equatable {
         if !questions.isEmpty { lines.append("Questions: " + questions.joined(separator: "; ")) }
         if !relevantInterests.isEmpty { lines.append("Interests and events: " + relevantInterests.joined(separator: "; ")) }
         if !couldSave.isEmpty { lines.append("Could be saved: " + couldSave.joined(separator: "; ")) }
+        if !theyWant.isEmpty { lines.append("What they want: " + theyWant.joined(separator: "; ")) }
         return lines.joined(separator: "\n")
     }
 
@@ -153,7 +161,7 @@ public struct TurnPrep: Codable, Sendable, Equatable {
         let avoided = AvoidedSubjects(avoidedSubjects)
         return TurnPrep(followUps: tidied(decoded.followUps, avoided), questions: tidied(decoded.questions, avoided),
                         relevantInterests: tidied(decoded.relevantInterests, avoided), couldSave: tidied(decoded.couldSave, AvoidedSubjects([])),
-                        recalled: Array(decoded.recalled.prefix(maxRecalled)))
+                        recalled: Array(decoded.recalled.prefix(maxRecalled)), theyWant: tidied(decoded.theyWant, AvoidedSubjects([])))
     }
 
     static func tidied(_ items: [String], _ avoided: AvoidedSubjects) -> [String] {
@@ -201,6 +209,8 @@ public struct ReplyGuidance: Sendable {
     /// Their message gives little to go on, so the companion leads: with this one thing, or (nil
     /// inside) something of its own. nil outside: no lead is asked for.
     public var lead: Lead?
+    /// `LinguisticPrompt.reminder`: the selected voice, last of all.
+    public var voiceReminder: String?
 
     public struct Lead: Sendable, Equatable {
         public var thing: String?
@@ -209,7 +219,8 @@ public struct ReplyGuidance: Sendable {
 
     public init(today: String? = nil, personMood: PersonMood? = nil, keyThings: String? = nil, lastConversation: (when: String, about: String)? = nil,
                 likes: [String] = [], recalled: [String] = [], prep: TurnPrep? = nil, spokeToday: Bool = false, lead: Lead? = nil,
-                reachingFor: String? = nil) {
+                reachingFor: String? = nil, voiceReminder: String? = nil) {
+        self.voiceReminder = voiceReminder
         self.today = today; self.personMood = personMood; self.keyThings = keyThings; self.lastConversation = lastConversation
         self.reachingFor = reachingFor
         self.likes = likes; self.recalled = recalled; self.prep = prep; self.spokeToday = spokeToday; self.lead = lead
@@ -263,6 +274,9 @@ public struct ReplyGuidance: Sendable {
             sections.append(EngineTexts.topicsHeading + "\n" + topics.map { topic in "- " + topic }.joined(separator: "\n")
                             + "\n" + EngineTexts.turnPrepDirective)
         }
+        if let theyWant = prep?.theyWant, !theyWant.isEmpty {
+            sections.append(EngineTexts.theyWantHeading + "\n" + theyWant.map { item in "- " + item }.joined(separator: "\n"))
+        }
         if let couldSave = prep?.couldSave, !couldSave.isEmpty {
             sections.append(EngineTexts.turnPrepCouldSave.replacingOccurrences(of: "{items}", with: couldSave.joined(separator: "; "))
                             + "\n" + EngineTexts.turnPrepSaveDirective)
@@ -273,6 +287,8 @@ public struct ReplyGuidance: Sendable {
         if let lead {
             sections.append(lead.thing.map { thing in EngineTexts.leadLine.replacingOccurrences(of: "{thing}", with: thing) } ?? EngineTexts.leadOwnLine)
         }
+        // The voice, very last: the nearest reminder of how to say it
+        if let voiceReminder { sections.append(voiceReminder) }
         return EngineTexts.filled(sections.joined(separator: "\n\n"), companion: companionName, person: person)
     }
 }

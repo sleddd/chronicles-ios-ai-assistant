@@ -124,6 +124,6 @@ public enum EngineExpression {
 
     static func intensityPhrase(_ shownIntensity: Double) -> String {
         if shownIntensity < ReactionCompiler.barelyShows { return "a little" }
-        return shownIntensity >= ReactionCompiler.showsClearly ? "clearly" : "some"
+        return shownIntensity >= ReactionCompiler.showsClearly ? "fully" : "openly"
     }
 }

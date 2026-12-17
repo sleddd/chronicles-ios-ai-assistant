@@ -33,6 +33,9 @@ public struct LinguisticLibrary: Codable, Sendable, Equatable {
         public var verbal: Verbal
         public var vocal: Guidance
         public var nonverbal: Guidance
+        /// The voice written out in full by the owner (its persona, mechanics and reference
+        /// examples): sent as it is, in place of the block built from the parts above.
+        public var prompt: String? = nil
 
         public func example(for scenarioID: String) -> Example? {
             verbal.examples.first { example in example.scenarioID == scenarioID }

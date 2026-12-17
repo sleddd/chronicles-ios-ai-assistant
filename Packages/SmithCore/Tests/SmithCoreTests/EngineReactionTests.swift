@@ -15,8 +15,10 @@ import Foundation
     @Test func atRestSamIsWarmSteadyAndLightlyPlayful() {
         let reaction = ReactionCompiler.reaction(engine: engine, personality: .sam, state: engine.initialState(for: .sam))
         #expect(reaction.warmth == .warm && reaction.energy == .steady && reaction.playfulness == .light)
-        #expect(reaction.shownIntensity == 0)
-        #expect(ReactionCompiler.text(reaction, companionName: "Sam") == "Sam feels \(reaction.feeling), though little of it shows. Sam's energy right now is steady.")
+        // Even at rest a fair share shows (never a closed book), and the mood has a second note to it
+        #expect(reaction.shownIntensity == ReactionCompiler.leastShown)
+        #expect(reaction.feeling.contains(", with something "))
+        #expect(ReactionCompiler.text(reaction, companionName: "Sam") == "Sam feels \(reaction.feeling). Sam's energy right now is steady.")
     }
 
     @Test func aDisagreementLeavesWarmthAndAsksNothingOfTheReply() {
@@ -119,7 +121,7 @@ import Foundation
             Expression:
             Humor: light, if it comes naturally.
             Warmth: warm.
-            How much feeling shows: a little.
+            How much feeling shows: openly.
             """))
         // No register or kind of humor: those are the voice's
         #expect(!note.contains("dry wit") && !note.contains("articulate"))
