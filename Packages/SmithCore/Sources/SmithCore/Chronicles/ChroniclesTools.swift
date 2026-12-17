@@ -929,7 +929,7 @@ public struct MarkBillPaidTool: LocalTool {
 
 public enum ChroniclesActionTools {
     public static func all(_ context: ChroniclesActionContext, userMessage: String, earlierMessages: [String] = []) -> [LocalTool] {
-        [LogMealTool(context, userMessage: userMessage, earlierMessages: earlierMessages), LogDoseTool(context), CheckHabitTool(context), SaveNoteTool(context), AddTaskTool(context), AddMediaTool(context, userMessage: userMessage), SetTaskStatusTool(context),
+        [LogMealTool(context, userMessage: userMessage, earlierMessages: earlierMessages), LogDoseTool(context), AddMedicationTool(context), UpdateMedicationTool(context), CheckHabitTool(context), SaveNoteTool(context), AddTaskTool(context), AddMediaTool(context, userMessage: userMessage), SetTaskStatusTool(context),
          EditTaskTool(context), TaskBlockersTool(context), DeleteTaskTool(context), EditPrioritiesTool(context), EditEventTool(context), TagEntryTool(context),
          MarkBillPaidTool(context), UpdateWellnessTool(context, userMessage: userMessage), ApplyPlanTool(context), UndoChangeTool(context),
          UpdateMediaTool(context, userMessage: userMessage), AddRecipeTool(context), UpdateRecipeTool(context), AddToShoppingListTool(context)]

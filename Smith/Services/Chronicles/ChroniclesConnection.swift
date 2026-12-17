@@ -1237,17 +1237,26 @@ enum FinanceProblem: Error, Equatable {
 /// Apple Health brought into Chronicles (read on the iPad by `AppleHealth`; the rules are
 /// `AppleHealthSync`'s). Each respects what is kept from AI in Chronicles.
 extension ChroniclesConnection {
-    /// Sleep, water and steps into each day's check-in, writing only the days that change.
+    /// Sleep, water and steps into each day's check-in, writing only the days that change. One
+    /// check-in a day: each day's is looked up fresh from Chronicles (one just made is found even
+    /// before Smith's next refresh), and extra ones Smith made earlier are merged into one.
     /// Nil when done, else why not.
     func bringInCheckIns(_ days: [AppleHealthSync.DayFigures]) async -> String? {
         guard let writer = liveWriter, let sync else { return "Unlock Smith first." }
-        let topic = await sync.topicID(named: ["Wellness"])
+        var topic = await sync.topicID(named: ["Wellness"])
         if let topic, hiddenTopicIDs.contains(topic) {
             return "Wellness is kept from AI in Chronicles, so sleep, water and steps from Apple Health weren't brought in."
         }
-        let checkIns = await sync.visibleEntries().filter { $0.metadata["_widgetType"]?.string == "wellness-checkin" }
+        // Filed under Wellness, as Chronicles files them (made the first time, as Chronicles does)
+        if topic == nil, await createTopic(named: "Wellness") == nil { topic = await sync.topicID(named: ["Wellness"]) }
+        var checkIns = await sync.freshCheckIns()
+        let merges = AppleHealthSync.duplicateCheckIns(checkIns)
+        if !merges.isEmpty {
+            guard await save({ for merge in merges { try await writer.mergeCheckIns(merge) } }) else { return lastError }
+            checkIns = await sync.freshCheckIns()
+        }
         let pending: [(figures: AppleHealthSync.DayFigures, checkInID: Int?)] = days.compactMap { figures in
-            let checkIn = checkIns.first { $0.metadata["_customFields"]?["date"]?.string == figures.day }
+            let checkIn = checkIns.filter { $0.metadata["_customFields"]?["date"]?.string == figures.day }.min { $0.id < $1.id }
             let changes = AppleHealthSync.checkInChange(current: checkIn?.metadata["_customFields"]?.object ?? [:],
                                                         lastBroughtIn: checkIn?.metadata["_appleHealth"]?.object ?? [:], figures: figures)
             return changes == nil ? nil : (figures, checkIn?.id)

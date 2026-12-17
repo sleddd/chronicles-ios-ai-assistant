@@ -32,4 +32,16 @@ extension ChroniclesWriter {
         _ = try await createEntry(content: "", metadata: .object(metadataFields))
         return true
     }
+
+    /// One check-in a day again: the fields brought over to the one kept, then Smith's extra ones removed.
+    public func mergeCheckIns(_ merge: AppleHealthSync.CheckInMerge) async throws {
+        if !merge.set.isEmpty || !merge.broughtIn.isEmpty {
+            _ = try await updateEntry(id: merge.keep) { _, metadataFields in
+                let customFields = metadataFields["_customFields"]?.object ?? [:]
+                metadataFields["_customFields"] = .object(customFields.merging(merge.set) { current, new in AppleHealthSync.isEmpty(current) ? new : current })
+                if !merge.broughtIn.isEmpty { metadataFields["_appleHealth"] = .object(merge.broughtIn) }
+            }
+        }
+        for id in merge.remove { _ = try await deleteEntry(id: id) }
+    }
 }

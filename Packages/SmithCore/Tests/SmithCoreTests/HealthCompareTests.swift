@@ -171,6 +171,34 @@ import Foundation
         #expect(before == nil)
     }
 
+    @Test func extraCheckInsSmithMadeAreMergedIntoOne() {
+        func checkIn(_ id: Int, _ day: String, _ fields: [String: JSONValue], apple: [String: JSONValue]? = nil) -> LiveEntry {
+            var metadata: [String: JSONValue] = ["_widgetType": "wellness-checkin", "_customFields": .object(fields.merging(["date": .string(day)]) { $1 })]
+            if let apple { metadata["_appleHealth"] = .object(apple) }
+            return LiveEntry(id: id, content: "", metadata: .object(metadata), createdAt: "", updatedAt: "")
+        }
+        let entries = [
+            checkIn(10, "2026-12-10", ["moodScore": 4, "sleepHours": 0, "waterGlasses": 2]),
+            checkIn(11, "2026-12-10", ["sleepHours": 7.5, "steps": 8000, "waterGlasses": 9], apple: ["sleepHours": 7.5, "steps": 8000, "waterGlasses": 9]),
+            checkIn(12, "2026-12-10", ["sleepHours": 7.5, "steps": 9500], apple: ["sleepHours": 7.5, "steps": 9500]),
+            // Smith's two for a day with none of theirs: the oldest kept
+            checkIn(20, "2026-12-09", ["steps": 4000], apple: ["steps": 4000]),
+            checkIn(21, "2026-12-09", ["steps": 5000, "sleepHours": 6], apple: ["steps": 5000, "sleepHours": 6]),
+            // Their own two: left alone
+            checkIn(30, "2026-12-08", ["moodScore": 3]),
+            checkIn(31, "2026-12-08", ["moodScore": 5]),
+        ]
+        let merges = AppleHealthSync.duplicateCheckIns(entries)
+        #expect(merges.count == 2)
+        let tenth = merges.first { $0.keep == 10 }
+        #expect(tenth?.remove == [11, 12])
+        // Their water stays (it isn't empty); sleep and the newest steps come over, marked as Apple's
+        #expect(tenth?.set == ["sleepHours": 7.5, "steps": 9500])
+        #expect(tenth?.broughtIn == ["sleepHours": 7.5, "steps": 9500])
+        let ninth = merges.first { $0.keep == 20 }
+        #expect(ninth?.remove == [21] && ninth?.set == ["sleepHours": 6])
+    }
+
     @Test func sleepOverlapsCountOnceAndBelongToTheMorning() {
         let start = Date(timeIntervalSince1970: 1_765_000_000)
         let hours = AppleHealthSync.asleepHours([(start, start.addingTimeInterval(4 * 3600)),

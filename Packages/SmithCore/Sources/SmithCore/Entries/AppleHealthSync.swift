@@ -58,6 +58,57 @@ public enum AppleHealthSync {
         return (set, broughtIn)
     }
 
+    // MARK: one check-in a day
+
+    /// Days with more than one check-in where Smith made the extra ones (marked `_appleHealth`):
+    /// which to keep, the fields to bring over to it from the others (where it has nothing), and
+    /// which to remove. Their own duplicates (none of them Smith's) are left alone.
+    public struct CheckInMerge: Equatable, Sendable {
+        public let keep: Int
+        public let set: [String: JSONValue]
+        public let broughtIn: [String: JSONValue]
+        public let remove: [Int]
+    }
+
+    static func isEmpty(_ value: JSONValue?) -> Bool {
+        switch value {
+        case nil, .null?: return true
+        case .string(let text)?: return text.trimmingCharacters(in: .whitespaces).isEmpty
+        case .number(let number)?: return number == 0
+        case .bool(let flag)?: return !flag
+        case .array(let list)?: return list.isEmpty
+        case .object(let object)?: return object.isEmpty
+        }
+    }
+
+    public static func duplicateCheckIns(_ checkIns: [LiveEntry]) -> [CheckInMerge] {
+        let byDay = Dictionary(grouping: checkIns.filter { $0.metadata["_widgetType"]?.string == "wellness-checkin" }) {
+            $0.metadata["_customFields"]?["date"]?.string ?? ""
+        }
+        return byDay.filter { !$0.key.isEmpty && $0.value.count > 1 }.keys.sorted().compactMap { day -> CheckInMerge? in
+            let all = byDay[day]!.sorted { $0.id < $1.id }
+            let smiths = all.filter { $0.metadata["_appleHealth"] != nil }
+            guard !smiths.isEmpty else { return nil }
+            // Their own first (the oldest), else the oldest of Smith's
+            let keeper = all.first { $0.metadata["_appleHealth"] == nil } ?? smiths[0]
+            let removed = smiths.filter { $0.id != keeper.id }
+            guard !removed.isEmpty else { return nil }
+            let keptFields = keeper.metadata["_customFields"]?.object ?? [:]
+            var set: [String: JSONValue] = [:]
+            var broughtIn = keeper.metadata["_appleHealth"]?.object ?? [:]
+            // The newest first, so the latest figures win
+            for other in removed.reversed() {
+                let otherBroughtIn = other.metadata["_appleHealth"]?.object ?? [:]
+                for (field, value) in other.metadata["_customFields"]?.object ?? [:] where field != "date" && !isEmpty(value) {
+                    guard isEmpty(keptFields[field]), set[field] == nil else { continue }
+                    set[field] = value
+                    if let apples = otherBroughtIn[field], apples == value { broughtIn[field] = apples }
+                }
+            }
+            return CheckInMerge(keep: keeper.id, set: set, broughtIn: broughtIn, remove: removed.map(\.id))
+        }
+    }
+
     // MARK: sleep
 
     /// Hours asleep from the asleep stretches Apple Health holds (from every source: a watch and a

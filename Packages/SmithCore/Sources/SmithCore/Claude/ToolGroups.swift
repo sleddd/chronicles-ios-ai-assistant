@@ -23,7 +23,7 @@ public enum ToolGroups {
               tools: ["list_topics", "find_entries", "read_entry", "create_entry", "update_entry", "delete_entry",
                       "search_journal", "journal_summary", "find_tags", "tag_entry", "save_note", "save_message", "save_conversation", "undo_change"]),
         Group(name: "wellness", holds: "sleep, mood, hydration, meals, medications, habits and wins",
-              tools: ["wellness_history", "update_wellness", "log_meal", "medications", "log_dose", "check_habit", "wins", "add_win", "undo_change"]),
+              tools: ["wellness_history", "update_wellness", "log_meal", "medications", "log_dose", "add_medication", "update_medication", "check_habit", "wins", "add_win", "undo_change"]),
         Group(name: "media", holds: "books, films, television and music",
               tools: ["find_media", "add_media", "update_media", "web_search", "undo_change"]),
         Group(name: "household", holds: "shopping, recipes and bills",

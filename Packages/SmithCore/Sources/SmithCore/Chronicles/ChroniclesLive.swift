@@ -957,6 +957,12 @@ public actor ChroniclesLiveSync {
         return find(await heldAndChangedSince())
     }
 
+    /// Every wellness check-in, read fresh: those held and any made or changed since the last refresh
+    /// (so one just written is found even before the next refresh).
+    public func freshCheckIns() async -> [LiveEntry] {
+        await heldAndChangedSince().filter { $0.metadata["_widgetType"]?.string == "wellness-checkin" }
+    }
+
     /// Every entry held (all of them shared with AI), journal and topic entries alike.
     public func visibleEntries() -> [LiveEntry] { Array(entries.values) + Array(journalEntries.values) }
     /// Topic names by id, as of the last refresh.
