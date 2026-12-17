@@ -29,6 +29,10 @@ final class SmithStore {
         didSet { if memorySummary != oldValue { save(memorySummary, "memory-summary.smith") } }
     }
     private(set) var letters: [Letter] = []
+    /// Health → Reports' AI insights as last made: kept until they're made again.
+    var healthInsights: SavedHealthInsights? {
+        didSet { if healthInsights != oldValue { save(healthInsights, "health-insights.smith") } }
+    }
     /// What the pre-turn guidance raised lately, so new conversations don't open the same threads again.
     var raisedRecently = RaisedRecently() {
         didSet { if raisedRecently != oldValue { save(raisedRecently, "raised-recently.smith") } }
@@ -150,6 +154,7 @@ final class SmithStore {
         reminders = savedReminders ?? []
         memorySummary = EncryptedFile.read(MemorySummary.Cache.self, "memory-summary.smith") ?? MemorySummary.Cache()
         raisedRecently = EncryptedFile.read(RaisedRecently.self, "raised-recently.smith") ?? RaisedRecently()
+        healthInsights = EncryptedFile.read(SavedHealthInsights.self, "health-insights.smith")
         loadCompanionFormation()
         aboutYou.keepAll()
         RequestLogStore.open()
@@ -197,6 +202,7 @@ final class SmithStore {
         reminders = []
         memorySummary = MemorySummary.Cache()
         raisedRecently = RaisedRecently()
+        healthInsights = nil
         companionIdentity = nil; questionnaireAnswers = nil; companionIdentityUnreadable = false
         smithRecordsUnreadable = false
         chroniclesDataUnreadable = false
@@ -474,7 +480,7 @@ final class SmithStore {
         onRemindersChanged?()
         // Last, so the saves the lines above trigger don't put files back
         for fileName in ["chronicles.smith", "journal-vault.smith", "about-you.smith", "conversations.smith", "letters.smith",
-                  "reminders.smith", "settings.smith", "smith-cloud.smith", "memory-summary.smith", LockedDrafts.file,
+                  "reminders.smith", "settings.smith", "smith-cloud.smith", "memory-summary.smith", "health-insights.smith", LockedDrafts.file,
                          Self.companionIdentityFile] {
             EncryptedFile.delete(fileName)
         }

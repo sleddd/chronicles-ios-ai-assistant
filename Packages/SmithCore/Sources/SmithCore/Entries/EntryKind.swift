@@ -13,6 +13,8 @@ public enum EntryKind: String, CaseIterable, Sendable {
     case trainingPlan = "training_plan"
     case timeTracking = "time_tracking"
     case media, habit
+    /// A health condition they have (Smith's own: Chronicles treats the topic as plain text with fields).
+    case condition
 
     /// Every topic name with a kind of its own, lower-cased. The one table: the export reader
     /// (`ExportParser.kind(of:)`), the briefing, the journal listing and the entry forms all
@@ -31,6 +33,7 @@ public enum EntryKind: String, CaseIterable, Sendable {
         "time tracking": .timeTracking,
         "media": .media, "media journal": .media, "media library": .media,
         "habit": .habit, "habits": .habit,
+        "condition": .condition, "conditions": .condition,
     ]
 
     /// The kind a topic of this name holds, or nil for a text topic.
@@ -67,6 +70,7 @@ public enum EntryKind: String, CaseIterable, Sendable {
         case .timeTracking: "activityName"
         case .media: "mediaTitle"
         case .habit: "habitName"
+        case .condition: "conditionName"
         case .shoppingList, .priorities, .wins, .wellness, .menuPlan, .exercise: nil
         }
     }
@@ -90,6 +94,7 @@ public enum EntryKind: String, CaseIterable, Sendable {
         case .timeTracking: "What are you tracking time to?"
         case .media: "Title"
         case .habit: "What do you want to keep doing?"
+        case .condition: "Condition, e.g. Asthma, Migraine, Type 2 diabetes"
         case .shoppingList, .priorities, .wins, .wellness, .menuPlan, .exercise: nil
         }
     }

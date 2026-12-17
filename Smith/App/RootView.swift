@@ -40,6 +40,7 @@ struct RootView: View {
                 #endif
                 app.syncReminderNotifications()
                 Task { await app.safety.refresh() }
+                Task { await app.syncAppleHealth() }
             }
             .onChange(of: app.chronicles.lastSync) { _, _ in
                 app.brain.refreshHeadline()

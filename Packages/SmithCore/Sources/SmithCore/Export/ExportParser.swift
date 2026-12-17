@@ -234,7 +234,7 @@ public enum ExportParser {
         case .shoppingList: readShoppingList(entry, into: &reading)
         case .menuPlan: readMenuPlan(entry, into: &reading)
         case .trainingPlan: readTrainingPlan(entry, into: &reading)
-        case .food, .symptom, .wellness, .change, .timeTracking:
+        case .food, .symptom, .wellness, .change, .timeTracking, .condition:
             return // meals, symptoms… not used here
         }
     }

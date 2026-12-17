@@ -459,6 +459,7 @@ struct JournalScreen: View {
         case .timeTracking: return "Where your time goes."
         case .media: return "Books, films, shows, and music."
         case .habit: return "What you keep doing."
+        case .condition: return "Health conditions you have."
         }
     }
 

@@ -18,6 +18,10 @@ final class AppModel {
     let ticker: DayTicker
     /// The focus session under way, and the minutes done today.
     let focus = FocusTimer()
+    /// Apple Health, read on the iPad and brought into Chronicles.
+    let appleHealth = AppleHealth()
+    /// Health → Reports' AI insights (kept while the app is open).
+    var healthInsights = HealthInsightsState()
 
     var importMessage: String?
     /// The typing box (shared, so a stopped or edited message can come back to it).
@@ -272,6 +276,13 @@ final class AppModel {
         if chronicles.isUnlocked { await chronicles.refresh() }
         syncReminderNotifications()
         await weather.refresh(fahrenheit: store.settings.fahrenheit)
+        await syncAppleHealth()
+    }
+
+    /// Apple Health into Chronicles (iPad only; when they've turned it on and Smith is unlocked).
+    func syncAppleHealth() async {
+        guard appleHealth.isOn, chronicles.isUnlocked else { return }
+        await appleHealth.sync(into: chronicles, medications: store.snapshot?.medications ?? [])
     }
 
     // MARK: talking

@@ -149,6 +149,11 @@ public enum KindForms {
         ]),
     ]
 
+    /// A condition's status, as the Conditions form offers it.
+    public static let conditionStatuses = [KindOption("active", "Active"), KindOption("managed", "Managed"),
+                                           KindOption("remission", "In remission"), KindOption("resolved", "Resolved")]
+
+
     public static let exerciseTypes = [
         KindOption("walking", "Walking"), KindOption("running", "Running"), KindOption("cycling", "Cycling"),
         KindOption("swimming", "Swimming"), KindOption("strength", "Strength Training"), KindOption("yoga", "Yoga"),
@@ -273,6 +278,12 @@ public enum KindForms {
             return [
                 KindRow("When", [.dateTime(caption: nil, dateKey: "changeDate", timeKey: "changeTime")]),
                 KindRow("Notes", [.longText(key: "notes", placeholder: "Why, or anything to remember about it")]),
+            ]
+        case .condition:
+            return [
+                KindRow("Since", [.text(key: "since", placeholder: "When it started, e.g. 2019 or March 2024")]),
+                KindRow("Status", [.clearableChips(key: "status", options: conditionStatuses)]),
+                KindRow("Notes", [.longText(key: "notes", placeholder: "Treatment, what makes it better or worse, anything to remember")]),
             ]
         case .timeTracking:
             return [KindRow("Notes", [.longText(key: "notes", placeholder: "What it's for, rates, anything to remember")])]
@@ -426,6 +437,7 @@ public enum KindForms {
         case .meeting: return ["startDate": "", "startTime": "", "endDate": "", "endTime": "", "meetingTopic": "", "attendees": "",
                                "location": "", "address": "", "phone": "", "notes": ""]
         case .change: return ["changeWhat": "", "changeDate": "", "notes": ""]
+        case .condition: return ["conditionName": "", "since": "", "status": "active", "notes": ""]
         case .timeTracking: return ["activityName": "", "notes": ""]
         case .routine: return ["exerciseType": "yoga", "scheduleTimes": ["07:00"], "duration": "", "items": [], "days": [], "isActive": true, "notes": ""]
         case .trainingPlan: return ["startDate": "", "eventDate": "", "categories": [], "phases": [], "isActive": true, "notes": ""]

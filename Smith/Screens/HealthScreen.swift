@@ -4,23 +4,21 @@ import SmithCore
 
 /// The Health tab, as Chronicles' Health pages look: Meals (a day's totals, its macro split and
 /// what was logged, and the days before), Exercise (today's schedule, your schedule, and history),
-/// Symptoms, Med list, Med history, Allergies, and Reports. Read from the entries Smith holds;
+/// Symptoms, Med list, Med history, Allergies, Conditions, Apple Health, and Reports. Read from the entries Smith holds;
 /// each entry opens in the quick entry's form to edit.
 struct HealthScreen: View {
     enum Tab: String, CaseIterable {
-        case meals, exercise, symptoms, medList, medHistory, allergies, reports
+        case meals, exercise, symptoms, medList, medHistory, allergies, conditions, appleHealth, reports
         var title: String {
             switch self {
             case .meals: "Meals"; case .exercise: "Exercise"; case .symptoms: "Symptoms"; case .medList: "Med list"
-            case .medHistory: "Med history"; case .allergies: "Allergies"; case .reports: "Reports"
+            case .medHistory: "Med history"; case .allergies: "Allergies"; case .conditions: "Conditions"
+            case .appleHealth: "Apple Health"; case .reports: "Reports"
             }
         }
     }
     enum ExerciseView: String, CaseIterable { case schedule, history
         var title: String { rawValue.capitalized }
-    }
-    enum ReportWindow: Int, CaseIterable { case week = 7, month = 30, year = 365
-        var title: String { switch self { case .week: "Week"; case .month: "30 days"; case .year: "Year" } }
     }
 
     @Environment(AppModel.self) private var app
@@ -35,8 +33,8 @@ struct HealthScreen: View {
     @State private var mealWindow = 30
     @State private var exerciseView = ExerciseView.schedule
     @State private var period = HealthLibrary.Period.thisMonth
-    @State private var reportWindow = ReportWindow.month
     @State private var search = ""
+    @State private var conditionProblem: String?
     @State private var openedRow: String?
     @State private var contentWidth: CGFloat = 0
     private var isWide: Bool { contentWidth >= 860 }
@@ -60,6 +58,9 @@ struct HealthScreen: View {
                     case .medList: listed(records.medications, kind: .medication, adds: "New medication", empty: "No medications yet.")
                     case .medHistory: medHistory
                     case .allergies: listed(records.allergies, kind: .allergy, adds: "New allergy", empty: "No allergies yet.")
+                    case .conditions: listed(records.conditions, kind: .condition, adds: "New condition",
+                                             empty: "No conditions yet. Add the ones you have, so AI insights in Reports take them into account.")
+                    case .appleHealth: AppleHealthView(entries: entries, topics: topicNames)
                     case .reports: reports
                     }
                 }
@@ -74,12 +75,25 @@ struct HealthScreen: View {
             records = HealthRecords(entries: journal.entries, topics: journal.topics)
         }
         .onChange(of: tab) { search = ""; openedRow = nil }
+        .onChange(of: tab) { _, newTab in if newTab == .appleHealth { Task { await app.syncAppleHealth() } } }
         .sheet(item: $editing) { edited in EntryEditorView(editing: edited.entry).smithSheet().environment(app) }
     }
 
     private var today: String { Day.key() }
     private func open(_ entryID: Int) { if let entry = entries.first(where: { $0.id == entryID }) { editing = .init(entry: entry) } }
     private func hasTopic(_ kind: EntryKind) -> Bool { topicNames.values.contains { EntryKind.of(topicName: $0) == kind } }
+
+    /// A new condition: the Conditions topic is made in Chronicles the first time.
+    private func addCondition() {
+        if hasTopic(.condition) { add(.condition); return }
+        Task {
+            conditionProblem = await app.chronicles.createTopic(named: "Conditions")
+            guard conditionProblem == nil else { return }
+            let journal = await app.chronicles.journal()
+            topicNames = journal.topics
+            add(.condition)
+        }
+    }
 
     /// Opens the quick entry on a topic.
     private func add(_ kind: EntryKind) {
@@ -353,11 +367,17 @@ struct HealthScreen: View {
     // MARK: med list and allergies
 
     @ViewBuilder private func listed(_ items: [HealthLibrary.Listed], kind: EntryKind, adds: String, empty: String) -> some View {
-        sectionHeader(kind == .medication ? "Medications" : "Allergies", button: adds, action: { add(kind) }, print: {
+        let title = kind == .medication ? "Medications" : kind == .allergy ? "Allergies" : "Conditions"
+        sectionHeader(title, button: adds, action: { kind == .condition ? addCondition() : add(kind) },
+                      print: kind == .condition ? nil : {
             let page = kind == .medication ? HealthPrint.medications(entries, topics: topicNames) : HealthPrint.allergies(entries, topics: topicNames)
-            Printer.print(html: page, title: kind == .medication ? "Medications" : "Allergies")
+            Printer.print(html: page, title: title)
         })
-        if !hasTopic(kind) { missingTopic(kind == .medication ? "Medication" : "Allergy") }
+        // (Conditions is made the first time one is added)
+        if !hasTopic(kind) && kind != .condition { missingTopic(kind == .medication ? "Medication" : "Allergy") }
+        if let conditionProblem, kind == .condition {
+            Text(verbatim: conditionProblem).font(Theme.openSans(14)).foregroundStyle(Theme.amber)
+        }
         if items.isEmpty {
             Text(verbatim: empty).font(Theme.openSans(16)).foregroundStyle(Theme.planSecondary).chroniclesCard()
         } else {
@@ -431,153 +451,8 @@ struct HealthScreen: View {
 
     // MARK: reports
 
-    @ViewBuilder private var reports: some View {
-        let start = Day.addDays(today, -(reportWindow.rawValue - 1))
-        let checkIns = records.checkIns
-        let events = records.symptomEvents
-        let sessions = records.exerciseSessions
-        let report = HealthLibrary.report(checkIns: checkIns, symptoms: events, sessions: sessions, from: start, to: today, today: today)
-        HStack(spacing: 12) {
-            sectionTitle("Reports")
-            Spacer()
-            if report.loggedDays > 0 {
-                printButton {
-                    Printer.print(html: HealthPrint.report(report, exercise: HealthLibrary.exerciseFigures(sessions, from: start, to: today, today: today),
-                                                           rangeLabel: Self.rangeLabel((start, today))), title: "Health report")
-                }
-            }
-            JoinedSegments(choices: ReportWindow.allCases, selection: $reportWindow) { $0.title }
-        }
-        .padding(.top, 14)
-        if report.loggedDays == 0 {
-            Text(verbatim: "Nothing logged in this period yet. Wellness check-ins, symptoms, meals and exercise show up here as you log them.")
-                .font(Theme.openSans(16)).foregroundStyle(Theme.planSecondary).fixedSize(horizontal: false, vertical: true).chroniclesCard()
-        } else {
-            Text("Logged \(Text(verbatim: "\(report.loggedDays) of \(report.periodDays)").bold()) days. Days with nothing logged aren't counted as symptom-free.")
-                .font(Theme.openSans(15)).foregroundStyle(Theme.planSecondary)
-            let lines = HealthLibrary.tileLines(checkIns: checkIns, sessions: sessions, today: today)
-            let windowCheckIns = checkIns.filter { $0.day >= start && $0.day <= today }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), spacing: 14, alignment: .top)], spacing: 14) {
-                tile("Mood", caption: "usual mood", value: report.moodWord ?? "—", key: "mood", lines: lines, checkIns: windowCheckIns, report: report)
-                tile("Sleep", caption: "avg per night", value: report.sleepAverage.map { HealthLibrary.format($0, key: "sleep") } ?? "—", unit: "h", key: "sleep", lines: lines, checkIns: windowCheckIns, report: report)
-                tile("Social time", caption: "usual", value: report.socialWord ?? "—", key: "social", lines: lines, checkIns: windowCheckIns, report: report)
-                tile("Exercise", caption: "avg a day", value: report.exerciseMinutesPerDay.map { "\(Int($0))" } ?? "—", unit: "min", key: "exercise", lines: lines, checkIns: windowCheckIns, report: report)
-                tile("Stress", caption: "usual", value: report.stressWord ?? "—", key: "stress", lines: lines, checkIns: windowCheckIns, report: report)
-            }
-            moodChart(HealthLibrary.moodSeries(checkIns, from: start, to: today))
-            let figures = HealthLibrary.exerciseFigures(sessions, from: start, to: today, today: today)
-            sectionTitle("Exercise").padding(.top, 14)
-            HStack(alignment: .firstTextBaseline, spacing: 24) {
-                figure("\(figures.sessions)", "sessions"); figure("\(figures.minutes)", "minutes"); figure(HealthLibrary.format(figures.perWeek, key: "x"), "times a week")
-            }
-            symptomGlance(HealthLibrary.glance(events, today: today))
-            Text(verbatim: "This report isn't medical advice, and it can get things wrong. These are averages over the days you logged, not causes. Talk to a doctor or other health professional about any health concerns.")
-                .font(Theme.openSans(14)).foregroundStyle(Theme.planSecondary).lineSpacing(3).fixedSize(horizontal: false, vertical: true).padding(.top, 8)
-        }
-    }
-
-    private func tile(_ title: String, caption: String, value: String, unit: String = "", key: String,
-                      lines: [String: HealthLibrary.TileLines], checkIns: [HealthLibrary.CheckIn], report: HealthLibrary.Report) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(verbatim: title).font(Theme.openSans(14)).foregroundStyle(Theme.planText)
-                Spacer()
-                Text(verbatim: caption).font(Theme.openSans(12)).foregroundStyle(Theme.planSecondary)
-            }
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(verbatim: value).font(Theme.workSans(30, .light)).foregroundStyle(Theme.planText).lineLimit(1).minimumScaleFactor(0.6)
-                if !unit.isEmpty { Text(verbatim: unit).font(Theme.openSans(13)).foregroundStyle(Theme.planSecondary) }
-            }
-            GeometryReader { geometry in
-                Capsule().fill(Theme.planAccent).frame(width: max(6, geometry.size.width * 0.5 * HealthLibrary.tileFill(key, checkIns: checkIns, report: report)), height: 3)
-            }
-            .frame(height: 3)
-            VStack(spacing: 4) {
-                HStack { Text("Today"); Spacer(); Text(verbatim: lines[key]?.today ?? "—") }
-                HStack { Text("7 days"); Spacer(); Text(verbatim: lines[key]?.week ?? "—") }
-            }
-            .font(Theme.openSans(13)).foregroundStyle(Theme.planSecondary)
-        }
-        .chroniclesCard(padding: 16)
-    }
-
-    @ViewBuilder private func moodChart(_ series: [(day: String, mood: Int)]) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(verbatim: "Mood over time").font(Theme.openSans(16)).foregroundStyle(Theme.planText)
-            if series.count < 2 {
-                Text(verbatim: "Mood shows here once you've answered it on two days or more.").font(Theme.openSans(15)).foregroundStyle(Theme.planSecondary)
-            } else {
-                Chart(series, id: \.day) { point in
-                    LineMark(x: .value("Day", Self.date(point.day)), y: .value("Mood", point.mood))
-                        .foregroundStyle(Color(red: 0.85, green: 0.69, blue: 0.43))
-                        .interpolationMethod(.linear)
-                }
-                .chartYScale(domain: 1...5)
-                .chartYAxis {
-                    AxisMarks(values: [1, 3, 5]) { value in
-                        AxisValueLabel { Text(verbatim: ["", "Very low", "", "Okay", "", "Great"][value.as(Int.self) ?? 0]).font(Theme.openSans(12)) }
-                    }
-                }
-                .chartXAxis { AxisMarks(values: .automatic(desiredCount: 6)) { _ in AxisValueLabel(format: .dateTime.month(.abbreviated).day()) } }
-                .frame(height: 200)
-            }
-        }
-        .chroniclesCard()
-    }
-
-    private func figure(_ value: String, _ label: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(verbatim: value).font(Theme.workSans(30, .light)).foregroundStyle(Theme.planText)
-            Text(verbatim: label).font(Theme.openSans(15)).foregroundStyle(Theme.planSecondary)
-        }
-    }
-
-    /// Each symptom across the last 30 days, a square a day in its band's colour.
-    @ViewBuilder private func symptomGlance(_ rows: [HealthLibrary.GlanceRow]) -> some View {
-        sectionTitle("Symptoms at a glance").padding(.top, 14)
-        if rows.isEmpty {
-            Text(verbatim: "No symptoms in the last 30 days.").font(Theme.openSans(16)).foregroundStyle(Theme.planSecondary).chroniclesCard()
-        } else {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 14) {
-                    Text(verbatim: "\(rows.count) symptoms logged. Each square is a day.").font(Theme.openSans(14)).foregroundStyle(Theme.planSecondary)
-                    Spacer()
-                    ForEach(1...3, id: \.self) { band in
-                        HStack(spacing: 5) {
-                            RoundedRectangle(cornerRadius: 2).fill(Self.bandColor(band)).frame(width: 10, height: 10)
-                            Text(verbatim: ["", "Mild", "Moderate", "Severe"][band]).font(Theme.openSans(12)).foregroundStyle(Theme.planSecondary)
-                        }
-                    }
-                }
-                ScrollView(.horizontal) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(rows.prefix(12)) { row in
-                            HStack(spacing: 12) {
-                                Text(verbatim: row.name).font(Theme.openSans(14)).foregroundStyle(Theme.planText).lineLimit(1).frame(width: 130, alignment: .leading)
-                                HStack(spacing: 3) {
-                                    ForEach(Array(row.marks.enumerated()), id: \.offset) { _, mark in
-                                        RoundedRectangle(cornerRadius: 2).fill(mark == 0 ? Color.white.opacity(0.06) : Self.bandColor(mark)).frame(width: 12, height: 12)
-                                    }
-                                }
-                                Text(verbatim: "\(row.days)").font(Theme.openSans(14)).foregroundStyle(Theme.planText).frame(width: 30, alignment: .trailing)
-                                Text(verbatim: row.usual).font(Theme.openSans(14)).foregroundStyle(Theme.planSecondary).frame(width: 80, alignment: .leading)
-                            }
-                        }
-                    }
-                }
-                .scrollIndicators(.hidden)
-            }
-            .chroniclesCard()
-        }
-    }
-
-    static func bandColor(_ band: Int) -> Color {
-        switch band {
-        case 1: Color(red: 0.49, green: 0.75, blue: 0.56)
-        case 2: Color(red: 0.85, green: 0.69, blue: 0.43)
-        default: Color(red: 0.87, green: 0.52, blue: 0.48)
-        }
-    }
+    /// Reports and Apple Health have views of their own.
+    private var reports: some View { HealthReportsView(entries: entries, topics: topicNames) }
 
     // MARK: shared
 
@@ -650,6 +525,7 @@ private struct HealthRecords {
     var foodRows: [HealthLibrary.FoodRow] = []
     var medications: [HealthLibrary.Listed] = []
     var allergies: [HealthLibrary.Listed] = []
+    var conditions: [HealthLibrary.Listed] = []
     var exerciseSessions: [HealthLibrary.ExerciseSession] = []
     var symptomEvents: [HealthLibrary.SymptomEvent] = []
     var checkIns: [HealthLibrary.CheckIn] = []
@@ -660,6 +536,7 @@ private struct HealthRecords {
         foodRows = HealthLibrary.foodRows(entries, topics: topics)
         medications = HealthLibrary.medications(entries, topics: topics)
         allergies = HealthLibrary.allergies(entries, topics: topics)
+        conditions = HealthLibrary.conditions(entries, topics: topics)
         exerciseSessions = HealthLibrary.exerciseSessions(entries, topics: topics)
         symptomEvents = HealthLibrary.symptomEvents(entries, topics: topics)
         checkIns = HealthLibrary.checkIns(entries)

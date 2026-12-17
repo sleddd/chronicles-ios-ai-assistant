@@ -1231,3 +1231,83 @@ enum FinanceProblem: Error, Equatable {
     case locked
     case other(String)
 }
+
+// MARK: Apple Health
+
+/// Apple Health brought into Chronicles (read on the iPad by `AppleHealth`; the rules are
+/// `AppleHealthSync`'s). Each respects what is kept from AI in Chronicles.
+extension ChroniclesConnection {
+    /// Sleep, water and steps into each day's check-in, writing only the days that change.
+    /// Nil when done, else why not.
+    func bringInCheckIns(_ days: [AppleHealthSync.DayFigures]) async -> String? {
+        guard let writer = liveWriter, let sync else { return "Unlock Smith first." }
+        let topic = await sync.topicID(named: ["Wellness"])
+        if let topic, hiddenTopicIDs.contains(topic) {
+            return "Wellness is kept from AI in Chronicles, so sleep, water and steps from Apple Health weren't brought in."
+        }
+        let checkIns = await sync.visibleEntries().filter { $0.metadata["_widgetType"]?.string == "wellness-checkin" }
+        let pending: [(figures: AppleHealthSync.DayFigures, checkInID: Int?)] = days.compactMap { figures in
+            let checkIn = checkIns.first { $0.metadata["_customFields"]?["date"]?.string == figures.day }
+            let changes = AppleHealthSync.checkInChange(current: checkIn?.metadata["_customFields"]?.object ?? [:],
+                                                        lastBroughtIn: checkIn?.metadata["_appleHealth"]?.object ?? [:], figures: figures)
+            return changes == nil ? nil : (figures, checkIn?.id)
+        }
+        guard !pending.isEmpty else { return nil }
+        let saved = await save {
+            for day in pending { _ = try await writer.bringInAppleHealth(day.figures, checkInID: day.checkInID, topicID: topic) }
+        }
+        return saved ? nil : lastError
+    }
+
+    /// New workouts as Exercise entries. Returns the ids now in Chronicles (added, or there already)
+    /// and why any weren't.
+    func bringInWorkouts(_ workouts: [AppleHealthSync.Workout]) async -> (broughtIn: Set<String>, problem: String?) {
+        guard !workouts.isEmpty else { return ([], nil) }
+        guard let writer = liveWriter, let sync else { return ([], "Unlock Smith first.") }
+        guard let topic = await sync.topicID(named: ["Exercise"]) else {
+            return ([], "There's no Exercise topic in Chronicles, so workouts from Apple Health weren't brought in.")
+        }
+        guard !hiddenTopicIDs.contains(topic) else {
+            return ([], "Exercise is kept from AI in Chronicles, so workouts from Apple Health weren't brought in.")
+        }
+        let already = Set(await sync.visibleEntries().compactMap { $0.metadata["_appleHealthID"]?.string })
+        var broughtIn = Set(workouts.map(\.id).filter(already.contains))
+        let new = workouts.filter { !already.contains($0.id) }
+        guard !new.isEmpty else { return (broughtIn, nil) }
+        let saved = await save {
+            for workout in new {
+                let made = AppleHealthSync.exerciseEntry(workout, exerciseTopicID: topic)
+                _ = try await writer.createEntry(content: made.content, metadata: made.metadata)
+                broughtIn.insert(workout.id)
+            }
+        }
+        return (broughtIn, saved ? nil : lastError)
+    }
+
+    /// Doses taken or skipped in Apple Health, ticked on the matching medication. Returns the doses
+    /// ticked, why any weren't, and the Apple Health names that match no medication in Chronicles.
+    func bringInDoses(_ doses: [AppleHealthSync.Dose], medications: [Medication]) async -> (ticked: Set<String>, problem: String?, unmatched: Set<String>) {
+        guard !doses.isEmpty else { return ([], nil, []) }
+        guard let writer = liveWriter else { return ([], "Unlock Smith first.", []) }
+        guard !hiddenFeatures.contains("doses") else {
+            return ([], "Medications are kept from AI in Chronicles, so doses from Apple Health weren't ticked.", [])
+        }
+        var ticked = Set<String>(), unmatched = Set<String>()
+        let matched = doses.compactMap { dose -> (dose: AppleHealthSync.Dose, tick: AppleHealthSync.DoseTick)? in
+            guard let tick = AppleHealthSync.tick(dose, medications: medications) else { unmatched.insert(dose.medicationName); return nil }
+            return (dose, tick)
+        }
+        guard !matched.isEmpty else { return ([], nil, unmatched) }
+        let saved = await save {
+            for (dose, tick) in matched {
+                if let time = tick.scheduledTime {
+                    _ = try await writer.logDose(medicationID: tick.medicationID, scheduledTime: time, date: tick.day, status: tick.status, takenAt: tick.takenAt)
+                } else {
+                    _ = try await writer.logAsNeededDose(medicationID: tick.medicationID, date: tick.day, now: dose.logged)
+                }
+                ticked.insert(dose.id)
+            }
+        }
+        return (ticked, saved ? nil : lastError, unmatched)
+    }
+}

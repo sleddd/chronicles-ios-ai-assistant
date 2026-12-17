@@ -293,6 +293,32 @@ public enum HealthLibrary {
         .sorted { $0.created > $1.created }
     }
 
+    /// The conditions they've added, newest first, each with its status and since when.
+    public static func conditions(_ all: [LiveEntry], topics: [Int: String]) -> [Listed] {
+        entries(all, topics: topics, kind: .condition).map { entry in
+            let fields = fields(entry)
+            let name = string(fields["conditionName"]).isEmpty ? firstLine(entry) : string(fields["conditionName"])
+            let status = KindForms.conditionStatuses.first { $0.value == string(fields["status"]) }?.label ?? ""
+            let since = string(fields["since"])
+            return Listed(id: entry.id, title: name.isEmpty ? "Untitled" : name,
+                          details: [status, since.isEmpty ? "" : "Since \(since)", string(fields["notes"])].filter { !$0.isEmpty },
+                          created: ExportParser.parseISO(entry.createdAt) ?? .distantPast)
+        }
+        .sorted { $0.created > $1.created }
+    }
+
+    /// The medical changes they've noted (the Changes topic: "Cut out dairy", "Started physio"), newest first.
+    public static func changes(_ all: [LiveEntry], topics: [Int: String]) -> [Listed] {
+        entries(all, topics: topics, kind: .change).map { entry in
+            let fields = fields(entry)
+            let name = string(fields["changeWhat"]).isEmpty ? firstLine(entry) : string(fields["changeWhat"])
+            return Listed(id: entry.id, title: name.isEmpty ? "Untitled" : name,
+                          details: [string(fields["changeDate"]), string(fields["notes"])].filter { !$0.isEmpty },
+                          created: ExportParser.parseISO(entry.createdAt) ?? .distantPast)
+        }
+        .sorted { $0.created > $1.created }
+    }
+
     // MARK: medication history
 
     public struct MedRow: Identifiable, Equatable, Sendable {
