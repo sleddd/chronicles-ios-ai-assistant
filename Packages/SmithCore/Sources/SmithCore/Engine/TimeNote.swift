@@ -1,8 +1,7 @@
 import Foundation
 
 /// The real-world time lines of the turn note, ported from Oread prompt/describeTime.js: what
-/// time it is for the person, and how long since their previous message. Background only; the
-/// guidance forbids using a late hour to suggest they should sleep, eat or stop.
+/// time it is for the person, and how long since their previous message. Facts only.
 public enum TimeNote {
     static let secondsPerMinute = 60.0
     static let secondsPerHour = 60 * secondsPerMinute
@@ -26,7 +25,6 @@ public enum TimeNote {
         if gap >= noticeableGap {
             lines.append(EngineTexts.gapLine.replacingOccurrences(of: "{gap}", with: describeGap(gap)))
         }
-        lines.append(EngineTexts.timeGuidance)
         return lines
             .map { line in EngineTexts.filled(line, companion: companionName, person: person) }
             .joined(separator: "\n")

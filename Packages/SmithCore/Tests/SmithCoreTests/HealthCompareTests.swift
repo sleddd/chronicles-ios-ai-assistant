@@ -150,53 +150,100 @@ import Foundation
 }
 
 @Suite struct AppleHealthSyncTests {
-    @Test func applesFigureWinsUntilTheyChangeIt() {
-        let figures = AppleHealthSync.DayFigures(day: "2026-12-10", sleepHours: 7.3, waterMilliliters: 1900, steps: 8421.4)
-        // Empty check-in: all three filled, and remembered as Apple's
-        let first = AppleHealthSync.checkInChange(current: [:], lastBroughtIn: [:], figures: figures)
-        #expect(first?.set == ["sleepHours": 7.5, "waterGlasses": 8, "steps": 8421])
-        #expect(first?.broughtIn == ["sleepHours": 7.5, "waterGlasses": 8, "steps": 8421])
-        // Apple's figure changes later in the day: still Apple's, so it updates
-        let later = AppleHealthSync.DayFigures(day: "2026-12-10", sleepHours: 7.3, waterMilliliters: 2400, steps: 12000)
-        let second = AppleHealthSync.checkInChange(current: ["sleepHours": 7.5, "waterGlasses": 8, "steps": 8421],
-                                                   lastBroughtIn: first!.broughtIn, figures: later)
-        #expect(second?.set == ["waterGlasses": 10, "steps": 12000])
-        // They set sleep themselves: theirs stands
-        let theirs = AppleHealthSync.checkInChange(current: ["sleepHours": 6, "waterGlasses": 10, "steps": 12000],
-                                                   lastBroughtIn: second!.broughtIn, figures: later)
-        #expect(theirs == nil)
-        // A value they entered before any sync stands too
-        let before = AppleHealthSync.checkInChange(current: ["sleepHours": 9], lastBroughtIn: [:],
-                                                   figures: AppleHealthSync.DayFigures(day: "2026-12-10", sleepHours: 6))
-        #expect(before == nil)
+    func card(_ id: Int, _ day: String, _ fields: [String: JSONValue], widget: String = WellnessDay.checkInWidget,
+              apple: [String: JSONValue]? = nil) -> LiveEntry {
+        var metadata: [String: JSONValue] = ["_widgetType": .string(widget), "_customFields": .object(fields.merging(["date": .string(day)]) { $1 })]
+        if let apple { metadata["_appleHealth"] = .object(apple) }
+        return LiveEntry(id: id, content: "", metadata: .object(metadata), createdAt: "", updatedAt: "")
     }
 
-    @Test func extraCheckInsSmithMadeAreMergedIntoOne() {
-        func checkIn(_ id: Int, _ day: String, _ fields: [String: JSONValue], apple: [String: JSONValue]? = nil) -> LiveEntry {
-            var metadata: [String: JSONValue] = ["_widgetType": "wellness-checkin", "_customFields": .object(fields.merging(["date": .string(day)]) { $1 })]
-            if let apple { metadata["_appleHealth"] = .object(apple) }
-            return LiveEntry(id: id, content: "", metadata: .object(metadata), createdAt: "", updatedAt: "")
-        }
+    @Test func applesFiguresGoInADayRecordOfTheirOwn() {
+        let figures = AppleHealthSync.DayFigures(day: "2026-12-10", sleepHours: 7.3, waterMilliliters: 1900, steps: 8421.4,
+                                                 metrics: ["Resting heart rate": "58 bpm"],
+                                                 profile: ["Age": "41", "Uses a wheelchair": "no"], medications: ["Sertraline"])
+        let fields = AppleHealthSync.dayRecordFields(figures)
+        #expect(fields?["date"] == "2026-12-10")
+        #expect(fields?["sleepHours"] == 7.5 && fields?["waterGlasses"] == 8 && fields?["steps"] == 8421)
+        #expect(fields?["appleHealth"] == ["Resting heart rate": "58 bpm"])
+        // Age, sex, blood and skin type are never kept
+        #expect(fields?["appleHealthProfile"] == ["Uses a wheelchair": "no"])
+        #expect(fields?["appleHealthMedications"] == ["Sertraline"])
+        #expect(AppleHealthSync.dayRecordFields(AppleHealthSync.DayFigures(day: "2026-12-10")) == nil)
+        let text = AppleHealthSync.dayRecordText(fields!)
+        #expect(text.hasPrefix("Apple Health, 2026-12-10") && text.contains("Steps 8421") && text.contains("Resting heart rate 58 bpm"))
+    }
+
+    @Test func oneDayRecordADay() {
+        let records = [card(5, "2026-12-10", [:], widget: WellnessDay.appleHealthWidget), card(9, "2026-12-10", [:], widget: WellnessDay.appleHealthWidget),
+                       card(7, "2026-12-11", [:], widget: WellnessDay.appleHealthWidget), card(8, "2026-12-10", [:])]
+        #expect(AppleHealthSync.extraDayRecords(records) == [9])
+    }
+
+    @Test func theirCardComesFirstAndAppleFillsIn() {
         let entries = [
-            checkIn(10, "2026-12-10", ["moodScore": 4, "sleepHours": 0, "waterGlasses": 2]),
-            checkIn(11, "2026-12-10", ["sleepHours": 7.5, "steps": 8000, "waterGlasses": 9], apple: ["sleepHours": 7.5, "steps": 8000, "waterGlasses": 9]),
-            checkIn(12, "2026-12-10", ["sleepHours": 7.5, "steps": 9500], apple: ["sleepHours": 7.5, "steps": 9500]),
-            // Smith's two for a day with none of theirs: the oldest kept
-            checkIn(20, "2026-12-09", ["steps": 4000], apple: ["steps": 4000]),
-            checkIn(21, "2026-12-09", ["steps": 5000, "sleepHours": 6], apple: ["steps": 5000, "sleepHours": 6]),
-            // Their own two: left alone
-            checkIn(30, "2026-12-08", ["moodScore": 3]),
-            checkIn(31, "2026-12-08", ["moodScore": 5]),
+            card(10, "2026-12-10", ["moodScore": 4, "sleepHours": 6]),
+            card(40, "2026-12-10", ["sleepHours": 7.5, "waterGlasses": 9, "steps": 8000, "appleHealth": ["Heart rate": "70 bpm"]],
+                 widget: WellnessDay.appleHealthWidget),
+            card(41, "2026-12-09", ["sleepHours": 8], widget: WellnessDay.appleHealthWidget),
         ]
-        let merges = AppleHealthSync.duplicateCheckIns(entries)
-        #expect(merges.count == 2)
-        let tenth = merges.first { $0.keep == 10 }
-        #expect(tenth?.remove == [11, 12])
-        // Their water stays (it isn't empty); sleep and the newest steps come over, marked as Apple's
-        #expect(tenth?.set == ["sleepHours": 7.5, "steps": 9500])
-        #expect(tenth?.broughtIn == ["sleepHours": 7.5, "steps": 9500])
-        let ninth = merges.first { $0.keep == 20 }
-        #expect(ninth?.remove == [21] && ninth?.set == ["sleepHours": 6])
+        let days = WellnessDay.read(entries)
+        #expect(days.map(\.date) == ["2026-12-10", "2026-12-09"])
+        // Their sleep stands; Apple's water, steps and heart rate fill in
+        #expect(days[0].sleepHours == 6 && days[0].mood == 4 && days[0].water == 9 && days[0].steps == 8000)
+        #expect(days[0].appleHealth == ["Heart rate": "70 bpm"] && days[0].entryID == "10" && !days[0].fromAppleHealth)
+        // A day with only Apple's record
+        #expect(days[1].sleepHours == 8 && days[1].fromAppleHealth)
+    }
+
+    @Test func cardsAnEarlierSyncWroteOnAreGivenBack() {
+        let entries = [
+            // Their card, and two the sync made for the same day (one where Sam set the mood)
+            card(10, "2026-12-10", ["moodScore": 4, "waterGlasses": 2]),
+            card(11, "2026-12-10", ["sleepHours": 7.5, "steps": 8000, "waterGlasses": 9], apple: ["sleepHours": 7.5, "steps": 8000, "waterGlasses": 9]),
+            card(12, "2026-12-10", ["sleepHours": 7.5, "stress": 2], apple: ["sleepHours": 7.5]),
+            // Only the sync's: removed (the figures are in Apple Health's record now)
+            card(20, "2026-12-09", ["steps": 4000, "waterGoal": 8], apple: ["steps": 4000]),
+            card(21, "2026-12-09", ["steps": 5000, "sleepHours": 6], apple: ["steps": 5000, "sleepHours": 6]),
+            // Their card the sync wrote on: Apple's sleep and steps taken off, their water (changed) kept
+            card(30, "2026-12-08", ["moodScore": 3, "sleepHours": 7, "waterGlasses": 5, "appleHealth": ["Heart rate": "70 bpm"], "steps": 3000],
+                 apple: ["sleepHours": 7, "waterGlasses": 4, "steps": 3000]),
+            // Their own two, never touched: left alone
+            card(40, "2026-12-07", ["moodScore": 3]),
+            card(41, "2026-12-07", ["moodScore": 5]),
+        ]
+        let (repairs, remove) = AppleHealthSync.cardRepairs(entries)
+        #expect(remove == [11, 12, 20, 21])
+        // The stress set on a duplicate comes over to their card
+        #expect(repairs.first { $0.id == 10 } == AppleHealthSync.CardRepair(id: 10, set: ["stress": 2], clear: []))
+        #expect(repairs.first { $0.id == 30 } == AppleHealthSync.CardRepair(id: 30, set: ["sleepHours": 0], clear: ["appleHealth", "steps"]))
+        #expect(repairs.count == 2)
+        // Once given back, nothing more to do
+        #expect(AppleHealthSync.cardRepairs([card(10, "2026-12-10", ["moodScore": 4])]).repairs.isEmpty)
+    }
+
+    @Test func emptyCardsAreRemovedButTodaysLastOneStays() {
+        let empty: [String: JSONValue] = ["waterGlasses": 0, "waterGoal": 8, "moodScore": 0, "sleepHours": 0, "sleepQuality": 0,
+                                          "periodToday": false, "flowIntensity": ""]
+        let entries = [
+            // Earlier days: every empty card goes, a card with an answer stays
+            card(1, "2026-12-10", empty), card(2, "2026-12-10", empty), card(3, "2026-12-10", empty.merging(["moodScore": 4]) { $1 }),
+            card(4, "2026-12-11", empty),
+            // Today, all empty: the oldest stays (the one they may be starting)
+            card(5, "2026-12-18", empty), card(6, "2026-12-18", empty), card(7, "2026-12-18", empty),
+        ]
+        #expect(AppleHealthSync.emptyCards(entries, today: "2026-12-18") == [1, 2, 4, 6, 7])
+        // Today with an answered card: every empty one goes
+        let answeredToday = entries + [card(8, "2026-12-18", ["sleepHours": 7])]
+        #expect(AppleHealthSync.emptyCards(answeredToday, today: "2026-12-18") == [1, 2, 4, 5, 6, 7])
+        // A card with a note is never empty
+        let noted = LiveEntry(id: 9, content: "<p>Slept badly</p>", metadata: ["_widgetType": "wellness-checkin", "_customFields": ["date": "2026-12-09"]],
+                              createdAt: "", updatedAt: "")
+        #expect(AppleHealthSync.emptyCards([noted], today: "2026-12-18").isEmpty)
+    }
+
+    @Test func noWellnessCardIsEverMade() {
+        let error = ChroniclesWriter.NoWellnessCard(day: "2026-12-18")
+        #expect(error.errorDescription?.contains("Smith never makes one") == true)
     }
 
     @Test func sleepOverlapsCountOnceAndBelongToTheMorning() {
@@ -248,16 +295,9 @@ import Foundation
 
 @Suite struct WithheldDetailsTests {
     @Test func ageSexBloodAndSkinTypeNeverReachSam() {
-        // An older sync saved them on a check-in: they're never read back…
+        // An older sync saved them on a check-in: they're never read back
         let fields: [String: JSONValue] = ["appleHealthProfile": ["Age": "41", "Biological sex": "female", "Blood type": "O+", "Skin type (Fitzpatrick)": "3", "Uses a wheelchair": "no"]]
         #expect(AppleHealthMetrics.profile(.object(fields)) == ["Uses a wheelchair": "no"])
-        // …and the next sync takes them off
-        let change = AppleHealthSync.checkInChange(current: fields, lastBroughtIn: [:],
-                                                   figures: AppleHealthSync.DayFigures(day: "2026-12-17", profile: ["Uses a wheelchair": "no"]))
-        #expect(change?.set["appleHealthProfile"] == ["Uses a wheelchair": "no"])
-        let nothingLeft = AppleHealthSync.checkInChange(current: ["appleHealthProfile": ["Age": "41"]], lastBroughtIn: [:],
-                                                        figures: AppleHealthSync.DayFigures(day: "2026-12-17"))
-        #expect(nothingLeft?.set["appleHealthProfile"] == [:])
     }
 }
 

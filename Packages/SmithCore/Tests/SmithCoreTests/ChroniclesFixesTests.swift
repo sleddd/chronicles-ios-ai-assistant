@@ -215,7 +215,17 @@ import Testing
         let meal = fields(server, try #require(server.created.last))
         #expect(meal["consumedDate"]?.string == "2026-11-24")
         #expect(try await run(tools, "log_meal", ["description": "cake", "day": "2026-11-26", "explicit": true]).contains("hasn't come yet"))
-        #expect(try await run(tools, "update_wellness", ["sleep_hours": 6.5]).contains("slept 6.5h"))
+        // No card today: nothing is made (Smith never makes a wellness card), and Sam is told so
+        let createdBefore = server.created.count
+        #expect(try await run(tools, "update_wellness", ["sleep_hours": 6.5]).contains("no wellness card for today"))
+        #expect(server.created.count == createdBefore)
+        // A card they started: it is filled in
+        let today = Day.key(for: now, in: timeZone)
+        try server.put(entry: 700, content: "", metadata: ["_widgetType": "wellness-checkin", "_customFields": ["date": .string(today), "sleepHours": 0]])
+        // (Found the way the app finds it: the day's card among the entries)
+        let withCard = try await actions(server) { context in context.wellnessEntryID = { day in day == today ? 700 : nil } }
+        #expect(try await run(withCard, "update_wellness", ["sleep_hours": 6.5]).contains("slept 6.5h"))
+        #expect(fields(server, 700)["sleepHours"]?.double == 6.5)
     }
 
     @Test func casualFoodTalkNeverChangesMediaOrEatingRating() async throws {

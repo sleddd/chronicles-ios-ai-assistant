@@ -59,15 +59,31 @@ public struct PersonMood: Codable, Sendable, Equatable {
 
     /// Their mood after one more message: this message's reading blended into what came before
     /// (the first message sets it).
-    public static func after(_ reading: EmotionReading, previous: PersonMood?, tuning: EngineTuning) -> PersonMood {
-        let emotional = tuning.discountingNeutral(reading)
+    /// One message's feelings split into what is pleasant and what is hard, each with its weight
+    /// (0…1) and the energy of the pleasant part: mixed feelings ("hope, and sadness") don't cancel.
+    static func mixedIn(_ reading: EmotionReading, tuning: EngineTuning) -> (pleasant: Double, hard: Double, pleasantEnergy: Double) {
+        var pleasant = 0.0, hard = 0.0, pleasantEnergy = 0.0
+        for (emotion, score) in tuning.discountingNeutral(reading) {
+            let pleasantness = Self.pleasantness[emotion] ?? 0
+            if pleasantness > 0 { pleasant += score * pleasantness; pleasantEnergy += score * (energy[emotion] ?? 0) }
+            if pleasantness < 0 { hard -= score * pleasantness }
+        }
+        return (min(1, pleasant), min(1, hard), clampedBetween(pleasantEnergy, -1, 1))
+    }
+
+    /// One message's pleasantness and energy (−1…1 each), from its reading.
+    static func feltIn(_ reading: EmotionReading, tuning: EngineTuning) -> (pleasure: Double, energy: Double) {
         var messagePleasure = 0.0, messageEnergy = 0.0
-        for (emotion, score) in emotional {
+        for (emotion, score) in tuning.discountingNeutral(reading) {
             messagePleasure += score * (pleasantness[emotion] ?? 0)
             messageEnergy += score * (energy[emotion] ?? 0)
         }
-        messagePleasure = clampedBetween(messagePleasure, -1, 1)
-        messageEnergy = clampedBetween(messageEnergy, -1, 1)
+        return (clampedBetween(messagePleasure, -1, 1), clampedBetween(messageEnergy, -1, 1))
+    }
+
+    public static func after(_ reading: EmotionReading, previous: PersonMood?, tuning: EngineTuning) -> PersonMood {
+        let emotional = tuning.discountingNeutral(reading)
+        let (messagePleasure, messageEnergy) = feltIn(reading, tuning: tuning)
         let strongest = emotional.filter { entry in entry.value >= namedFeelingMinimum && feelingWords[entry.key] != nil }
             .max { first, second in first.value < second.value }?.key
         guard let previous else {
@@ -98,12 +114,4 @@ public struct PersonMood: Codable, Sendable, Equatable {
         arousal >= Self.highEnergy ? EngineTexts.personEnergyHigh : arousal <= Self.lowEnergy ? EngineTexts.personEnergyLow : EngineTexts.personEnergySteady
     }
 
-    /// Its line in the guidance for the reply, with the names filled in.
-    public func guidanceLine(companionName: String, personName: String?) -> String {
-        let lines = EngineTexts.personMoodGuidanceLine
-            .replacingOccurrences(of: "{feeling}", with: feelingWord)
-            .replacingOccurrences(of: "{mood}", with: moodWord)
-            .replacingOccurrences(of: "{energy}", with: energyWord)
-        return EngineTexts.filled(lines, companion: companionName, person: EngineTexts.personName(personName))
-    }
 }

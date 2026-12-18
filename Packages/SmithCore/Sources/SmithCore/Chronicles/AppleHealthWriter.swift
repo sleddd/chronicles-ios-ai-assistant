@@ -4,44 +4,33 @@ import Foundation
 extension ChroniclesWriter {
     private struct NothingToChange: Error {}
 
-    /// A day's sleep, water and steps put into its wellness check-in (made the way Chronicles makes
-    /// one when there isn't one). Read fresh first, so a value they changed a moment ago stands.
-    /// True when anything was written.
-    public func bringInAppleHealth(_ figures: AppleHealthSync.DayFigures, checkInID: Int?, topicID: Int?) async throws -> Bool {
-        if let checkInID {
+    /// A day's Apple Health record: made, or brought up to date when its figures changed (read fresh
+    /// first). Never the wellness card. Returns its id.
+    public func saveAppleHealthDay(_ fields: [String: JSONValue], recordID: Int?, topicID: Int?) async throws -> Int {
+        let text = ChroniclesShapes.html(AppleHealthSync.dayRecordText(fields))
+        if let recordID {
             do {
-                _ = try await updateEntry(id: checkInID) { _, metadataFields in
-                    let customFields = metadataFields["_customFields"]?.object ?? [:]
-                    guard let change = AppleHealthSync.checkInChange(current: customFields, lastBroughtIn: metadataFields["_appleHealth"]?.object ?? [:],
-                                                                     figures: figures) else { throw NothingToChange() }
-                    metadataFields["_customFields"] = .object(customFields.merging(change.set) { _, new in new })
-                    metadataFields["_appleHealth"] = .object(change.broughtIn)
+                _ = try await updateEntry(id: recordID) { content, metadataFields in
+                    guard metadataFields["_customFields"]?.object != fields || content != text else { throw NothingToChange() }
+                    metadataFields["_customFields"] = .object(fields)
+                    content = text
                 }
-                return true
-            } catch is NothingToChange {
-                return false
-            }
+            } catch is NothingToChange {}
+            return recordID
         }
-        guard let change = AppleHealthSync.checkInChange(current: [:], lastBroughtIn: [:], figures: figures), !change.set.isEmpty else { return false }
-        var customFields: [String: JSONValue] = ["date": .string(figures.day), "waterGlasses": 0, "waterGoal": 8, "moodScore": 0,
-                                                 "sleepHours": 0, "sleepQuality": 0, "periodToday": false, "flowIntensity": ""]
-        customFields.merge(change.set) { _, new in new }
-        var metadataFields: [String: JSONValue] = ["_widgetType": "wellness-checkin", "_customFields": .object(customFields),
-                                                   "_appleHealth": .object(change.broughtIn)]
+        var metadataFields: [String: JSONValue] = ["_widgetType": .string(WellnessDay.appleHealthWidget), "_customFields": .object(fields)]
         if let topicID { metadataFields["_taxonomyId"] = .number(Double(topicID)) }
-        _ = try await createEntry(content: "", metadata: .object(metadataFields))
-        return true
+        return try await createEntry(content: text, metadata: .object(metadataFields))
     }
 
-    /// One check-in a day again: the fields brought over to the one kept, then Smith's extra ones removed.
-    public func mergeCheckIns(_ merge: AppleHealthSync.CheckInMerge) async throws {
-        if !merge.set.isEmpty || !merge.broughtIn.isEmpty {
-            _ = try await updateEntry(id: merge.keep) { _, metadataFields in
-                let customFields = metadataFields["_customFields"]?.object ?? [:]
-                metadataFields["_customFields"] = .object(customFields.merging(merge.set) { current, new in AppleHealthSync.isEmpty(current) ? new : current })
-                if !merge.broughtIn.isEmpty { metadataFields["_appleHealth"] = .object(merge.broughtIn) }
-            }
+    /// A wellness card an earlier sync wrote on, put back as theirs (`AppleHealthSync.cardRepairs`).
+    public func repairCheckIn(_ repair: AppleHealthSync.CardRepair) async throws {
+        _ = try await updateEntry(id: repair.id) { _, metadataFields in
+            var customFields = metadataFields["_customFields"]?.object ?? [:]
+            for field in repair.clear { customFields[field] = nil }
+            for (field, value) in repair.set { customFields[field] = value }
+            metadataFields["_customFields"] = .object(customFields)
+            metadataFields["_appleHealth"] = nil
         }
-        for id in merge.remove { _ = try await deleteEntry(id: id) }
     }
 }

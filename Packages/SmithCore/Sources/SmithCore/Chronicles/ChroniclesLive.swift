@@ -708,7 +708,7 @@ public actor ChroniclesLiveSync {
 
         func isJournal(_ entry: LiveEntry) -> Bool {
             let widget = entry.metadata["_widgetType"]?.string
-            if widget == "saved-chat" || widget == "wellness-checkin" { return false }
+            if widget == "saved-chat" || widget == WellnessDay.checkInWidget || widget == WellnessDay.appleHealthWidget { return false }
             let topicID = ExportParser.topicNumber(entry.metadata)
             return ExportParser.kind(of: topicID.flatMap { topicNames[$0] }) == nil
         }
@@ -957,10 +957,10 @@ public actor ChroniclesLiveSync {
         return find(await heldAndChangedSince())
     }
 
-    /// Every wellness check-in, read fresh: those held and any made or changed since the last refresh
-    /// (so one just written is found even before the next refresh).
-    public func freshCheckIns() async -> [LiveEntry] {
-        await heldAndChangedSince().filter { $0.metadata["_widgetType"]?.string == "wellness-checkin" }
+    /// Every entry of these widgets (wellness cards, Apple Health's day records), read fresh: those held
+    /// and any made or changed since the last refresh (so one just written is found before the next refresh).
+    public func freshEntries(widgets: Set<String>) async -> [LiveEntry] {
+        await heldAndChangedSince().filter { entry in entry.metadata["_widgetType"]?.string.map(widgets.contains) == true }
     }
 
     /// Every entry held (all of them shared with AI), journal and topic entries alike.
@@ -971,20 +971,28 @@ public actor ChroniclesLiveSync {
     /// The entry as it is held (from the last refresh; writes read their own fresh copy).
     func entry(_ id: Int) -> LiveEntry? { entries[id] }
 
-    /// Their journal, searched here on the device: the entries held (everything Chronicles
-    /// lets the AI app see), newest first, less any in a "never mention" topic (Smith's old
-    /// setting; Chronicles' own "Don't share with AI" list has taken its place). Returns the
-    /// hits within the query's limit, and how many matched in all. Each entry's day is its
+    /// Their journal and every topic, searched here on the device: the entries held (everything
+    /// Chronicles lets the AI app see), newest first, less any in a "never mention" topic (Smith's old
+    /// setting; Chronicles' own "Don't share with AI" list has taken its place). Topics with forms of
+    /// their own (Allergy, Medication, Symptom…) are searched by their fields as well as their text.
+    /// Saved chats, wellness cards and Apple Health's day records are left out (health_data has those).
+    /// Returns the hits within the query's limit, and how many matched in all. Each entry's day is its
     /// local day in `timeZone`.
     public func searchJournal(_ query: JournalQuery, neverMention: Set<String> = [], timeZone: TimeZone = .current) -> (hits: [JournalHit], total: Int) {
         var matched: [(created: String, hit: JournalHit)] = []
-        for entry in journalEntries.values {
+        let leftOut: Set<String> = ["saved-chat", WellnessDay.checkInWidget, WellnessDay.appleHealthWidget]
+        let searched = Array(journalEntries.values) + entries.values.filter { entry in
+            journalEntries[entry.id] == nil && entry.metadata["_widgetType"]?.string.map(leftOut.contains) != true
+        }
+        for entry in searched {
             let topicID = ExportParser.topicNumber(entry.metadata)
             if let entryTopicID = topicID, neverMention.contains(String(entryTopicID)) { continue }
             let topic = topicID.flatMap { topicNames[$0] } ?? "Journal"
             let tags = EntryTags.of(entry.metadata["_customFields"])
-            let text = ExportParser.plainText(fromHTML: entry.content)
-            if text == "[Decryption failed]" { continue }
+            let written = ExportParser.plainText(fromHTML: entry.content)
+            let fieldLines = ExportParser.kind(of: topic) == nil ? [] : JournalSearch.fieldLines(entry.metadata["_customFields"])
+            let text = ([written] + fieldLines).filter { !$0.isEmpty }.joined(separator: "\n")
+            if written == "[Decryption failed]" { continue }
             let day = Day.localDay(fromISO: entry.createdAt, in: timeZone) ?? ""
             guard JournalSearch.matches(query, day: day, topic: topic, tags: tags, text: text) else { continue }
             matched.append((entry.createdAt, JournalHit(id: entry.id, day: day, topic: topic, tags: tags, text: text)))

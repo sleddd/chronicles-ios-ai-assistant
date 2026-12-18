@@ -104,7 +104,8 @@ struct FixedEmotionReader: EmotionReader {
 
     @Test func theImpulseFollowsTheAppraisalWeights() {
         let impulse = tuning.moodImpulse(appraisal(goalImpact: -0.5, control: 0.5, threat: 1))
-        #expect(impulse == Mood(pleasure: -0.5, arousal: 0.8, dominance: 0.5))
+        // (Half again as much pleasure per unit of goal impact as Oread: the owner wants Sam's mood to show)
+        #expect(impulse == Mood(pleasure: -0.75, arousal: 0.8, dominance: 0.5))
     }
 
     @Test func labileCompanionsFeelEventsHarderAndSettleSlower() {

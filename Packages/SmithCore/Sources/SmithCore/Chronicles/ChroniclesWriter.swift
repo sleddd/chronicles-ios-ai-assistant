@@ -155,31 +155,40 @@ public struct ChroniclesWriter: Sendable {
 
     // MARK: wellness
 
-    /// Today's wellness check-in (Chronicles' wellness card): the fields given are
-    /// set, `addWater` glasses added; everything else on the card is left as it is.
-    /// Creates the day's check-in the way Chronicles does when there isn't one.
+    /// A day's wellness check-in (Chronicles' wellness card): the fields given are set, `addWater`
+    /// glasses added; everything else on the card is left as it is. Smith never makes a wellness
+    /// card (the owner, 18 December 2026: "DO NOT CREATE WELLNESS CARDS PERIOD"): with no card for
+    /// the day it changes nothing and throws `NoWellnessCard`. They start the card in Chronicles.
     public func saveWellness(entryID: Int?, day: String, set: [String: JSONValue], addWater: Int, topicID: Int?) async throws -> UndoAction {
+        guard let id = entryID else { throw NoWellnessCard(day: day) }
         func water(_ current: Int) -> JSONValue { .number(Double(max(0, min(20, current + addWater)))) }
-        if let id = entryID {
-            let previousEntry = try await updateEntry(id: id) { _, metadataFields in
-                var customFields = metadataFields["_customFields"]?.object ?? [:]
-                for (fieldKey, fieldValue) in set { customFields[fieldKey] = fieldValue }
-                if addWater != 0 { customFields["waterGlasses"] = water(customFields["waterGlasses"]?.int ?? 0) }
-                metadataFields["_customFields"] = .object(customFields)
-            }
-            let before = previousEntry.metadata["_customFields"]?.object ?? [:]
-            var touched = Set(set.keys)
-            if addWater != 0 { touched.insert("waterGlasses") }
-            return .restoreFields(id: id, fields: Dictionary(uniqueKeysWithValues: touched.map { ($0, before[$0]) }))
+        let previousEntry = try await updateEntry(id: id) { _, metadataFields in
+            var customFields = metadataFields["_customFields"]?.object ?? [:]
+            for (fieldKey, fieldValue) in set { customFields[fieldKey] = fieldValue }
+            if addWater != 0 { customFields["waterGlasses"] = water(customFields["waterGlasses"]?.int ?? 0) }
+            metadataFields["_customFields"] = .object(customFields)
         }
-        var customFields: [String: JSONValue] = ["date": .string(day), "waterGlasses": 0, "waterGoal": 8, "moodScore": 0,
-                                       "sleepHours": 0, "sleepQuality": 0, "periodToday": false, "flowIntensity": ""]
-        for (fieldKey, fieldValue) in set { customFields[fieldKey] = fieldValue }
-        if addWater != 0 { customFields["waterGlasses"] = water(0) }
-        var metadataFields: [String: JSONValue] = ["_widgetType": "wellness-checkin", "_customFields": .object(customFields)]
-        if let topicID { metadataFields["_taxonomyId"] = .number(Double(topicID)) }
-        let id = try await createEntry(content: "", metadata: .object(metadataFields))
-        return .deleteEntry(id: id)
+        let before = previousEntry.metadata["_customFields"]?.object ?? [:]
+        var touched = Set(set.keys)
+        if addWater != 0 { touched.insert("waterGlasses") }
+        return .restoreFields(id: id, fields: Dictionary(uniqueKeysWithValues: touched.map { ($0, before[$0]) }))
+    }
+
+    /// A saved chat brought up to date: its text replaced, still a saved chat.
+    public func updateSavedChat(id: Int, content: String) async throws {
+        _ = try await updateEntry(id: id) { entryContent, metadataFields in
+            entryContent = content
+            metadataFields["_widgetType"] = "saved-chat"
+        }
+    }
+
+    /// There is no wellness card for the day, and Smith never makes one.
+    public struct NoWellnessCard: LocalizedError, Equatable {
+        public let day: String
+        public init(day: String) { self.day = day }
+        public var errorDescription: String? {
+            "There's no wellness card for \(Day.short(day)) yet, and Smith never makes one. Start it in Chronicles, then it can be filled in here."
+        }
     }
 
     // MARK: Smith's records

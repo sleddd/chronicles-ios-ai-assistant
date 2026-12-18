@@ -30,10 +30,20 @@ public enum SmithTopics {
         name?.trimmingCharacters(in: .whitespaces).lowercased() == legacyLetters.lowercased()
     }
 
-    /// The icon Smith gives a topic of its own when it makes it (Chronicles' icon names): a brain
-    /// for AI Memory; none for the rest.
+    /// The topic every closed chat is saved to: Chronicles' own, the one its "/save chat" uses.
+    public static let savedChats = "Saved Chats"
+    /// Where Apple Health's figures for each day are kept (never on the wellness card).
+    public static let appleHealth = "Apple Health"
+
+    /// The icon Smith gives a topic when it makes it (Chronicles' icon names): a brain for AI
+    /// Memory, Chronicles' own for Saved Chats, a heart for Apple Health; none for the rest.
     public static func icon(for name: String) -> String? {
-        which(name) == aiMemory ? "brain" : nil
+        if which(name) == aiMemory { return "brain" }
+        switch name.trimmingCharacters(in: .whitespaces).lowercased() {
+        case savedChats.lowercased(): return "comments"
+        case appleHealth.lowercased(): return "heart-pulse"
+        default: return nil
+        }
     }
 
     /// Every topic name Smith treats as its own: AI Memory, then the old ones.

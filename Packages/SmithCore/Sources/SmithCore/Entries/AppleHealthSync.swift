@@ -4,11 +4,11 @@ import Foundation
 /// app reads HealthKit (iPhone and iPad only) and hands the figures here; what comes back is
 /// written to Chronicles. Apple Health is only read, never written.
 ///
-/// - Sleep and water go into the day's wellness check-in. Apple's figure wins at first: it fills
-///   the day and keeps it up to date, until they change that value themselves (in Chronicles or
-///   Smith). From then their own figure stands. What was last brought in is kept on the check-in
-///   (`_appleHealth`), so every device agrees on whether a value is still Apple's.
-/// - Steps go into the check-in too (a field Chronicles' check-in doesn't have yet).
+/// - Each day's figures (sleep, water, steps and every other type they share, their details and
+///   Apple Health's medication list) go into a day record of Apple Health's own
+///   (`WellnessDay.appleHealthWidget`, in the Apple Health topic), one a day. The wellness card is
+///   never touched: only they and Sam, in a conversation, change it. Wherever a day is read, the
+///   card's own figures stand and Apple's fill in what the card doesn't have.
 /// - Workouts become Exercise entries, each once (tagged `_appleHealthID`).
 /// - Doses taken or skipped in Apple Health tick the matching medication in Chronicles.
 public enum AppleHealthSync {
@@ -22,7 +22,7 @@ public enum AppleHealthSync {
         public var steps: Double?
         /// Every other figure for the day, by label, with its unit ("Resting heart rate": "58 bpm").
         public var metrics: [String: String]
-        /// Their details (age, sex, blood type…) and Apple Health's medication list: put on today's check-in.
+        /// Their details (age, sex, blood type…) and Apple Health's medication list: put on today's record.
         public var profile: [String: String]
         public var medications: [String]
         public init(day: String, sleepHours: Double? = nil, waterMilliliters: Double? = nil, steps: Double? = nil,
@@ -38,7 +38,7 @@ public enum AppleHealthSync {
     public static let maxSleepHours = 12.0
     public static let maxGlasses = 20.0
 
-    /// The check-in's figures for Apple's: sleep to the half hour, water in whole glasses, steps whole.
+    /// Apple's figures in the check-in's terms: sleep to the half hour, water in whole glasses, steps whole.
     public static func checkInValues(_ figures: DayFigures) -> [String: Double] {
         var values: [String: Double] = [:]
         if let sleep = figures.sleepHours, sleep > 0 { values["sleepHours"] = min(maxSleepHours, (sleep * 2).rounded() / 2) }
@@ -47,47 +47,54 @@ public enum AppleHealthSync {
         return values.filter { $0.value > 0 }
     }
 
-    /// The fields to set on a day's check-in (its current `_customFields` and `_appleHealth` given),
-    /// and the new `_appleHealth` record; nil when nothing changes. A field takes Apple's figure when
-    /// it is empty or still holds what Apple last brought in; a value they set themselves stays.
-    public static func checkInChange(current fields: [String: JSONValue], lastBroughtIn: [String: JSONValue],
-                                     figures: DayFigures) -> (set: [String: JSONValue], broughtIn: [String: JSONValue])? {
-        var set: [String: JSONValue] = [:], broughtIn = lastBroughtIn
-        for (field, appleValue) in checkInValues(figures) {
-            let currentValue = HealthLibrary.number(fields[field]) ?? 0
-            let lastValue = HealthLibrary.number(lastBroughtIn[field])
-            let stillApples = currentValue == 0 || (lastValue != nil && currentValue == lastValue)
-            guard stillApples else { continue }
-            if currentValue != appleValue { set[field] = .number(appleValue) }
-            if lastValue != appleValue { broughtIn[field] = .number(appleValue) }
-        }
-        // Everything else Apple Health has for the day is Apple's alone: always its latest
-        if !figures.metrics.isEmpty, AppleHealthMetrics.values(.object(fields)) != figures.metrics {
-            set[AppleHealthMetrics.field] = .object(figures.metrics.mapValues { .string($0) })
-        }
-        // Their details: kept up to date, and anything no longer read (age, sex, blood type) taken off
-        let keptProfile = AppleHealthMetrics.profile(.object(fields))
-        let savedKeys = Set((fields[AppleHealthMetrics.profileField]?.object ?? [:]).keys)
-        if (keptProfile != figures.profile && !figures.profile.isEmpty) || !savedKeys.isDisjoint(with: AppleHealthMetrics.withheld) {
-            set[AppleHealthMetrics.profileField] = .object(figures.profile.mapValues { .string($0) })
-        }
-        if !figures.medications.isEmpty, AppleHealthMetrics.medications(.object(fields)) != figures.medications {
-            set[AppleHealthMetrics.medicationsField] = .array(figures.medications.map { .string($0) })
-        }
-        guard !set.isEmpty || broughtIn != lastBroughtIn else { return nil }
-        return (set, broughtIn)
+    // MARK: the day record
+
+    /// The day record's fields (shaped like a check-in's, so it reads the same way); nil when Apple
+    /// Health has nothing for the day.
+    public static func dayRecordFields(_ figures: DayFigures) -> [String: JSONValue]? {
+        var fields: [String: JSONValue] = checkInValues(figures).mapValues { .number($0) }
+        if !figures.metrics.isEmpty { fields[AppleHealthMetrics.field] = .object(figures.metrics.mapValues { .string($0) }) }
+        let profile = figures.profile.filter { !AppleHealthMetrics.withheld.contains($0.key) }
+        if !profile.isEmpty { fields[AppleHealthMetrics.profileField] = .object(profile.mapValues { .string($0) }) }
+        if !figures.medications.isEmpty { fields[AppleHealthMetrics.medicationsField] = .array(figures.medications.map { .string($0) }) }
+        guard !fields.isEmpty else { return nil }
+        fields["date"] = .string(figures.day)
+        return fields
     }
 
-    // MARK: one check-in a day
+    /// The day record's text, as it reads in Chronicles: the day, then each figure on a line.
+    public static func dayRecordText(_ fields: [String: JSONValue]) -> String {
+        guard let day = WellnessDay(entryID: "", fields: .object(fields)) else { return "Apple Health" }
+        var lines = ["Apple Health, \(day.date)"]
+        if day.sleepHours > 0 { lines.append("Sleep \(day.sleepHours.formatted()) h") }
+        if day.water > 0 { lines.append("Water \(day.water) glass\(day.water == 1 ? "" : "es")") }
+        if day.steps > 0 { lines.append("Steps \(Int(day.steps.rounded()))") }
+        lines += AppleHealthMetrics.phrases(day.appleHealth)
+        if !day.appleHealthMedications.isEmpty { lines.append("Medications in Apple Health: " + day.appleHealthMedications.joined(separator: ", ")) }
+        return lines.joined(separator: "\n")
+    }
 
-    /// Days with more than one check-in where Smith made the extra ones (marked `_appleHealth`):
-    /// which to keep, the fields to bring over to it from the others (where it has nothing), and
-    /// which to remove. Their own duplicates (none of them Smith's) are left alone.
-    public struct CheckInMerge: Equatable, Sendable {
-        public let keep: Int
+    /// The day records to remove: one a day is kept (the oldest), so a day never has two.
+    public static func extraDayRecords(_ records: [LiveEntry]) -> [Int] {
+        let byDay = Dictionary(grouping: records.filter { $0.metadata["_widgetType"]?.string == WellnessDay.appleHealthWidget }) {
+            $0.metadata["_customFields"]?["date"]?.string ?? ""
+        }
+        return byDay.values.flatMap { sameDay in sameDay.sorted { $0.id < $1.id }.dropFirst().map(\.id) }.sorted()
+    }
+
+    // MARK: the wellness card, given back
+
+    /// Fields only Apple Health ever put on a wellness card (Chronicles' card has none of them).
+    static let appleOnlyFields: Set<String> = ["steps", AppleHealthMetrics.field, AppleHealthMetrics.profileField, AppleHealthMetrics.medicationsField]
+
+    /// A wellness card an earlier sync wrote on (it carries `_appleHealth`), put back as theirs:
+    /// Apple's figures taken off, their own answers kept (and any from a duplicate brought over).
+    public struct CardRepair: Equatable, Sendable {
+        public let id: Int
+        /// Their own answers brought over from a duplicate, and Apple's sleep or water taken back to 0.
         public let set: [String: JSONValue]
-        public let broughtIn: [String: JSONValue]
-        public let remove: [Int]
+        /// Fields that were Apple Health's alone, taken off.
+        public let clear: [String]
     }
 
     static func isEmpty(_ value: JSONValue?) -> Bool {
@@ -101,32 +108,77 @@ public enum AppleHealthSync {
         }
     }
 
-    public static func duplicateCheckIns(_ checkIns: [LiveEntry]) -> [CheckInMerge] {
-        let byDay = Dictionary(grouping: checkIns.filter { $0.metadata["_widgetType"]?.string == "wellness-checkin" }) {
-            $0.metadata["_customFields"]?["date"]?.string ?? ""
+    /// What they (or Sam, in a conversation) put on a card: every answer but the day, the water goal,
+    /// Apple's own fields, and a sleep or water figure that is still the one Apple brought in.
+    static func theirAnswers(_ card: LiveEntry) -> [String: JSONValue] {
+        let broughtIn = card.metadata["_appleHealth"]?.object ?? [:]
+        return (card.metadata["_customFields"]?.object ?? [:]).filter { field, value in
+            guard field != "date", field != "waterGoal", !appleOnlyFields.contains(field), !isEmpty(value) else { return false }
+            if let apples = HealthLibrary.number(broughtIn[field]), HealthLibrary.number(value) == apples { return false }
+            return true
         }
-        return byDay.filter { !$0.key.isEmpty && $0.value.count > 1 }.keys.sorted().compactMap { day -> CheckInMerge? in
-            let all = byDay[day]!.sorted { $0.id < $1.id }
-            let smiths = all.filter { $0.metadata["_appleHealth"] != nil }
-            guard !smiths.isEmpty else { return nil }
-            // Their own first (the oldest), else the oldest of Smith's
-            let keeper = all.first { $0.metadata["_appleHealth"] == nil } ?? smiths[0]
-            let removed = smiths.filter { $0.id != keeper.id }
-            guard !removed.isEmpty else { return nil }
+    }
+
+    /// Wellness cards with nothing on them at all (no answer, no note, none of Apple's figures): the
+    /// ones to remove. Every one on a day other than today; today's too when another card has
+    /// something on it, else all but the oldest (the one they may be starting in Chronicles).
+    public static func emptyCards(_ checkIns: [LiveEntry], today: String) -> [Int] {
+        let cards = checkIns.filter { $0.metadata["_widgetType"]?.string == WellnessDay.checkInWidget }
+        func isEmptyCard(_ card: LiveEntry) -> Bool {
+            let fields = card.metadata["_customFields"]?.object ?? [:]
+            let answered = fields.contains { field, value in field != "date" && field != "waterGoal" && !isEmpty(value) }
+            return !answered && ExportParser.plainText(fromHTML: card.content).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        let byDay = Dictionary(grouping: cards) { $0.metadata["_customFields"]?["date"]?.string ?? "" }
+        var remove: [Int] = []
+        for (day, sameDay) in byDay {
+            let empties = sameDay.filter(isEmptyCard).sorted { $0.id < $1.id }
+            guard !empties.isEmpty else { continue }
+            let keepOne = day == today && empties.count == sameDay.count
+            remove += (keepOne ? Array(empties.dropFirst()) : empties).map(\.id)
+        }
+        return remove.sorted()
+    }
+
+    /// The cards to put back and the ones to remove. A card an earlier sync wrote on keeps only their
+    /// own answers. One with none of theirs (made by a sync, or a duplicate of one) is removed: its
+    /// figures are in Apple Health's day record now. Where a day has two cards with their answers and
+    /// a sync wrote on one of them, that one's answers go onto the other (where it has none) and it is
+    /// removed. Cards no sync touched are never changed.
+    public static func cardRepairs(_ checkIns: [LiveEntry]) -> (repairs: [CardRepair], remove: [Int]) {
+        let cards = checkIns.filter { $0.metadata["_widgetType"]?.string == WellnessDay.checkInWidget }
+        let byDay = Dictionary(grouping: cards) { $0.metadata["_customFields"]?["date"]?.string ?? "" }
+        var repairs: [CardRepair] = [], remove: [Int] = []
+        for day in byDay.keys.sorted() {
+            let sameDay = byDay[day]!.sorted { $0.id < $1.id }
+            let touched = sameDay.filter { $0.metadata["_appleHealth"] != nil }
+            guard !touched.isEmpty else { continue }
+            // Apple's alone: removed
+            let applesOnly = touched.filter { theirAnswers($0).isEmpty }
+            remove += applesOnly.map(\.id)
+            let theirs = sameDay.filter { card in !applesOnly.contains { $0.id == card.id } }
+            guard !theirs.isEmpty else { continue }
+            // The one kept: their own card (never touched), else the oldest
+            let keeper = theirs.first { $0.metadata["_appleHealth"] == nil } ?? theirs[0]
             let keptFields = keeper.metadata["_customFields"]?.object ?? [:]
             var set: [String: JSONValue] = [:]
-            var broughtIn = keeper.metadata["_appleHealth"]?.object ?? [:]
-            // The newest first, so the latest figures win
-            for other in removed.reversed() {
-                let otherBroughtIn = other.metadata["_appleHealth"]?.object ?? [:]
-                for (field, value) in other.metadata["_customFields"]?.object ?? [:] where field != "date" && !isEmpty(value) {
-                    guard isEmpty(keptFields[field]), set[field] == nil else { continue }
-                    set[field] = value
-                    if let apples = otherBroughtIn[field], apples == value { broughtIn[field] = apples }
-                }
+            // Touched duplicates with answers of theirs: brought over (the newest first), then removed
+            for duplicate in theirs.filter({ $0.id != keeper.id && $0.metadata["_appleHealth"] != nil }).reversed() {
+                for (field, value) in theirAnswers(duplicate) where isEmpty(keptFields[field]) && set[field] == nil { set[field] = value }
+                remove.append(duplicate.id)
             }
-            return CheckInMerge(keep: keeper.id, set: set, broughtIn: broughtIn, remove: removed.map(\.id))
+            if keeper.metadata["_appleHealth"] != nil {
+                // Apple's sleep and water taken back off (unless they changed them), its own fields cleared
+                let broughtIn = keeper.metadata["_appleHealth"]?.object ?? [:]
+                for field in ["sleepHours", "waterGlasses"] where set[field] == nil {
+                    if let apples = HealthLibrary.number(broughtIn[field]), HealthLibrary.number(keptFields[field]) == apples { set[field] = .number(0) }
+                }
+                repairs.append(CardRepair(id: keeper.id, set: set, clear: appleOnlyFields.filter { keptFields[$0] != nil }.sorted()))
+            } else if !set.isEmpty {
+                repairs.append(CardRepair(id: keeper.id, set: set, clear: []))
+            }
         }
+        return (repairs, remove.sorted())
     }
 
     // MARK: sleep

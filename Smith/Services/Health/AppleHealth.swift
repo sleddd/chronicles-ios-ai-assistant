@@ -106,8 +106,8 @@ final class AppleHealth {
 
     // MARK: sync
 
-    /// Brings Apple Health into Chronicles: the last two weeks' sleep, water and steps into each day's
-    /// check-in, new workouts as Exercise entries, and the last week's doses ticked.
+    /// Brings Apple Health into Chronicles: the last two weeks' figures into each day's Apple Health
+    /// record (never the wellness card), new workouts as Exercise entries, and the last week's doses ticked.
     func sync(into chronicles: ChroniclesConnection, medications: [Medication]) async {
         #if os(iOS)
         guard isAvailable, isOn, !isSyncing, chronicles.isUnlocked else { return }
@@ -116,7 +116,7 @@ final class AppleHealth {
         do {
             let days = try await dayFigures(days: Self.syncDays)
             var problems: [String] = []
-            if let problem = await chronicles.bringInCheckIns(days) { problems.append(problem) }
+            if let problem = await chronicles.bringInAppleHealthDays(days) { problems.append(problem) }
             let workouts = try await workouts(days: Self.syncDays).filter { !applied.contains($0.id) }
             let (addedWorkouts, workoutProblem) = await chronicles.bringInWorkouts(workouts)
             applied.formUnion(addedWorkouts)

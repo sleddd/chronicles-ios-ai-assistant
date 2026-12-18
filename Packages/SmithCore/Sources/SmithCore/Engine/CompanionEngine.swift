@@ -14,6 +14,12 @@ public struct CompanionEngine: Sendable {
     /// ever move on its own is undecided. The drift code is ported and tested so it can be
     /// switched on deliberately.
     public static let traitDriftIsOn = false
+    /// How much of their own feeling Sam catches (dial units at full empathy).
+    static let contagion = 1.5
+    /// Their hard feelings land as concern: how much each unit of it stirs Sam, and how much it
+    /// takes from how sure of itself Sam is.
+    static let concernStirs = 0.5
+    static let concernHumbles = 0.5
     /// Temporary dial shifts smaller than this leave the traits alone, so rounding can't nudge a
     /// value into another band.
     static let minimumMasterDialShift = 0.01
@@ -66,6 +72,24 @@ public struct CompanionEngine: Sendable {
             carriesHurt: state.hurt != nil
         )
         var nextState = playEvent(felt, from: .personMessage, personality: personality, state: state, at: date)
+        // Their own feelings are catching: about their own life, Sam takes on a share of how pleasant
+        // and how charged the message was, as much as Sam feels for them (the owner, 18 December 2026:
+        // Sam's mood never moved with theirs)
+        // (Only what is about their own life: never a blow, being sent away, or an apology to Sam)
+        let aboutTheirLife = EmpathyDetectors.isAboutThemselves(text, companionName: companionName)
+            && !EmpathyDetectors.strikes(text, companionName: companionName) && !EmpathyDetectors.pushesAway(text)
+            && !EmpathyDetectors.makesAmends(text)
+        if aboutTheirLife, let feltEmpathy = felt.empathy {
+            // What is pleasant in it lifts Sam, with its energy (excitement lifts, contentment settles);
+            // what is hard lands as concern, not their exhaustion: Sam is stirred, and less sure of itself.
+            // Both at once when it is mixed ("hope, and sadness")
+            let (pleasant, hard, pleasantEnergy) = PersonMood.mixedIn(reading, tuning: tuning)
+            let share = Self.contagion * feltEmpathy
+            nextState.mood.pleasure = roundedTo(2, TraitDial.clamped(nextState.mood.pleasure + (pleasant - hard) * share))
+            nextState.mood.arousal = roundedTo(2, TraitDial.clamped(nextState.mood.arousal
+                + (pleasantEnergy + hard * Self.concernStirs) * share))
+            nextState.mood.dominance = roundedTo(2, TraitDial.clamped(nextState.mood.dominance - hard * share * Self.concernHumbles))
+        }
         // How they seem, from the same reading: told to the companion before its own reaction
         nextState.personMood = PersonMood.after(reading, previous: state.personMood, tuning: tuning)
         return (nextState, felt)

@@ -205,7 +205,8 @@ struct FakeSummarizer: JournalSummarizer {
         smithContext.expressiveVoice = false
         let plain = smithContext.stableBlocks(spoken: true).map(\.text).joined()
         #expect(plain.contains(VoiceLines.plainSpeech) && !plain.contains(VoiceLines.cues))
-        #expect(!smithContext.stableBlocks(spoken: false).map(\.text).joined().contains("read aloud"))
+        let typed = smithContext.stableBlocks(spoken: false).map(\.text).joined()
+        #expect(!typed.contains(VoiceLines.cues) && !typed.contains(VoiceLines.plainSpeech))
     }
 
 }

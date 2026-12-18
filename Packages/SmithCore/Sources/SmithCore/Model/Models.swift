@@ -400,15 +400,34 @@ public struct WellnessDay: Codable, Equatable, Sendable {
     public var dreamed: Bool?
     /// The cycle today, as Chronicles keeps it: "" (none), "light", "medium" or "heavy" (older days may say "spotting"); nil when not set.
     public var flowIntensity: String?
-    /// From Apple Health (synced into the check-in): steps (0 = none), and every other figure it has
-    /// for the day (`AppleHealthMetrics`).
+    /// From Apple Health (its own day record, `appleHealthWidget`; older syncs put them on the check-in):
+    /// steps (0 = none), and every other figure it has for the day (`AppleHealthMetrics`).
     public var steps = 0.0
     public var appleHealth: [String: String] = [:]
     /// Their details from Apple Health (age, sex, blood type…) and its medication list, as last synced.
     public var appleHealthProfile: [String: String] = [:]
     public var appleHealthMedications: [String] = []
+    /// Read from Apple Health's day record, not from their wellness card.
+    public var fromAppleHealth = false
+
+    /// Chronicles' wellness card, written only by them or by Sam in a conversation.
+    public static let checkInWidget = "wellness-checkin"
+    /// Apple Health's figures for a day: an entry of their own, so a sync never touches the card.
+    public static let appleHealthWidget = "apple-health-day"
 
     public init(entryID: String, date: String) { self.entryID = entryID; self.date = date }
+
+    /// A wellness card or an Apple Health day record as a day's figures; nil for any other entry.
+    public static func of(_ entry: LiveEntry) -> WellnessDay? {
+        let widget = entry.metadata["_widgetType"]?.string
+        guard widget == checkInWidget || widget == appleHealthWidget,
+              var day = WellnessDay(entryID: String(entry.id), fields: entry.metadata["_customFields"] ?? [:]) else { return nil }
+        day.fromAppleHealth = widget == appleHealthWidget
+        return day
+    }
+
+    /// Every day's figures among the entries, one a day: their card first, Apple Health filling in.
+    public static func read(_ entries: [LiveEntry]) -> [WellnessDay] { oneADay(entries.compactMap(of)) }
 
     public init?(entryID: String, fields customFields: JSONValue) {
         guard let date = customFields["date"]?.string, Day.isValid(date) else { return nil }
@@ -434,7 +453,7 @@ public struct WellnessDay: Codable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case entryID, date, mood, sleepHours, sleepQuality, water, waterGoal, stress, workDay, social, procrastination
-        case eating, wokeAtNight, dreamed, flowIntensity, steps, appleHealth, appleHealthProfile, appleHealthMedications
+        case eating, wokeAtNight, dreamed, flowIntensity, steps, appleHealth, appleHealthProfile, appleHealthMedications, fromAppleHealth
     }
 
     /// Read leniently: a copy saved before a field existed (steps, the Apple Health figures) still opens,
@@ -460,16 +479,21 @@ public struct WellnessDay: Codable, Equatable, Sendable {
         appleHealth = try container.decodeIfPresent([String: String].self, forKey: .appleHealth) ?? [:]
         appleHealthProfile = try container.decodeIfPresent([String: String].self, forKey: .appleHealthProfile) ?? [:]
         appleHealthMedications = try container.decodeIfPresent([String].self, forKey: .appleHealthMedications) ?? []
+        fromAppleHealth = try container.decodeIfPresent(Bool.self, forKey: .fromAppleHealth) ?? false
     }
 
     /// One check-in per day: a day with more than one card (made in two places) is read as one, the
-    /// newer card's answers over the older's, so there's only ever one figure for a day.
+    /// newer card's answers over the older's, so there's only ever one figure for a day. Apple Health's
+    /// day record only fills in: their card's sleep, water and steps stand, Apple's figures where the
+    /// card has none, and every other Apple Health figure from the record.
     public static func oneADay(_ days: [WellnessDay]) -> [WellnessDay] {
         let byDate = Dictionary(grouping: days, by: \.date)
-        return byDate.values.map { cards in
-            let ordered = cards.sorted { (Int($0.entryID) ?? 0) < (Int($1.entryID) ?? 0) }
-            var merged = ordered[0]
-            for card in ordered.dropFirst() {
+        return byDate.values.map { entries in
+            let byID = { (first: WellnessDay, second: WellnessDay) in (Int(first.entryID) ?? 0) < (Int(second.entryID) ?? 0) }
+            let cards = entries.filter { !$0.fromAppleHealth }.sorted(by: byID)
+            let apple = entries.filter(\.fromAppleHealth).sorted(by: byID)
+            var merged = cards.first ?? apple[0]
+            for card in cards.dropFirst() {
                 if card.mood > 0 { merged.mood = card.mood }
                 if card.sleepHours > 0 { merged.sleepHours = card.sleepHours }
                 if card.sleepQuality > 0 { merged.sleepQuality = card.sleepQuality }
@@ -488,6 +512,16 @@ public struct WellnessDay: Codable, Equatable, Sendable {
                 if !card.appleHealthProfile.isEmpty { merged.appleHealthProfile = card.appleHealthProfile }
                 if !card.appleHealthMedications.isEmpty { merged.appleHealthMedications = card.appleHealthMedications }
             }
+            // (With no card, the first record is already the day; the rest only fill in)
+            for record in cards.isEmpty ? Array(apple.dropFirst()) : apple {
+                if merged.sleepHours == 0 { merged.sleepHours = record.sleepHours }
+                if merged.water == 0 { merged.water = record.water }
+                if merged.steps == 0 { merged.steps = record.steps }
+                merged.appleHealth.merge(record.appleHealth) { _, newer in newer }
+                if !record.appleHealthProfile.isEmpty { merged.appleHealthProfile = record.appleHealthProfile }
+                if !record.appleHealthMedications.isEmpty { merged.appleHealthMedications = record.appleHealthMedications }
+            }
+            merged.fromAppleHealth = cards.isEmpty
             return merged
         }
         .sorted { $0.date > $1.date }

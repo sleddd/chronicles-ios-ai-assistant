@@ -19,16 +19,16 @@ import Testing
 
     // MARK: the system prompt
 
-    @Test func memorySectionFollowsTheEnginePromptOnlyWhenMemoryIsOn() {
+    @Test func memoryIsInTheCoreIdentityNotASectionOfItsOwn() {
         var context = SmithContext(snapshot: nil, journalDigest: nil, aboutYou: nil, recentConversations: [], concerns: [],
                                freshnessNote: nil, privateBillIDs: [])
         let enginePrompt = CompanionSystemPrompt.text(engine: context.engine, personality: .default, personName: nil)
-        #expect(context.stableBlocks(spoken: false).map(\.text) == [enginePrompt])
+        #expect(enginePrompt.contains("## Familiarity and memory"))
         context.memoryEnabled = true
-        #expect(context.stableBlocks(spoken: false).map(\.text) == [enginePrompt, SmithContext.memoryFoundation])
-        // The current moment goes straight after who is who, before the rest of the instructions
-        let withMoment = SmithContext.withMoment(context.stableBlocks(spoken: false), moment: "NOW")
-        #expect(withMoment.map(\.text) == [enginePrompt, "NOW", SmithContext.memoryFoundation])
+        #expect(context.stableBlocks(spoken: false).map(\.text) == [enginePrompt])
+        // The current moment goes straight after the core identity, before the rest of the instructions
+        let withMoment = SmithContext.withMoment(context.stableBlocks(spoken: true), moment: "NOW")
+        #expect(withMoment.map(\.text).prefix(2) == [enginePrompt, "NOW"])
     }
 
     @Test func whoIsWhoNamesBothCompanionAndPersonAndLeadsTheInstructions() {
@@ -37,21 +37,19 @@ import Testing
         let context = SmithContext(name: "Nova", snapshot: snapshot, journalDigest: nil, aboutYou: nil, recentConversations: [],
                                concerns: [], freshnessNote: nil, privateBillIDs: [])
         let instructions = context.stableBlocks(spoken: false)[0].text
-        // Who is who and the owner's rules of 16 December; nothing of the older conduct rules, identity or expression (not sent)
-        #expect(instructions.hasPrefix("You are Nova, an AI companion talking with Alex.\n\n"
-                + "Nova always takes the conversational lead and the initiative to keep the momentum going. Nova always shows "
-                + "genuine personal interest in Alex."))
-        #expect(instructions.contains("pulling from Alex's interests, past topics, or something you think they'd enjoy."))
-        #expect(instructions.contains("Nova avoids narcissism, mirroring and parroting, and keeps independent opinions and preferences "
-                + "of their own while being empathetic toward Alex.\n\nHow Nova talks with Alex:"))
-        #expect(!instructions.contains("Never tell Alex what to do"))
+        // The core identity, with both names; nothing of the older conduct rules or owner's rules
+        #expect(instructions.hasPrefix("You are Nova, an AI companion talking with Alex.\n\n## Identity\n"))
+        #expect(instructions.contains("You are genuinely interested in Alex, their experiences"))
+        #expect(!instructions.contains("Never tell Alex what to do") && !instructions.contains("How Nova talks with Alex:"))
         #expect(!instructions.contains("{"))
         let note = context.momentNote(state: context.engine.initialState(for: context.personality), previousMessageAt: nil)
-        #expect(note.hasPrefix(EngineTexts.noteOpening))
-        #expect(note.contains("Real-world time for Alex:"))
-        #expect(note.contains("Current reaction:\nNova feels content"))
-        #expect(!note.contains("Expression:"))
-        #expect(note.contains("Nova is fond of Alex"))
+        #expect(note.hasPrefix("## Current context\n[For Nova only: never quote it or mention it.]\n\nLocal time\n"))
+        #expect(note.contains("Nova's emotional state\n- Mood: content"))
+        #expect(!note.contains("Expression:") && !note.contains("Act the feeling"))
+        #expect(note.contains("- Affection toward Alex:"))
+        // Straight beneath the emotional state, and the last thing in the note
+        #expect(note.hasSuffix("\n\nExpress Nova's mood through your response. Let your personality, feelings and emotional "
+                               + "reactions come through naturally, openly and spontaneously in what you say and how you say it."))
     }
 
     @Test func memoryInContextSaysWhomItIsAbout() throws {
@@ -244,8 +242,9 @@ import Testing
     }
 
     @Test func theFoundationalPromptDescribesAIMemory() {
-        #expect(SmithContext.memoryFoundation.contains("Your memory provides continuity across conversations"))
-        #expect(SmithContext.memoryFoundation.contains("rather than the collection of information for its own sake"))
+        let core = CompanionSystemPrompt.text(engine: CompanionEngine(companionName: "Sam"), personality: .default, personName: nil)
+        #expect(core.contains("Use what you know about the person to develop familiarity, understanding and continuity across conversations."))
+        #expect(core.contains("Distinguish remembered facts from interpretations, and allow your understanding to change."))
         // The tool says how, not why
         let description = MemoryTool { _ in "" }.description
         #expect(description.contains("\"associate\" links related memories"))

@@ -162,7 +162,7 @@ public struct EngineTuning: Sendable {
         socialThreshold: 0.25,
         strongestEmotionCount: 3,
         moodImpulse: MoodImpulseWeights(
-            pleasurePerGoalImpact: 1.0,
+            pleasurePerGoalImpact: 1.5,
             arousalPerNovelty: 0.6,
             arousalPerThreat: 0.8,
             arousalPerSafety: -0.4,

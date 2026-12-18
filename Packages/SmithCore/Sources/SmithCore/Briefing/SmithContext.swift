@@ -52,8 +52,8 @@ public struct SmithContext: Sendable {
         stableBlocks(spoken: spoken) + [SystemBlock(dayText())]
     }
 
-    /// The identity line, then who the formed companion is (when there is one), the linguistic voice,
-    /// memory's purpose (when memory is on), and, for replies read aloud, what the voice can do. ConversationPromptSnapshot reuses these instructions until their
+    /// The core identity, then who the formed companion is (when there is one), the linguistic voice,
+    /// and, for replies read aloud, what the voice can do. (Memory's purpose is in the core identity.) ConversationPromptSnapshot reuses these instructions until their
     /// inputs change. The clock and current facts travel in the message history.
     public func stableBlocks(spoken: Bool) -> [SystemBlock] {
         let whoIsWho = SystemBlock(CompanionSystemPrompt.text(engine: engine, personality: personality, personName: Self.userName(snapshot)))
@@ -67,7 +67,6 @@ public struct SmithContext: Sendable {
         if let library = LinguisticLibrary.bundled, let profile = library.profile(id: linguisticProfileID) {
             sections.append(LinguisticPrompt.text(library: library, profile: profile, spoken: spoken))
         }
-        if memoryEnabled { sections.append(Self.memoryFoundation) }
         if spoken { sections.append(expressiveVoice ? VoiceLines.cues : VoiceLines.plainSpeech) }
         // Who is who in a block of its own, so the current moment can go straight after it
         return sections.isEmpty ? [whoIsWho] : [whoIsWho, SystemBlock(sections.joined(separator: "\n\n"))]
@@ -85,13 +84,11 @@ public struct SmithContext: Sendable {
     /// The conversation engine, for the companion's chosen name (or the default).
     public var engine: CompanionEngine { CompanionEngine(companionName: CompanionName.resolved(name)) }
 
-    /// What goes with the person's message this turn: the time and the gap since their last
-    /// message, how the companion feels right now and why.
+    /// What goes with the person's message this turn: the head of the current context, the local
+    /// time, and the companion's emotional state.
     public func momentNote(state: CompanionEngineState, previousMessageAt: Date?) -> String {
-        // A selected voice words what the engine expresses; without one, the reaction alone goes
-        let hasVoice = LinguisticLibrary.bundled?.profile(id: linguisticProfileID) != nil
-        return MomentNote.text(engine: engine, personality: personality, state: state, personName: Self.userName(snapshot),
-                               now: now, timeZone: timeZone, previousMessageAt: previousMessageAt, includesExpression: hasVoice)
+        MomentNote.text(engine: engine, personality: personality, state: state, personName: Self.userName(snapshot),
+                        now: now, timeZone: timeZone, previousMessageAt: previousMessageAt)
     }
 
     /// The name they gave Chronicles, if any.
@@ -100,26 +97,12 @@ public struct SmithContext: Sendable {
         return displayName.isEmpty ? nil : displayName
     }
 
-    /// What memory contributes, after the identity line (when memory is on). The mechanics are
-    /// the memory tool's own description; this is only the purpose.
-    public static let memoryFoundation = """
-        Memory
-
-        Your memory provides continuity across conversations and allows your knowledge, familiarity, perspectives and understanding to develop through experience.
-
-        Retain meaningful information that contributes to your understanding of the user, yourself, shared experiences, ongoing endeavors and subjects of mutual or independent interest.
-
-        Draw upon previous knowledge and experiences when they enrich the present conversation. Recognize associations between existing knowledge, new information and developing ideas.
-
-        Distinguish knowledge from interpretation. Allow your understanding to evolve while preserving meaningful experiences and their original context.
-
-        Memory exists to support familiarity, continuity, learning and development rather than the collection of information for its own sake.
-        """
 
     /// `full`: the whole picture of their day (a briefing, a greeting that offers a review,
-    /// a question asked through Siri). An ordinary chat turn gets only the clock, their name
-    /// and their allergies: their tasks, bills and plans are not in front of Smith at all,
-    /// so they cannot become the subject unless the person asks (the tools have them then).
+    /// a question asked through Siri). An ordinary chat turn gets only the clock (their allergies,
+    /// conditions and medications come with every reply's health, `HealthDataTool.recent`): their
+    /// tasks, bills and plans are not in front of Smith at all, so they cannot become the subject
+    /// unless the person asks (the tools have them then).
     public func dayText(full: Bool = true) -> String {
         let clockFormatter = SharedDateFormatters.formatter("EEEE d MMMM yyyy, h:mm a", locale: "en_US_POSIX", timeZone: timeZone)
         var parts = ["Now: \(clockFormatter.string(from: now)) (\(timeZone.identifier))."]

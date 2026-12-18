@@ -110,9 +110,8 @@ public enum HealthCompare {
     /// The wellness check-ins among the entries.
     public static func wellness(_ all: [LiveEntry]) -> [Wellness] {
         // One per day, however many cards a day has (the newer card's answers over the older's)
-        let cards = all.filter { $0.metadata["_widgetType"]?.string == "wellness-checkin" }
-            .compactMap { WellnessDay(entryID: String($0.id), fields: $0.metadata["_customFields"] ?? [:]) }
-        return WellnessDay.oneADay(cards).map { day in
+        // (Apple Health's day records fill in what the card doesn't have)
+        return WellnessDay.read(all).map { day in
             var checkIn = Wellness(date: day.date)
             checkIn.mood = day.mood; checkIn.sleepQuality = day.sleepQuality; checkIn.work = day.workDay
             checkIn.social = day.social; checkIn.procrastination = day.procrastination; checkIn.stress = day.stress

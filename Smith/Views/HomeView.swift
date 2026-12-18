@@ -122,7 +122,7 @@ struct HomeView: View {
                         Image(systemName: "arrow.clockwise").font(.system(size: 14, weight: .medium)).frame(width: 30, height: 30).contentShape(Rectangle())
                     }
                     .buttonStyle(.tap).foregroundStyle(Theme.dim)
-                    .help("Start over: clear this chat. Nothing from it is kept.").accessibilityLabel("Start over")
+                    .help("Start over: clear this chat. It is saved to Saved Chats; nothing else from it is kept.").accessibilityLabel("Start over")
                     Button { app.endConversation() } label: {
                         Image(systemName: "xmark").font(.system(size: 14, weight: .medium)).frame(width: 30, height: 30).contentShape(Rectangle())
                     }

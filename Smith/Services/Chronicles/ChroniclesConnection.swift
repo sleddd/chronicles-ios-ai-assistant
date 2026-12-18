@@ -81,6 +81,10 @@ final class ChroniclesConnection {
     }
     /// Wellness check-ins made this session that the sync hasn't brought back yet, by day.
     @ObservationIgnored private var newWellness: [String: Int] = [:]
+    /// Apple Health day records made this session, by day (so a day is never made twice).
+    @ObservationIgnored private var newAppleHealthDays: [String: Int] = [:]
+    /// A repair of the wellness cards is under way (`repairWellnessCards`).
+    @ObservationIgnored private var repairingWellnessCards = false
 
     /// The store was loaded after launch (it couldn't be read then): the account may be known after all.
     func storeLoaded() {
@@ -182,7 +186,7 @@ final class ChroniclesConnection {
         }
         session = nil; sync = nil
         clearPending()
-        newWellness = [:]; failedRefreshes = 0
+        newWellness = [:]; newAppleHealthDays = [:]; repairingWellnessCards = false; failedRefreshes = 0
         wallpaperPhoto = nil
         onLock?()
         cloud.signedOut()
@@ -478,6 +482,8 @@ final class ChroniclesConnection {
             lastError = nil
             rekeying = false
             failedRefreshes = 0
+            // Wellness cards an earlier Smith wrote on or made, put right (after each sync, with everything read)
+            if !repairingWellnessCards { Task { await self.repairWellnessCards() } }
         } catch is ChroniclesRefreshSuperseded {
             // A newer refresh of the same sync has it in hand
         } catch ChroniclesError.rekeying(let message) {
@@ -777,8 +783,8 @@ final class ChroniclesConnection {
         } catch { return error.localizedDescription }
     }
 
-    /// Today's wellness check-in from the quick entry: one a day, so what was filled in goes into
-    /// today's (made when there isn't one). False when it couldn't be saved, with why in `lastError`.
+    /// Today's wellness check-in from the quick entry: what was filled in goes into today's card. Smith
+    /// never makes one: with no card started in Chronicles today, nothing is saved and `lastError` says so.
     func saveWellnessCheckIn(_ fields: [String: JSONValue]) async -> Bool {
         guard let writer = liveWriter else { lastError = "Unlock Smith first."; return false }
         let today = Day.key()
@@ -790,20 +796,41 @@ final class ChroniclesConnection {
         if let topic, hiddenTopicIDs.contains(topic) {
             lastError = "Wellness is kept from AI in Chronicles, so Smith can't save a check-in. You can add it in Chronicles."; return false
         }
-        let entryID = await sync?.wellnessEntryID(day: today)
+        guard let entryID = await sync?.wellnessEntryID(day: today) else {
+            lastError = ChroniclesWriter.NoWellnessCard(day: today).errorDescription; return false
+        }
         return await save { _ = try await writer.saveWellness(entryID: entryID, day: today, set: set, addWater: 0, topicID: topic) }
     }
 
-    /// A chat's transcript, word for word, as a Journal entry tagged "saved chat" (as "save this
-    /// conversation" saves one). False when it wasn't saved: locked, no Journal, or Journal kept from AI.
-    func saveChatTranscript(_ transcript: String) async -> Bool {
+    /// A chat's transcript, word for word, in Chronicles' Saved Chats topic, saved the way Chronicles'
+    /// own "/save chat" saves one (a saved-chat entry; the topic made the first time). One entry per
+    /// conversation: with `replacing`, that entry is brought up to date (made afresh if it has gone).
+    /// Saved there even when the topic is kept from AI: that keeps it from being read, and this is
+    /// only written. Returns the entry's id, or nil when it wasn't saved (locked, or out of reach).
+    func saveChatTranscript(_ transcript: String, replacing entryID: Int? = nil) async -> Int? {
         let words = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !words.isEmpty, let writer = liveWriter, let topic = await sync?.topicID(named: ["Journal"]),
-              !hiddenTopicIDs.contains(topic) else { return false }
-        return await save {
-            _ = try await writer.createEntry(content: ChroniclesShapes.html(words),
-                                             metadata: ["_taxonomyId": .number(Double(topic)), "_customFields": ["tags": ["saved chat"]]])
+        guard !words.isEmpty, let writer = liveWriter, let sync else { return nil }
+        let content = ChroniclesShapes.html(words)
+        if let entryID {
+            let updated = await save { try await writer.updateSavedChat(id: entryID, content: content) }
+            if updated { return entryID }
+            // Gone (deleted in Chronicles) or out of reach: a new one below, or nil
+            guard isUnlocked else { return nil }
         }
+        // The topics known first (just unlocked, before the first refresh): never a second Saved Chats
+        if lastSync == nil { await refresh() }
+        guard self.sync === sync, !(await sync.topicNameList()).isEmpty else { return nil }
+        let topicName = SmithTopics.savedChats
+        if await sync.topicID(named: [topicName]) == nil, let problem = await createTopic(named: topicName),
+           await sync.topicID(named: [topicName]) == nil {
+            lastError = problem; return nil
+        }
+        guard let topic = await sync.topicID(named: [topicName]) else { return nil }
+        var made: Int?
+        let saved = await save {
+            made = try await writer.createEntry(content: content, metadata: ["_taxonomyId": .number(Double(topic)), "_widgetType": "saved-chat"])
+        }
+        return saved ? made : nil
     }
 
     // MARK: the entry editor
@@ -1237,39 +1264,64 @@ enum FinanceProblem: Error, Equatable {
 /// Apple Health brought into Chronicles (read on the iPad by `AppleHealth`; the rules are
 /// `AppleHealthSync`'s). Each respects what is kept from AI in Chronicles.
 extension ChroniclesConnection {
-    /// Sleep, water and steps into each day's check-in, writing only the days that change. One
-    /// check-in a day: each day's is looked up fresh from Chronicles (one just made is found even
-    /// before Smith's next refresh), and extra ones Smith made earlier are merged into one.
-    /// Nil when done, else why not.
-    func bringInCheckIns(_ days: [AppleHealthSync.DayFigures]) async -> String? {
+    /// Apple Health's figures for each day into its own day record (in the Apple Health topic, made
+    /// the first time), one a day, writing only the days that change. The wellness card is never
+    /// touched: only they and Sam, in a conversation, change it. Nil when done, else why not.
+    func bringInAppleHealthDays(_ days: [AppleHealthSync.DayFigures]) async -> String? {
         guard let writer = liveWriter, let sync else { return "Unlock Smith first." }
-        var topic = await sync.topicID(named: ["Wellness"])
+        // Cards an earlier sync wrote on are put back first
+        if let problem = await repairWellnessCards() { return problem }
+        let topicName = SmithTopics.appleHealth
+        var topic = await sync.topicID(named: [topicName])
         if let topic, hiddenTopicIDs.contains(topic) {
-            return "Wellness is kept from AI in Chronicles, so sleep, water and steps from Apple Health weren't brought in."
+            return "\(topicName) is kept from AI in Chronicles, so Apple Health's figures weren't brought in."
         }
-        // Filed under Wellness, as Chronicles files them (made the first time, as Chronicles does)
-        if topic == nil, await createTopic(named: "Wellness") == nil { topic = await sync.topicID(named: ["Wellness"]) }
-        var checkIns = await sync.freshCheckIns()
-        let merges = AppleHealthSync.duplicateCheckIns(checkIns)
-        if !merges.isEmpty {
-            guard await save({ for merge in merges { try await writer.mergeCheckIns(merge) } }) else { return lastError }
-            checkIns = await sync.freshCheckIns()
+        if topic == nil, await createTopic(named: topicName) == nil { topic = await sync.topicID(named: [topicName]) }
+        guard let topic else { return lastError ?? "The \(topicName) topic couldn't be made in Chronicles." }
+        // One record a day: any extra (a record made twice) removed, and each day's looked up fresh,
+        // with the ones made this session that Chronicles hasn't sent back yet
+        var records = await sync.freshEntries(widgets: [WellnessDay.appleHealthWidget])
+        let extras = AppleHealthSync.extraDayRecords(records)
+        if !extras.isEmpty {
+            guard await save({ for id in extras { _ = try await writer.deleteEntry(id: id) } }) else { return lastError }
+            records.removeAll { extras.contains($0.id) }
         }
-        // Every card for the day gets Apple Health's figures (a day with two cards never keeps a stale
-        // count on one of them); a day with none gets one
-        let pending: [(figures: AppleHealthSync.DayFigures, checkInID: Int?)] = days.flatMap { figures -> [(figures: AppleHealthSync.DayFigures, checkInID: Int?)] in
-            let cards = checkIns.filter { $0.metadata["_customFields"]?["date"]?.string == figures.day }
-            guard !cards.isEmpty else {
-                return AppleHealthSync.checkInChange(current: [:], lastBroughtIn: [:], figures: figures) == nil ? [] : [(figures, nil)]
-            }
-            return cards.compactMap { card in
-                AppleHealthSync.checkInChange(current: card.metadata["_customFields"]?.object ?? [:],
-                                              lastBroughtIn: card.metadata["_appleHealth"]?.object ?? [:], figures: figures) == nil ? nil : (figures, card.id)
-            }
+        let held = Dictionary(records.map { ($0.metadata["_customFields"]?["date"]?.string ?? "", $0) }) { first, _ in first }
+        let pending = days.compactMap { figures -> (day: String, fields: [String: JSONValue], recordID: Int?)? in
+            guard let fields = AppleHealthSync.dayRecordFields(figures) else { return nil }
+            let record = held[figures.day]
+            if let record, record.metadata["_customFields"]?.object == fields { return nil }
+            return (figures.day, fields, record?.id ?? newAppleHealthDays[figures.day])
         }
         guard !pending.isEmpty else { return nil }
         let saved = await save {
-            for day in pending { _ = try await writer.bringInAppleHealth(day.figures, checkInID: day.checkInID, topicID: topic) }
+            for day in pending {
+                let id = try await writer.saveAppleHealthDay(day.fields, recordID: day.recordID, topicID: topic)
+                newAppleHealthDays[day.day] = id
+            }
+        }
+        return saved ? nil : lastError
+    }
+
+    /// Wellness cards an earlier Smith wrote on or made, put right: Apple's figures taken off, the cards
+    /// it made (or duplicated) removed, their own answers kept, and every card with nothing on it removed.
+    /// After each sync (an older build on another device may still make them). Nil when done, else why not.
+    @discardableResult
+    func repairWellnessCards() async -> String? {
+        guard !repairingWellnessCards else { return nil }
+        guard let writer = liveWriter, let sync else { return "Unlock Smith first." }
+        // Taken at once, so a second call while this one writes does nothing; given back when done
+        repairingWellnessCards = true
+        defer { repairingWellnessCards = false }
+        let cards = await sync.freshEntries(widgets: [WellnessDay.checkInWidget])
+        let (fixes, touchedRemoved) = AppleHealthSync.cardRepairs(cards)
+        // And every card with nothing on it (made by an earlier Smith, on any device)
+        let remove = Array(Set(touchedRemoved + AppleHealthSync.emptyCards(cards, today: Day.key()))).sorted()
+        let repairs = fixes.filter { !remove.contains($0.id) }
+        guard !repairs.isEmpty || !remove.isEmpty else { return nil }
+        let saved = await save {
+            for repair in repairs { try await writer.repairCheckIn(repair) }
+            for id in remove { _ = try await writer.deleteEntry(id: id) }
         }
         return saved ? nil : lastError
     }

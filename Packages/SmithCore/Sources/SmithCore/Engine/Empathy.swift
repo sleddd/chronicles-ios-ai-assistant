@@ -125,7 +125,10 @@ extension EngineTuning {
             roundedTo(2, asSaid * (1 - feltEmpathy) + felt * feltEmpathy)
         }
         var asFelt = appraisal
-        asFelt.goalImpact = blended(appraisal.goalImpact, min(appraisal.goalImpact, 0) * empathy.concernShare)
+        // Their hard news lands as concern (a share of it); their good news is shared whole (the owner,
+        // 18 December 2026: Sam's mood never moved, because good news was blended toward nothing)
+        let feltGoal = appraisal.goalImpact < 0 ? appraisal.goalImpact * empathy.concernShare : appraisal.goalImpact
+        asFelt.goalImpact = blended(appraisal.goalImpact, feltGoal)
         asFelt.novelty = blended(appraisal.novelty, appraisal.novelty)
         asFelt.control = blended(appraisal.control, 0)
         asFelt.threat = blended(appraisal.threat, 0)

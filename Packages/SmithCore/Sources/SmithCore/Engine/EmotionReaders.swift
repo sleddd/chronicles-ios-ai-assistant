@@ -30,8 +30,30 @@ public struct SentimentEmotionReader: EmotionReader {
 /// The best reading available within a moment: the on-device model when it answers in time,
 /// otherwise the instant sentiment fallback. A reply is never held up waiting for a reading.
 public enum EmotionReadingRace {
-    /// How long the model may take before the fallback is used for this message.
-    public static let deadline: Duration = .milliseconds(1200)
+    /// Fewer words than this and only an unmistakable feeling counts: Apple's model misreads a greeting
+    /// ("hey sam" as strong disappointment, "Good morning!" as strong admiration), while a short insult
+    /// or a "yay!!" is read right.
+    public static let shortMessageWords = 4
+    public static let unmistakableInFewWords: Set<GoEmotion> = [.anger, .disgust, .annoyance, .joy, .excitement, .amusement, .gratitude, .love]
+    /// A strong reading, as the on-device model scores "strong".
+    public static let strongScore = 0.8
+
+    /// What the engine takes from a reading (the owner, 18 December 2026: they were read as sad on every
+    /// first message). The sentiment fallback hears greetings and questions as negative ("hey sam" −0.6,
+    /// "how are you today?" −0.4), which it turned into sadness: when the model didn't answer, nothing is
+    /// guessed and the message counts as neutral. In a short message only a strong, unmistakable feeling counts.
+    public static func forEngine(_ reading: EmotionReading, fromModel: Bool, message: String) -> EmotionReading {
+        guard fromModel else { return EmotionReading([.neutral: 1]) }
+        let words = message.split(whereSeparator: \.isWhitespace).count
+        guard words < shortMessageWords else { return reading }
+        let kept = reading.scores.filter { emotion, score in unmistakableInFewWords.contains(emotion) && score >= strongScore }
+        return kept.isEmpty ? EmotionReading([.neutral: 1]) : EmotionReading(kept)
+    }
+
+    /// How long the model may take before the fallback is used for this message. Three seconds (the
+    /// owner, 18 December 2026: at 1.2 the model, which takes about that long, nearly always lost to the
+    /// fallback, which hears an insult as mild sadness). The reply waits this long for its guidance anyway.
+    public static let deadline: Duration = .milliseconds(3000)
 
     public static func read(_ text: String, preferred: (any EmotionReader)?, deadline: Duration = deadline) async -> EmotionReading {
         await readTellingSource(text, preferred: preferred, deadline: deadline).reading

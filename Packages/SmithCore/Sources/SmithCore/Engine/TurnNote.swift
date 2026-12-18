@@ -30,10 +30,9 @@ public enum TurnNote {
     }
 }
 
-/// What goes with each of the person's messages in the app: the note's opening, the time and the
-/// gap since their last message, and Sam's current reaction as the engine compiled it (the
-/// feeling, how much of it shows) with where that feeling comes from. The expression the engine
-/// can choose (ExpressionCompiler) is not sent, at the owner's request (2026-12-11).
+/// What goes with each of the person's messages in the app: the head of the current context, the
+/// local time (and the gap since their last message, when there is one worth knowing), and
+/// {companion}'s emotional state. Facts about the moment only: how to respond is the core identity's.
 public enum MomentNote {
     public static func text(
         engine: CompanionEngine,
@@ -42,38 +41,94 @@ public enum MomentNote {
         personName: String?,
         now: Date,
         timeZone: TimeZone,
-        previousMessageAt: Date?,
-        includesExpression: Bool = false
+        previousMessageAt: Date?
     ) -> String {
         let companion = engine.companionName
-        let reaction = ReactionCompiler.reaction(engine: engine, personality: personality, state: state)
-        let feeling = [EngineTexts.reactionHeading, ReactionCompiler.text(reaction, companionName: companion, personName: personName)]
-            + FeelingReasons.lines(companionName: companion, personName: personName, state: state)
-            + [EngineTexts.filled(EngineTexts.reactionComesThrough, companion: companion, person: EngineTexts.personName(personName))]
-
-        // How they seem goes in the guidance for the reply (ReplyGuidance), with what to do with it
+        let person = EngineTexts.personName(personName)
+        var time = TimeNote.formatted(now, timeZone)
+        let gap = now.timeIntervalSince(previousMessageAt ?? now)
+        if gap >= TimeNote.noticeableGap {
+            time += " (" + EngineTexts.sinceLastMessage.replacingOccurrences(of: "{gap}", with: TimeNote.describeGap(gap)) + ")"
+        }
         let sections = [
-            EngineTexts.noteOpening,
-            TimeNote.text(now: now, timeZone: timeZone, previousMessageAt: previousMessageAt,
-                          companionName: companion, personName: personName),
-            feeling.joined(separator: "\n"),
+            EngineTexts.contextHeading,
+            EngineTexts.localTimeHeading + "\n" + time,
+            ([EngineTexts.emotionalStateHeading] + EmotionalState.lines(engine: engine, personality: personality, state: state,
+                                                                       personName: personName)).joined(separator: "\n")
+                + "\n\n" + EngineTexts.expressMood,
         ]
-        // With a linguistic voice: what to express, for the voice to word
-        let expression = includesExpression ? [EngineExpression.text(reaction)] : []
-        return (sections + expression).joined(separator: "\n\n")
+        return EngineTexts.filled(sections.joined(separator: "\n\n"), companion: companion, person: person)
     }
 }
 
-/// The engine's part of the system prompt: who is who, and the owner's rules of 16 December
-/// (`EngineTexts.ownerRules`). The older conduct rules (`StablePrefix`) and the lasting identity
-/// (`DispositionText.identityLines`) are kept in the engine but not sent, at the owner's request
-/// (2026-12-11): what Sam needs each turn is the current reaction, which goes with the message.
+/// {companion}'s emotional state as a few independent dimensions (the owner's, 18 December 2026),
+/// read from what the engine worked out: so {companion} can be content but concerned, or playful
+/// but sympathetic, and the model interprets the combination. Words, never instructions.
+public enum EmotionalState {
+    /// Regard from which affection reads as strong.
+    static let strongRegard = 0.5
+    /// Openness (the personality dial) from which curiosity reads as high, and below which low.
+    static let curiousOpenness = 1.0
+    static let incuriousOpenness = -1.0
+    /// How new what they said was before it stirs curiosity whatever the personality.
+    static let stirringNovelty = 0.5
+
+    public static func lines(engine: CompanionEngine, personality: CompanionPersonality, state: CompanionEngineState,
+                             personName: String?) -> [String] {
+        let reaction = ReactionCompiler.reaction(engine: engine, personality: personality, state: state)
+        let lastMessage = FeelingReasons.lastPersonMessage(state)?.appraisal
+        var energy = EngineExpression.energyWord(reaction.energy)
+        if state.stress >= FeelingReasons.wornDownStress { energy += ", worn by strain" }
+        let openness = reaction.shownIntensity >= ReactionCompiler.showsClearly ? EngineTexts.levelHigh : EngineTexts.levelModerate
+        let playfulness = switch reaction.playfulness {
+        case .earnest: EngineTexts.levelLow
+        case .light: EngineTexts.levelModerate
+        case .lively: EngineTexts.levelHigh
+        }
+        let opennessDial = personality.value(of: .openness)
+        let curiosity = (lastMessage?.novelty ?? 0) >= stirringNovelty || opennessDial >= curiousOpenness ? EngineTexts.levelHigh
+            : opennessDial <= incuriousOpenness ? EngineTexts.levelLow : EngineTexts.levelModerate
+        var lines = [
+            "- Mood: " + reaction.feeling,
+            "- Energy: " + energy,
+            "- Affection toward {person}: " + (state.regard >= strongRegard ? "strong" : "warm"),
+            "- Emotional openness: " + openness,
+            "- Playfulness: " + playfulness,
+            "- Curiosity: " + curiosity,
+        ]
+        if let current = currentReaction(reaction, lastMessage: lastMessage, personName: personName) { lines.append("- Current reaction: " + current) }
+        // A hurt that has outlasted the turn it began in
+        if FeelingReasons.carriedHurtLine(state) != nil, let hurt = state.hurt {
+            lines.append("- Still carrying: a hurt from earlier" + (hurt.socialMeaning.flatMap(EngineTexts.socialMeaningPhrase).map { ", from \($0)" } ?? ""))
+        }
+        return lines
+    }
+
+    /// The immediate response to their message: what {companion} feels with them, what it meant
+    /// and how it landed. Nil when it stirred nothing in particular.
+    static func currentReaction(_ reaction: CompanionReaction, lastMessage: Appraisal?, personName: String?) -> String? {
+        var parts: [String] = []
+        switch reaction.empathy {
+        case .feelsFor(let feeling)?: parts.append("feels for {person}, who sounds \(feeling)")
+        case .sharesIn(let feeling)?: parts.append("shares in {person}'s \(feeling)")
+        case nil: break
+        }
+        if let meaning = reaction.basis { parts.append("what {person} said came as \(meaning)") }
+        if let lastMessage {
+            let qualities = FeelingReasons.qualities(of: lastMessage)
+            if !qualities.isEmpty { parts.append(FeelingReasons.joinedWithAnd(qualities)) }
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: "; ")
+    }
+}
+
+/// The core identity: the system prompt's opening (who is who), then each section of
+/// `EngineTexts.coreSections` under its heading. Permanent instructions live here and nowhere else.
 public enum CompanionSystemPrompt {
     public static func text(engine: CompanionEngine, personality: CompanionPersonality, personName: String?) -> String {
         let person = EngineTexts.personName(personName)
-        let rules = ([EngineTexts.ownerRulesHeading] + EngineTexts.ownerRules).joined(separator: "\n")
-        return ([EngineTexts.whoIsWho] + EngineTexts.openingParagraphs + [rules])
-            .map { line in EngineTexts.filled(line, companion: engine.companionName, person: person) }
+        let sections = [EngineTexts.whoIsWho] + EngineTexts.coreSections.map { section in "## \(section.heading)\n\(section.text)" }
+        return sections.map { section in EngineTexts.filled(section, companion: engine.companionName, person: person) }
             .joined(separator: "\n\n")
     }
 }

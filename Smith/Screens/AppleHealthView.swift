@@ -45,7 +45,7 @@ struct AppleHealthView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text(verbatim: "Bring Apple Health into Chronicles")
                 .font(Theme.openSans(18, weightValue: 600)).foregroundStyle(Theme.planText)
-            Text(verbatim: "Smith reads your sleep, water, steps, workouts and medication doses from Apple Health and adds them to Chronicles, so they count in your reports on every device. Apple Health's figures fill each day's check-in; a figure you change yourself stays yours. Doses you log in Apple Health tick the matching medication. Nothing is written to Apple Health.")
+            Text(verbatim: "Smith reads your sleep, water, steps, workouts and medication doses from Apple Health and adds them to Chronicles, so they count in your reports on every device. Each day's figures are kept in an Apple Health topic of their own; your wellness card is never changed, and what you put on it comes first. Doses you log in Apple Health tick the matching medication. Nothing is written to Apple Health.")
                 .font(Theme.openSans(15)).foregroundStyle(Theme.planSecondary).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
             OutlinePillButton(title: "Connect Apple Health") {
                 Task {
@@ -176,9 +176,7 @@ struct AppleHealthView: View {
                 .font(Theme.openSans(15)).foregroundStyle(Theme.planSecondary).chroniclesCard()
         } else {
             // Today, as the iPad brought it in: steps, sleep, water and every other figure Apple Health has
-            let cards = entries.filter { $0.metadata["_widgetType"]?.string == "wellness-checkin" }
-                .compactMap { WellnessDay(entryID: String($0.id), fields: $0.metadata["_customFields"] ?? [:]) }
-            let today = WellnessDay.oneADay(cards).first { $0.date == Day.key() }
+            let today = WellnessDay.read(entries).first { $0.date == Day.key() }
             Text(verbatim: "Today").font(Theme.openSans(17, weightValue: 600)).foregroundStyle(Theme.planText)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 14, alignment: .top)], spacing: 14) {
                 tile("Steps", value: (today?.steps ?? 0) > 0 ? HealthCompare.countText(today!.steps) : "—", caption: "today")

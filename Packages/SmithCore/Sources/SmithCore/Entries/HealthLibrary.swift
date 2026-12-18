@@ -372,13 +372,12 @@ public enum HealthLibrary {
         number(value).flatMap { Int(safelyRounding: $0.rounded(.towardZero)) }.map { "\($0)/10" } ?? ""
     }
 
-    /// The wellness check-ins (one entry a day, `_widgetType` wellness-checkin).
+    /// The wellness check-ins, one a day (their card, with Apple Health's sleep where the card has none).
     public static func checkIns(_ all: [LiveEntry]) -> [CheckIn] {
-        all.filter { $0.metadata["_widgetType"]?.string == "wellness-checkin" }.map { entry in
-            let fields = fields(entry)
-            let sleep = number(fields["sleepHours"]).flatMap { $0 > 0 ? $0 : nil }
-            return CheckIn(day: day(entry, field: "date"), mood: rating(fields["moodScore"]), sleepHours: sleep,
-                           stress: rating(fields["stress"]), social: rating(fields["social"]))
+        let scale = { (value: Int) in (1...5).contains(value) ? value : nil }
+        return WellnessDay.read(all).map { day in
+            CheckIn(day: day.date, mood: scale(day.mood), sleepHours: day.sleepHours > 0 ? day.sleepHours : nil,
+                    stress: scale(day.stress), social: scale(day.social))
         }
     }
 

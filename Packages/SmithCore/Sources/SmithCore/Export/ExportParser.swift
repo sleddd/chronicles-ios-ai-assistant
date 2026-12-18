@@ -201,8 +201,10 @@ public enum ExportParser {
         // Saved chats aren't used at all. Wellness check-ins: the last week's
         // numbers and choices (the wellness card), never their notes.
         if widget == "saved-chat" { return }
-        if widget == "wellness-checkin" {
-            if let wellnessDay = WellnessDay(entryID: entry.id, fields: entry.customFields), wellnessDay.date >= reading.weekAgo {
+        // (Apple Health's day records too: its figures, filling in what the card doesn't have)
+        if widget == WellnessDay.checkInWidget || widget == WellnessDay.appleHealthWidget {
+            if var wellnessDay = WellnessDay(entryID: entry.id, fields: entry.customFields), wellnessDay.date >= reading.weekAgo {
+                wellnessDay.fromAppleHealth = widget == WellnessDay.appleHealthWidget
                 reading.snapshot.wellness.append(wellnessDay)
             }
             return

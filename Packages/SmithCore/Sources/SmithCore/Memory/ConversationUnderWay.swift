@@ -11,13 +11,13 @@ public struct ConversationUnderWay: Codable, Sendable {
     public var summaryID: UUID?
     /// The memories formed in it.
     public var notes: [UUID]
-    /// What was said, word for word ("Me: …", one turn after another), to save to Chronicles when it closes.
+    /// What was said, word for word ("Me: …", one turn after another), to save to Saved Chats when it closes.
     public var transcript: String?
-    /// They already had it saved in this conversation, up to here: not saved a second time.
-    public var savedByAsking: Bool?
+    /// Its entry in Saved Chats, once saved (brought up to date, not saved again).
+    public var savedChatEntryID: Int?
 
-    public init(began: Date, messages: [JSONValue], summaryID: UUID?, notes: [UUID], transcript: String? = nil, savedByAsking: Bool? = nil) {
+    public init(began: Date, messages: [JSONValue], summaryID: UUID?, notes: [UUID], transcript: String? = nil, savedChatEntryID: Int? = nil) {
         self.began = began; self.messages = messages; self.summaryID = summaryID; self.notes = notes
-        self.transcript = transcript; self.savedByAsking = savedByAsking
+        self.transcript = transcript; self.savedChatEntryID = savedChatEntryID
     }
 }

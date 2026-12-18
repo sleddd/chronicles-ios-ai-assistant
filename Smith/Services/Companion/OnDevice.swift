@@ -131,22 +131,34 @@ nonisolated struct OnDeviceEmotionReader: EmotionReader {
     /// as what it is. Context only: the message alone is read.
     var earlier: [String] = []
 
+    /// (18 December 2026: the earlier wording's example, "relief after something hard is relief", had the
+    /// model call nearly every message relief; everyday messages now read as neutral unless a feeling is there.)
+    static let instructions = """
+        You read the emotions a person expresses in their latest chat message. Choose up to three from the given \
+        labels, each with a strength, only for feelings the message actually expresses. Most everyday messages \
+        (a greeting, a question, a plan, small talk) express little or nothing: then choose neutral, or the one \
+        feeling that is clearly there. Read what they mean in context, not single words: a joke or sarcasm is not \
+        distress, and venting about a thing is annoyance, not grief. Include mixed feelings when they are there. \
+        The earlier turns are context only: rate the latest message.
+        """
+
+    /// Loads the model ahead of the first message, so that one isn't read by the fallback while it loads.
+    static func prewarm() {
+        guard OnDevice.isAvailable else { return }
+        LanguageModelSession(instructions: instructions).prewarm()
+    }
+
     func read(_ text: String) async -> EmotionReading? {
         guard OnDevice.isAvailable else { return nil }
-        let session = LanguageModelSession(instructions: """
-            You read the emotions a person expresses in their latest chat message. Choose up to three from the given \
-            labels, each with a strength. Read what they mean in context, not single words: relief after something \
-            hard is relief, a joke or sarcasm is not distress, and venting about a thing is annoyance or frustration, \
-            not grief. Include mixed feelings; if nothing is expressed, choose neutral. The earlier turns are context \
-            only: rate the latest message.
-            """)
+        let session = LanguageModelSession(instructions: Self.instructions)
         let context = earlier.isEmpty ? "" : "Earlier in the conversation:\n" + earlier.map { String($0.prefix(600)) }.joined(separator: "\n") + "\n\n"
         do {
             let generated = try await session.respond(to: context + "Latest message:\n" + String(text.prefix(2000)),
                                                       generating: GeneratedEmotionReading.self).content
             var scores: [GoEmotion: Double] = [:]
             for emotion in generated.emotions {
-                guard let label = GoEmotion(rawValue: emotion.label.lowercased().trimmingCharacters(in: .whitespaces)) else { continue }
+                // (Its own words for a feeling are read too: "hope" is optimism, "anxiety" nervousness)
+                guard let label = GoEmotion.from(word: emotion.label) else { continue }
                 scores[label] = max(scores[label] ?? 0, Self.scoreByStrength[emotion.strength] ?? 0.5)
             }
             return scores.isEmpty ? nil : EmotionReading(scores)

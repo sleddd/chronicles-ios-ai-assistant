@@ -874,8 +874,12 @@ public struct UpdateWellnessTool: LocalTool {
         let topic = await context.topicID(["Wellness"])
         if let topic, await context.isKeptFromAI(topic: topic) { return "They've kept Wellness from AI in Chronicles, so it can't be changed from here." }
         guard let writer = await context.writer() else { return "Smith is locked; unlock first." }
-        let undo = try await writer.saveWellness(entryID: await context.wellnessEntryID(day), day: day, set: set, addWater: add, topicID: topic)
-        if case .deleteEntry(let id) = undo { await context.noteWellnessEntry(day, id) }
+        // Only a card they started: Smith never makes one
+        guard let cardID = await context.wellnessEntryID(day) else {
+            return "There's no wellness card for \(day == context.today ? "today" : Day.short(day)) yet, and you never make one. "
+                + "Tell them it isn't saved: they start the card in Chronicles, then you can fill it in."
+        }
+        let undo = try await writer.saveWellness(entryID: cardID, day: day, set: set, addWater: add, topicID: topic)
         let writeResult = WriteResult(summary: "Updated \(day == context.today ? "today's" : Day.short(day) + "'s") wellness card: \(what).", undo: undo)
         await context.didWrite(writeResult)
         return writeResult.summary

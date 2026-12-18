@@ -252,8 +252,7 @@ public enum HealthInsights {
         let dayList = HealthCompare.days(max(from, Day.addDays(end, -(maxDays - 1))), end)
         let sessions = HealthLibrary.exerciseSessions(all, topics: topics)
         // Every day's check-in, Apple Health included, and what they ate
-        let checkIns = WellnessDay.oneADay(all.filter { $0.metadata["_widgetType"]?.string == "wellness-checkin" }
-            .compactMap { WellnessDay(entryID: String($0.id), fields: $0.metadata["_customFields"] ?? [:]) })
+        let checkIns = WellnessDay.read(all)
         let appleByDay = Dictionary(checkIns.map { ($0.date, $0.appleHealth) }, uniquingKeysWith: { first, second in first.merging(second) { _, new in new } })
         if let latest = checkIns.filter({ !$0.appleHealthProfile.isEmpty || !$0.appleHealthMedications.isEmpty }).max(by: { $0.date < $1.date }) {
             profile.appleProfile = latest.appleHealthProfile

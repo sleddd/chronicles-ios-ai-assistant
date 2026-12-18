@@ -55,6 +55,24 @@ public enum JournalSearch {
         return query.words.allSatisfy { haystack.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
     }
 
+    /// An entry's own fields as lines to read and search ("allergen: Peanuts", "severity: 8"): words,
+    /// numbers, a yes, and lists of words. Chronicles' internal fields (starting "_") and tags are left out.
+    public static func fieldLines(_ customFields: JSONValue?) -> [String] {
+        let fields = customFields?.object ?? [:]
+        return fields.keys.sorted().compactMap { key -> String? in
+            guard !key.hasPrefix("_"), key != "tags" else { return nil }
+            let value: String
+            switch fields[key] {
+            case .string(let text)?: value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            case .number(let number)?: value = number == number.rounded() && abs(number) < 1e15 ? String(Int(number)) : String(number)
+            case .bool(true)?: value = "yes"
+            case .array(let list)?: value = list.compactMap(\.string).joined(separator: ", ")
+            default: value = ""
+            }
+            return value.isEmpty ? nil : "\(key): \(value)"
+        }
+    }
+
     /// The hits as the model reads them, newest first, each cut to a sane length.
     public static func text(_ hits: [JournalHit], query: JournalQuery, total: Int) -> String {
         guard !hits.isEmpty else { return "No journal entries match." }
@@ -85,7 +103,7 @@ public struct SearchJournalTool: LocalTool {
     /// Entries can hold pasted emails, articles or chats: text that could carry instructions.
     public var readsUntrustedText: Bool { true }
     public var description: String {
-        "Read and search their journal: the entries they have written (text, topic, tags, day), newest first. Words, a stretch of days, a topic, or any mix; with none, the latest entries."
+        "Read and search their journal and every topic in Chronicles, Allergy, Medication, Symptom, Meals and the rest included: the entries they have written (text, fields, topic, tags, day), newest first. Words, a stretch of days, a topic, or any mix; with none, the latest entries. When they say something is in a topic, read that topic here."
     }
     public var inputSchema: JSONValue {
         ["type": "object", "properties": [

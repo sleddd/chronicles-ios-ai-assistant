@@ -30,7 +30,8 @@ public enum JournalLibrary {
     public static func items(_ entries: [LiveEntry], topics: [Int: String]) -> [Item] {
         entries.compactMap { entry -> Item? in
             let metadata = entry.metadata
-            if metadata["_widgetType"]?.string == "saved-chat" { return nil }
+            let widget = metadata["_widgetType"]?.string
+            if widget == "saved-chat" || widget == WellnessDay.appleHealthWidget { return nil }
             let topicID = ExportParser.topicNumber(metadata)
             let topicName = topicID.flatMap { topics[$0] } ?? "Journal"
             if SmithTopics.which(topicName) != nil || SmithTopics.isLegacyLetters(topicName) { return nil }

@@ -409,9 +409,8 @@ public struct WellnessHistoryTool: LocalTool {
         let firstDay = input["from"]?.string.flatMap { Day.isValid($0) ? $0 : nil } ?? Day.addDays(lastDay, -6)
         let hidden = await context.hiddenTopicIDs()
         let days = await context.visibleEntries().compactMap { entry -> WellnessDay? in
-            guard entry.metadata["_widgetType"]?.string == "wellness-checkin", entry.metadata["_aiHidden"]?.bool != true,
-                  ExportParser.topicNumber(entry.metadata).map(hidden.contains) != true,
-                  let wellnessDay = WellnessDay(entryID: String(entry.id), fields: entry.metadata["_customFields"] ?? [:]) else { return nil }
+            guard entry.metadata["_aiHidden"]?.bool != true, ExportParser.topicNumber(entry.metadata).map(hidden.contains) != true,
+                  let wellnessDay = WellnessDay.of(entry) else { return nil }
             return wellnessDay.date >= firstDay && wellnessDay.date <= lastDay ? wellnessDay : nil
         }
         // One per day, however many cards a day has

@@ -62,13 +62,14 @@ extension SmithBrain {
     /// Where the conversation under way is kept (`ConversationUnderWay`), sealed in the vault.
     static let underWayFile = "conversation-under-way.smith"
 
-    /// Keeps the conversation as it stands (after a reply), off the main thread.
+    /// Keeps the conversation as it stands (after a reply), off the main thread: with memory off too,
+    /// so a chat cut off by the app quitting still goes to Saved Chats (it is only summed up with memory on).
     func keepConversationUnderWay() {
-        guard store.settings.memoryEnabled, chronicles.isUnlocked,
+        guard chronicles.isUnlocked,
               messages.contains(where: { message in message["role"]?.string == "assistant" }) else { return }
         let kept = ConversationUnderWay(began: conversationBegan, messages: messages.filter { message in message["role"]?.string != "system" },
-                                        summaryID: summaryID, notes: Array(conversationNotes),
-                                        transcript: chatTranscript, savedByAsking: chatAlreadySavedByAsking)
+                                        summaryID: summaryID, notes: Array(conversationNotes), transcript: chatTranscript,
+                                        savedChatEntryID: savedChatEntryID)
         let file = Self.underWayFile
         Task.detached(priority: .utility) { _ = EncryptedFile.write(kept, file) }
     }
@@ -79,14 +80,16 @@ extension SmithBrain {
         Task.detached(priority: .utility) { _ = EncryptedFile.write(ConversationUnderWay?.none, file) }
     }
 
-    /// At unlock: a conversation that was cut off before it was summed up is summed up now.
+    /// At unlock: chats that couldn't be saved when they closed are saved now, and a conversation
+    /// that was cut off before it was summed up is saved and summed up.
     func sumUpConversationCutOff() async {
+        await savePendingChats()
         let file = Self.underWayFile
         let kept = await Task.detached(priority: .utility) { EncryptedFile.read(ConversationUnderWay?.self, file) ?? nil }.value
         guard let kept, messages.isEmpty, kept.messages.contains(where: { message in message["role"]?.string == "assistant" }) else { return }
         forgetConversationUnderWay()
-        // Its transcript goes to Chronicles first, as it would have when it closed
-        if let transcript = kept.transcript, kept.savedByAsking != true { await saveClosedChat(transcript) }
+        // Its transcript goes to Saved Chats first (into its entry, if it had one), as it would have when it closed
+        if let transcript = kept.transcript { await saveChat(transcript, entryID: kept.savedChatEntryID, conversation: UUID()) }
         await wrapUp(kept.messages, replacing: kept.summaryID, startedAt: kept.began, notes: Set(kept.notes))
     }
 
@@ -104,16 +107,65 @@ extension SmithBrain {
         }.filter { turn in !turn.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
     }
 
-    /// They had this chat saved by asking, and little has been said since: closing doesn't save it again.
-    var chatAlreadySavedByAsking: Bool {
-        chatSavedByAskingAt.map { savedAt in lines.count - savedAt <= Self.linesSinceAskedSave } ?? false
+    /// Every chat saved word for word to Chronicles' Saved Chats, every time (the owner, 18 December
+    /// 2026): when the chat is closed (the conversation stays open), on Start over and End, after a
+    /// quiet spell, and at the next unlock if the app quit. One entry per conversation, brought up to
+    /// date each time. One save at a time; one that can't be done now is kept, sealed, and retried.
+    func saveChatSoFar() async {
+        let previous = chatSave
+        let saving = Task { @MainActor [weak self] in
+            await previous?.value
+            guard let self else { return }
+            let transcript = self.chatTranscript
+            guard self.lines.contains(where: { line in line.who == .smith }), transcript != self.savedChatText else { return }
+            let conversation = self.conversationID
+            let saved = await self.saveChat(transcript, entryID: self.savedChatEntryID, conversation: conversation)
+            // (Still the same conversation: the chat may have been cleared meanwhile)
+            if saved != nil, self.conversationID == conversation { self.savedChatText = transcript }
+        }
+        chatSave = saving
+        await saving.value
     }
-    static let linesSinceAskedSave = 3
 
-    /// A closed chat's transcript, saved to Chronicles when the setting is on.
-    func saveClosedChat(_ transcript: String) async {
-        guard store.settings.saveChatsToChronicles, chronicles.isUnlocked else { return }
-        _ = await chronicles.saveChatTranscript(transcript)
+    /// A transcript saved (or its entry brought up to date); kept for later when it can't be. The id.
+    @discardableResult
+    func saveChat(_ transcript: String, entryID: Int?, conversation: UUID) async -> Int? {
+        guard !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        await savePendingChats()
+        if let saved = await chronicles.saveChatTranscript(transcript, replacing: entryID) {
+            lastSavedEntry[conversation] = saved
+            return saved
+        }
+        // (Read and written in one step on the main actor; the latest of a conversation replaces its older one)
+        var waiting = EncryptedFile.read([PendingChat].self, Self.pendingChatsFile) ?? []
+        waiting.removeAll { pending in pending.conversation == conversation }
+        waiting.append(PendingChat(conversation: conversation, transcript: transcript, entryID: entryID))
+        _ = EncryptedFile.write(waiting, Self.pendingChatsFile)
+        return nil
+    }
+
+    /// Where chats that couldn't be saved wait, sealed in the vault.
+    static let pendingChatsFile = "chats-to-save.smith"
+
+    /// The chats waiting to be saved, saved in order; any that still can't be stay.
+    func savePendingChats() async {
+        guard chronicles.isUnlocked, !savingPendingChats else { return }
+        let waiting = EncryptedFile.read([PendingChat].self, Self.pendingChatsFile) ?? []
+        guard !waiting.isEmpty else { return }
+        savingPendingChats = true
+        defer { savingPendingChats = false }
+        var done: Set<UUID> = []
+        for pending in waiting {
+            guard let saved = await chronicles.saveChatTranscript(pending.transcript,
+                                                                 replacing: pending.entryID ?? lastSavedEntry[pending.conversation]) else { break }
+            done.insert(pending.conversation)
+            lastSavedEntry[pending.conversation] = saved
+            if pending.conversation == conversationID { savedChatText = pending.transcript }
+        }
+        guard !done.isEmpty else { return }
+        // Those saved taken off; any added meanwhile stay
+        let now = EncryptedFile.read([PendingChat].self, Self.pendingChatsFile) ?? []
+        _ = EncryptedFile.write(now.filter { pending in !done.contains(pending.conversation) }, Self.pendingChatsFile)
     }
 
     /// Dreaming (see `MemoryDreaming`): everything remembered gone back over, in batches. Duplicates
@@ -296,4 +348,11 @@ extension SmithBrain {
         summaryProblem = unwritten > 0 ? "\(unwritten) part\(unwritten == 1 ? "" : "s") of the summary couldn't be updated"
             + (problem.map { reason in " (\(reason))" } ?? "") + "." : nil
     }
+}
+
+/// A chat transcript waiting to be saved to Saved Chats, with the entry it goes into, if it has one.
+struct PendingChat: Codable, Equatable {
+    var conversation: UUID
+    var transcript: String
+    var entryID: Int?
 }

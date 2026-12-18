@@ -245,7 +245,7 @@ func seededServer() throws -> FakeChronicles {
         #expect(laterRefresh.journal.isEmpty)
     }
 
-    /// The journal itself can be read and searched: every entry Chronicles lets the AI
+    /// The journal and every topic can be read and searched: every entry Chronicles lets the AI
     /// app see, on the device, newest first. A hidden one is never there, a "never
     /// mention" topic is left out, and an entry hidden later drops out at the next refresh.
     @Test func journalEntriesCanBeSearchedUnlessHidden() async throws {
@@ -261,9 +261,12 @@ func seededServer() throws -> FakeChronicles {
         #expect(searchResult.hits.map(\.id) == [20] && searchResult.total == 1)
         #expect(searchResult.hits.first?.text.contains("landlord meeting went badly") == true)
         #expect(searchResult.hits.first?.day == "2026-11-20")
-        // Nothing asked for: the latest first
+        // Nothing asked for: the latest first, every topic (forms too)
         searchResult = await sync.searchJournal(JournalQuery())
-        #expect(searchResult.hits.map(\.id) == [21, 20])
+        #expect(Set(searchResult.hits.map(\.id)) == [21, 50, 40, 20, 10] && searchResult.hits.first?.id == 21)
+        // A topic with a form of its own is found by its fields (the dose is only in a field)
+        let dose = await sync.searchJournal(JournalQuery(words: ["1000 IU"]))
+        #expect(dose.hits.map(\.id) == [40] && dose.hits.first?.text.contains("dosage: 1000 IU") == true)
         // A tag, a stretch of days, a topic
         #expect(await sync.searchJournal(JournalQuery(words: ["walks"])).hits.map(\.id) == [21])
         #expect(await sync.searchJournal(JournalQuery(from: "2026-11-21", to: "2026-11-30")).hits.map(\.id) == [21])
@@ -282,7 +285,7 @@ func seededServer() throws -> FakeChronicles {
         server.lock.withLock { server.cursor = 2; server.hidden.insert(20) }
         _ = try await sync.refresh(now: now)
         #expect(await sync.searchJournal(JournalQuery(words: ["landlord"])).hits.isEmpty)
-        #expect(await sync.searchJournal(JournalQuery()).hits.map(\.id) == [21])
+        #expect(!(await sync.searchJournal(JournalQuery()).hits.map(\.id)).contains(20))
     }
 
     /// Smith's own check, after decrypting: the server leaves hidden entries out,

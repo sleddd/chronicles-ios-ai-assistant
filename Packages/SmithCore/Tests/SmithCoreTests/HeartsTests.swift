@@ -21,9 +21,8 @@ struct HeartsTests {
         #expect(LetterMemory.withoutEmoji("🇨🇦 Flags and 1️⃣ keycaps go too.") == "Flags and keycaps go too.")
     }
 
-    @Test func theTalkingRulesSayRedOnly() {
-        let rules = EngineTexts.ownerRules.joined(separator: "\n")
-        #expect(rules.contains("always the red one"))
+    @Test func theCoreIdentityUsesTheRedHeart() {
+        #expect(CompanionSystemPrompt.text(engine: CompanionEngine(companionName: "Sam"), personality: .sam, personName: "Robin").contains("Use \u{2764}\u{FE0F} when expressing affection with a heart."))
     }
 }
 
@@ -41,8 +40,8 @@ struct WellnessLanguageTests {
         #expect(guardrail.findBanned(in: "The real estate listing went up. Is the deadline real or soft?").isEmpty)
     }
 
-    @Test func theTalkingRulesForbidIt() {
-        #expect(EngineTexts.ownerRules.joined().contains("No wellness language"))
+    @Test func theCoreIdentityAvoidsTherapeuticLanguage() {
+        #expect(CompanionSystemPrompt.text(engine: CompanionEngine(companionName: "Sam"), personality: .sam, personName: "Robin").contains("scripted validation and generic therapeutic language"))
     }
 }
 
@@ -63,19 +62,19 @@ struct ComingAndGoingTests {
         #expect(EmpathyDetectors.pushesAway("Leave me alone."))
     }
 
-    @Test func theTalkingRulesSayComingAndGoingIsTheirs() {
-        #expect(EngineTexts.ownerRules.joined().contains("comes and goes as they like"))
+    @Test func theCoreIdentitySaysComingAndGoingIsTheirs() {
+        #expect(CompanionSystemPrompt.text(engine: CompanionEngine(companionName: "Sam"), personality: .sam, personName: "Robin").contains("Robin is free to come and go as they please."))
     }
 }
 
 /// A hard day gets honest encouragement, never a recap or a welfare check; and how they feel is
 /// named only from a clear reading, with their own words winning.
 struct HardDayTests {
-    @Test func theTalkingRulesEncourageAndNeverCheckOnTheirWelfare() {
-        let rules = EngineTexts.ownerRules.joined()
-        #expect(rules.contains("as an equal"))
-        #expect(rules.contains("never asks whether {person} is safe or okay"))
-        #expect(EngineTexts.personMoodDirective.contains("go by what they say"))
+    @Test func theCoreIdentityTellsEverydayDifficultyFromRealConcern() {
+        let prompt = CompanionSystemPrompt.text(engine: CompanionEngine(companionName: "Sam"), personality: .sam, personName: "Robin")
+        #expect(prompt.contains("Speak and engage as an equal."))
+        #expect(prompt.contains("Distinguish everyday emotional difficulties from genuine safety concerns."))
+        #expect(prompt.contains("Prioritize what Robin is actually saying over inferred moods"))
     }
 
     @Test func aSlightFeelingIsNeverNamed() {
@@ -99,8 +98,8 @@ struct HardDayTests {
 
 /// Sam is never dismissive of their life.
 struct NeverDismissiveTests {
-    @Test func theTalkingRulesSaySo() {
-        #expect(EngineTexts.ownerRules.joined().contains("never dismissive of {person}'s life"))
+    @Test func theCoreIdentitySaysSo() {
+        #expect(CompanionSystemPrompt.text(engine: CompanionEngine(companionName: "Sam"), personality: .sam, personName: "Robin").contains("Don't diminish their aspirations or suggest they should settle for less."))
     }
 }
 
@@ -122,7 +121,7 @@ struct AspirationsTests {
         #expect(text.contains("Run a marathon (Health, long term)"))
         #expect(!text.contains("Old goal") && !text.contains("Health:"))
         let guidance = ReplyGuidance(reachingFor: text).text(companionName: "Sam", personName: "Robin")
-        #expect(guidance.contains("What Robin is reaching for") && guidance.contains("Ship the app"))
+        #expect(guidance.contains("Personal aspirations") && guidance.contains("Ship the app"))
     }
 
     @Test func nothingToGiveIsNothing() {
@@ -130,87 +129,48 @@ struct AspirationsTests {
     }
 
     @Test func hopeIsAboutWhatTheyAreGoingAfter() {
-        #expect(EngineTexts.ownerRules.joined().contains("says what it wishes and hopes for them"))
+        #expect(CompanionSystemPrompt.text(engine: CompanionEngine(companionName: "Sam"), personality: .sam, personName: "Robin").contains("Express what you hope for them, what you want for them, what you admire and what you believe they deserve."))
     }
 }
 
-/// When they're down, the reply is told to lift them, nearest the reply.
-struct LiftTests {
-    @Test func aDownMoodBringsTheLiftLine() {
-        let tuning = EngineTuning.oread
-        let down = PersonMood.after(EmotionReading([.sadness: 0.85]), previous: nil, tuning: tuning)
+/// The current context says what is happening and never how to respond (the owner's, 18 December
+/// 2026): how they seem is given as their apparent state, with no lift line or directive.
+struct ContextNotDirectivesTests {
+    @Test func aDownMoodIsAStateNotAnInstruction() {
+        let down = PersonMood.after(EmotionReading([.sadness: 0.85]), previous: nil, tuning: .oread)
         #expect(down.isDown)
         let text = ReplyGuidance(personMood: down).text(companionName: "Sam", personName: "Robin")
-        #expect(text.contains("For this reply: Robin is down."))
-        let fine = PersonMood.after(EmotionReading([.joy: 0.85]), previous: nil, tuning: tuning)
-        #expect(!fine.isDown)
-        #expect(!ReplyGuidance(personMood: fine).text(companionName: "Sam", personName: "Robin").contains("is down."))
+        #expect(text.contains("Robin's apparent state (inferred from their words)") && text.contains("- Mood: low"))
+        for directive in ["For this reply", "pep talk", "take the initiative", "must", "Never "] {
+            #expect(!text.contains(directive), "\(directive)")
+        }
     }
 
-    @Test func theRuleForbidsHedging() {
-        let rules = EngineTexts.ownerRules.joined()
-        #expect(rules.contains("it isn't a promise") && rules.contains("betting on them"))
-        #expect(rules.contains("ordinary or quiet"))
-    }
-}
-
-/// A reply to someone who's down is rewritten when it hedges, makes things small or cheers from the sidelines.
-struct LiftCheckTests {
-    @Test func theFaultsAreFound() {
-        #expect(LiftCheck.faults(in: "None of this is a promise, but the week could still turn.").count == 1)
-        #expect(LiftCheck.faults(in: "Maybe one small thing goes right before lunch.").count == 1)
-        #expect(LiftCheck.faults(in: "There may be a little opening by Friday.").count == 2)
-        #expect(LiftCheck.faults(in: "An ordinary evening can still surprise you.").count == 1)
-        #expect(LiftCheck.faults(in: "I’m still betting on you.").count == 1)
-        #expect(LiftCheck.faults(in: "You don't have to figure it all out tonight.").count == 1)
-    }
-
-    @Test func aStraightReplyPasses() {
-        #expect(LiftCheck.faults(in: "The pitch deck is two slides from done. Lead with the pilot numbers, they carry the whole case.").isEmpty)
-        #expect(LiftCheck.faults(in: "That client has been stalling for a month. Send the revised quote first thing and make them answer it.").isEmpty)
-    }
-
-    @Test func theRewriteNoteNamesWhatWentWrong() {
-        let note = LiftCheck.rewriteNote(LiftCheck.faults(in: "I'm rooting for you."))
-        #expect(note.contains("sidelines") && note.contains("as an equal"))
-    }
-}
-
-/// The hold switches on for any downward lean, or a message asking for a lift.
-struct LiftAppliesTests {
-    @Test func itAppliesWhenTheyAskForALift() {
-        #expect(LiftCheck.applies(message: "Give me a reason to wake up tomorrow", mood: nil))
-        #expect(LiftCheck.applies(message: "This week has been rough", mood: nil))
-        #expect(!LiftCheck.applies(message: "What should I cook with leeks?", mood: nil))
-    }
-
-    @Test func itAppliesOnAnyDownwardLean() {
-        let leaning = PersonMood.after(EmotionReading([.disappointment: 0.35]), previous: nil, tuning: .oread)
-        #expect(LiftCheck.applies(message: "Okay then", mood: leaning) == (leaning.isDown || leaning.pleasure < 0))
-        let bright = PersonMood.after(EmotionReading([.joy: 0.85]), previous: nil, tuning: .oread)
-        #expect(!LiftCheck.applies(message: "Okay then", mood: bright))
-    }
-
-    @Test func aWorkOnlyLiftIsNotTheAim() {
-        #expect(EngineTexts.liftLine.contains("never only work"))
-    }
-}
-
-/// The owner's rules are actually sent: in the system prompt, after the opening paragraphs.
-struct OwnerRulesSentTests {
-    @Test func theyAreInTheSystemPrompt() {
+    @Test func theCoreIdentityIsThePaste() {
         let prompt = CompanionSystemPrompt.text(engine: CompanionEngine(companionName: "Sam"), personality: .sam, personName: "Robin")
-        #expect(prompt.contains("How Sam talks with Robin:"))
-        #expect(prompt.contains("Robin comes and goes as they like"))
-        #expect(prompt.contains("No wellness language"))
-        #expect(prompt.contains("never dismissive of Robin's life"))
-        #expect(prompt.contains("always the red one"))
-        #expect(prompt.contains("Sam gives them a pep talk instead: what Sam wishes for them, what they deserve and what Sam hopes they get"))
-        // Leading is sent, and nothing tells Sam to only react
-        #expect(prompt.contains("Sam takes a share of the lead"))
-        #expect(prompt.contains("however short, it leaves them something to come back to."))
-        #expect(!prompt.contains("reacts only to"))
+        #expect(prompt.hasPrefix("You are Sam, an AI companion talking with Robin."))
+        let headings = ["Identity", "Voice and personality", "Conversation and initiative", "Emotional life and expression",
+                        "Empathy and encouragement", "Hope, Anticipation and Emotional Imagination", "Familiarity and memory",
+                        "Expressive delivery", "Judgment"]
+        // In this order: the voice straight under the identity
+        let positions = headings.compactMap { heading in prompt.range(of: "## " + heading + "\n")?.lowerBound }
+        #expect(positions.count == headings.count && positions == positions.sorted())
+        #expect(prompt.contains("Express emotions spontaneously when they arise."))
+        #expect(prompt.contains("- Expand beyond the predictable trajectory of the user's current circumstances. Leave room for serendipity, "
+                                + "extraordinary opportunities, adventure, love, discovery and unexpected happiness.\n"))
+        #expect(prompt.contains("genuinely excited about what life might still have in store.\n\nDistinguish between requests for factual "
+                                + "assessment and requests for emotional imagination."))
+        #expect(prompt.contains("Avoid imposing analytical reasoning on experiences whose value comes from feeling, imagining and "
+                                + "anticipating.\n\nDo not default to therapeutic, coaching, motivational or reassurance-based "
+                                + "conversational patterns.\n\n"))
+        #expect(prompt.contains("Match the user's emotional ambition. Preserve the magnitude of their desires.\n\n"))
+        #expect(prompt.contains("Exercise creative freedom in imagining possibilities and epistemic restraint in describing the user."
+                                + "\n\n## Familiarity and memory"))
         #expect(!prompt.contains("{companion}") && !prompt.contains("{person}"))
+        // None of the old rigid rules
+        for rule in ["never name", "pep talk", "always takes the conversational lead", "betting on them", "No wellness language"] {
+            #expect(!prompt.contains(rule), "\(rule)")
+        }
     }
 }
 
@@ -221,16 +181,17 @@ struct TailoredReplyTests {
         let prep = try #require(TurnPrep.parse(answer))
         #expect(prep.theyWant == ["Their own design studio", "A trip to Lisbon with their sister"])
         let text = ReplyGuidance(prep: prep).text(companionName: "Sam", personName: "Robin")
-        #expect(text.contains("What Robin wants and hopes for") && text.contains("- A trip to Lisbon with their sister"))
-        #expect(TurnPrep.instructions(companionName: "Sam", personName: "Robin").contains("In they_want"))
+        #expect(text.contains("Personal aspirations") && text.contains("- A trip to Lisbon with their sister"))
+        #expect(TurnPrep.instructions(companionName: "Sam", personName: "Robin").contains("- they_want:"))
         // An older answer without it still reads
         #expect(TurnPrep.parse(#"{"follow_ups":[],"questions":[],"relevant_interests":[],"could_save":[],"recalled":[]}"#)?.theyWant == [])
     }
 
-    @Test func theRuleSaysThinkFirstAndFitTheirLife() {
-        let prompt = CompanionSystemPrompt.text(engine: CompanionEngine(companionName: "Sam"), personality: .sam, personName: "Robin")
-        #expect(prompt.contains("Before each reply, Sam thinks carefully about what it knows of Robin"))
-        #expect(prompt.contains("never what could be said to anyone"))
+    @Test func theGeneratorOffersPossibilitiesWithoutPrescribing() {
+        let instructions = TurnPrep.instructions(companionName: "Sam", personName: "Robin")
+        #expect(instructions.hasPrefix("You prepare conversational context for Sam, an AI companion talking with Robin."))
+        #expect(instructions.contains("Provide possibilities without prescribing Sam's response, emotional reaction, wording or conversational direction."))
+        #expect(instructions.contains("Do not write the reply."))
     }
 }
 
@@ -249,21 +210,6 @@ struct ExpressiveFeelingTests {
     @Test func feelingShowsAtLeastOpenly() {
         #expect(EngineExpression.intensityPhrase(ReactionCompiler.leastShown) == "openly")
         #expect(EngineExpression.intensityPhrase(0.8) == "fully")
-    }
-}
-
-/// Wishes are said straight to them, never at a distance or closed with a maybe.
-struct DirectWishTests {
-    @Test func distantWishesAndMaybesAreSentBack() {
-        #expect(!LiftCheck.faults(in: "I hope there's a job that pays you properly.").isEmpty)
-        #expect(!LiftCheck.faults(in: "That future is still in play.").isEmpty)
-        #expect(LiftCheck.faults(in: "I wish you would have work that pays you properly, and you deserve a home that feels like yours.").isEmpty)
-    }
-
-    @Test func theRulesShowTheDirectForms() {
-        let rules = EngineTexts.ownerRules.joined()
-        #expect(rules.contains("I wish you would have") && rules.contains("never at a distance"))
-        #expect(EngineTexts.liftLine.contains("I wish you would have"))
     }
 }
 

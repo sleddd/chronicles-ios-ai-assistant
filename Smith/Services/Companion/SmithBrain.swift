@@ -344,11 +344,11 @@ final class SmithBrain {
                                     keyThings: smithContext.overview?.keyThingsText(), lastConversation: (when: "…", about: "…"),
                                     likes: ["…"], recalled: ["…"], prep: TurnPrep(followUps: ["…"], questions: ["…"]),
                                     reachingFor: Aspirations.text(store.snapshot, today: smithContext.today))
-        moment += "\n\nWith each reply, straight after the current reaction, the guidance for it: Sam's role; how they seem, "
-            + "read on this device from their words; the key things happening right now from Chronicles (not in a time of "
-            + "crisis); what they're reaching for (their vision and goals in Chronicles); and, as the memory settings allow, the last conversation, how they like Sam to be and what was recalled "
-            + "for the message; then the potential topics or questions from the assessment (below). For example, with today's "
-            + "key things as they stand:\n"
+        moment += "\n\nWith each reply, after Sam's emotional state, the rest of the current context (information only, no "
+            + "instructions): how they seem, read on this device from their words; their circumstances from Chronicles (not in a "
+            + "time of crisis); their aspirations; their health; and, as the memory settings allow, the recent conversation, how they "
+            + "like Sam to be and the relevant memories; then the possible conversation threads and what could be saved, from the "
+            + "guidance step (below). For example, with today's circumstances as they stand:\n"
             + example.text(companionName: CompanionName.resolved(store.settings.name), personName: SmithContext.userName(store.snapshot))
         for rule in safety.extraRules { moment += "\n\n" + rule.text }
         if ChatSafety.baselineSent, !safety.safeMode {
@@ -365,9 +365,8 @@ final class SmithBrain {
             + "and what is known about them (the key things happening right now, memory's core with the threads still open and what "
             + "was asked lately, all of their interests, what was recalled for the message as candidates to choose from, and from "
             + "Chronicles their day, goals and what they've eaten today, as Chronicles shares them with AI), "
-            + "chooses which recalled items fit, and notes follow-ups, questions "
-            + "about their life, and their "
-            + "interests and events that could come in. Its instructions:\n"
+            + "chooses which recalled items fit, and notes what could enrich the next interaction, without prescribing the reply. "
+            + "Its instructions:\n"
             + TurnPrep.instructions(companionName: CompanionName.resolved(store.settings.name),
                                     personName: SmithContext.userName(store.snapshot))
             + "\nNot in a time of crisis, and not for briefings. Each reply's \"What was sent\" shows the guidance it went with."
@@ -598,13 +597,32 @@ final class SmithBrain {
         }
     }
 
-    /// Clears this chat. Nothing is kept from it: no summary, no facts.
+    /// Clears this chat. Its transcript is saved to Saved Chats like every chat; nothing else is kept
+    /// from it (no summary, no facts).
     func startOver() {
         quiet()
-        // Nothing from it is kept: a summary saved at a pause goes too
+        // Nothing else from it is kept: a summary saved at a pause goes too
         if let savedSummaryID = summaryID { store.deleteConversation(savedSummaryID) }
         summaryID = nil
+        let ending = endingChat()
         clearChat()
+        forgetConversationUnderWay()
+        Task { await saveEndingChat(ending) }
+    }
+
+    /// The chat about to be cleared, for Saved Chats: its transcript (nil when there's nothing new to save).
+    private func endingChat() -> (transcript: String?, entryID: Int?, conversation: UUID, previous: Task<Void, Never>?) {
+        let hasReply = lines.contains { line in line.who == .smith }
+        let transcript = chatTranscript
+        return (hasReply && transcript != savedChatText ? transcript : nil, savedChatEntryID, conversationID, chatSave)
+    }
+
+    /// Saves a cleared chat once any save of it already under way is done (so it goes into the same entry).
+    private func saveEndingChat(_ ending: (transcript: String?, entryID: Int?, conversation: UUID, previous: Task<Void, Never>?)) async {
+        await ending.previous?.value
+        guard let transcript = ending.transcript else { return }
+        // (A save that finished meanwhile may have made the entry)
+        await saveChat(transcript, entryID: ending.entryID ?? lastSavedEntry[ending.conversation], conversation: ending.conversation)
     }
 
     /// Smith locked: whatever was under way stops. A reply still arriving could
@@ -623,13 +641,14 @@ final class SmithBrain {
     private func clearChat() {
         conversationBegan = Date()
         conversationID = UUID()
+        savedChatText = nil
         messages = []; lines = []; turns = []; noted = []
         reactionsSent = [:]; lastReactionNotes = []
         frozen = nil
         engineState = CompanionEngine(companionName: CompanionName.fallback).initialState(for: .default)
         lastPersonMessageAt = nil
         appraisedLineID = nil
-        conversationMemory = nil; conversationMemoryRead = false; conversationLastTalk = nil; conversationLikes = []; conversationSpokeToday = false; leadsOpened = []; chatSavedByAskingAt = nil
+        conversationMemory = nil; conversationMemoryRead = false; conversationLastTalk = nil; conversationLikes = []; conversationSpokeToday = false
         memoryShown = nil; conversationNotes = []
         messageRecall = nil; recallShown = []; turnPrep = nil; turnPrepLineID = nil; turnPrepPreparedFrom = nil; turnPrepChosen = []
         saveOfferedLastTurn = false
@@ -661,10 +680,15 @@ final class SmithBrain {
     @ObservationIgnored private var conversationLastTalk: (when: String, about: String)?
     @ObservationIgnored private var conversationLikes: [String] = []
     @ObservationIgnored private var conversationSpokeToday = false
-    /// How many lines the chat had when they asked for it to be saved (nil: they haven't).
-    @ObservationIgnored var chatSavedByAskingAt: Int?
-    /// What Sam was given to open in this conversation, so the same thing isn't handed over twice.
-    @ObservationIgnored private var leadsOpened: Set<String> = []
+    /// Chats that couldn't be saved when they closed are being saved now (`savePendingChats`).
+    @ObservationIgnored var savingPendingChats = false
+    /// Each conversation's entry in Saved Chats, once saved (recorded by every save, so one finishing after
+    /// the chat was cleared still counts), and the transcript this conversation's entry holds (`saveChatSoFar`).
+    @ObservationIgnored var lastSavedEntry: [UUID: Int] = [:]
+    var savedChatEntryID: Int? { lastSavedEntry[conversationID] }
+    @ObservationIgnored var savedChatText: String?
+    /// The save under way, so saves run one after another.
+    @ObservationIgnored var chatSave: Task<Void, Never>?
     /// The fewest words in a message for how they seem to go with the reply.
     static let wordsToReadMood = 4
     /// How hard the model thinks before a chat reply.
@@ -764,7 +788,8 @@ final class SmithBrain {
             let earlier = talk[..<latestIndex].suffix(2).filter { line in !line.text.isEmpty }
                 .map { line in (line.who == .you ? "Them: " : "Sam: ") + line.text }
             let read = await EmotionReadingRace.readTellingSource(latestMessageText, preferred: OnDeviceEmotionReader(earlier: Array(earlier)))
-            let reading = read.reading
+            // Nothing guessed when the model didn't answer; in a few words only an unmistakable feeling counts (EmotionReadingRace.forEngine)
+            let reading = EmotionReadingRace.forEngine(read.reading, fromModel: read.fromModel, message: latestMessageText)
             moodReadByModel = read.fromModel
             engineState = smithContext.engine.personMessage(text: latestMessageText, reading: reading,
                                                             personality: smithContext.personality, state: engineState).state
@@ -807,31 +832,24 @@ final class SmithBrain {
         // (it read the whole conversation); otherwise only what clearly fits on its own
         let recalled = guidance.chosen ?? memory.recall.clear
         recallShown.formUnion(recalled.map(\.item.id))
-        // Everything the reply is given about them, in one block: Sam's role, how they seem, the key
-        // things happening now (not in a time of crisis), the last conversation, how they like Sam
-        // to be, what was recalled, and the potential topics or questions from the assessment
+        // Their allergies, conditions and medications, read from their topics for every reply
+        let healthRecords = await chronicles.journal()
+        // The rest of the current context, information only: how they seem, their circumstances (not in
+        // a time of crisis), aspirations and health, the recent conversation, how they like Sam to be,
+        // what was recalled, possible threads and what could be saved. How Sam responds is the core identity's.
         // How they seem goes only with a message long enough to read it from: a greeting or a word or
-        // two says too little, and a guess about it invites comment on their wording
+        // two says too little…
         let readableMessage = latestMessageText.split(whereSeparator: \.isWhitespace).count >= Self.wordsToReadMood
-        // A message that gives little to go on: Sam leads, with one thing chosen here (not one already
-        // opened in this conversation), or something of its own when there is nothing left to open
-        var lead: ReplyGuidance.Lead?
-        if turnInstruction == nil, !inCrisis, ReplyGuidance.givesLittle(latestMessageText) {
-            let thing = ReplyGuidance.leadCandidates(prep: preparedForReply, lastConversation: conversationLastTalk, overview: smithContext.overview)
-                .first { candidate in !leadsOpened.contains(candidate) }
-            if let thing { leadsOpened.insert(thing) }
-            lead = ReplyGuidance.Lead(thing: thing)
-        }
         // …and only when the on-device model read it: the rough fallback hears only good or bad, and
         // is never passed on as how they feel
         let replyGuidance = ReplyGuidance(today: smithContext.today, personMood: readableMessage && moodReadByModel ? engineState.personMood : nil,
                                           keyThings: inCrisis ? nil : smithContext.overview?.keyThingsText(),
                                           lastConversation: conversationLastTalk, likes: conversationLikes,
                                           recalled: recalled.map { hit in RecallIndex.briefLine(hit.item, today: smithContext.today) },
-                                          prep: preparedForReply, spokeToday: conversationSpokeToday, lead: lead,
+                                          prep: preparedForReply, spokeToday: conversationSpokeToday,
                                           reachingFor: Aspirations.text(store.snapshot, today: smithContext.today),
-                                          health: HealthDataTool.recent(WellnessDay.oneADay(store.snapshot?.wellness ?? [])),
-                                          voiceReminder: LinguisticLibrary.bundled?.profile(id: smithContext.linguisticProfileID).map(LinguisticPrompt.reminder))
+                                          health: HealthDataTool.recent(WellnessDay.oneADay(store.snapshot?.wellness ?? []),
+                                                                        entries: healthRecords.entries, topics: healthRecords.topics))
         let guidanceText = replyGuidance.text(companionName: CompanionName.resolved(store.settings.name),
                                               personName: SmithContext.userName(store.snapshot))
         let currentMoment = currentMomentBlock(momentNote: momentNote, turnInstruction: turnInstruction, guidance: guidanceText)
@@ -863,10 +881,7 @@ final class SmithBrain {
         let present = presenter(reply: reply, state: state, speakAloud: speakAloud, nonverbal: nonverbalVoice)
         // Events arrive off the main thread; an ordered stream keeps sentences in order.
         let (events, sink) = AsyncStream<ChatEvent>.makeStream()
-        // They're down: the reply is held and read before it's shown, and written again if it hedges,
-        // makes their life small or cheers from the sidelines (LiftCheck)
-        let liftTurn = turnInstruction == nil && LiftCheck.applies(message: latestMessageText, mood: engineState.personMood)
-        let holdReply = holdForScreening || liftTurn
+        let holdReply = holdForScreening
         let consumer = consumeReply(events, reply: reply, state: state, holdForScreening: holdReply, present: present)
         do {
             state.began = Date(); state.started = ContinuousClock.now
@@ -874,34 +889,12 @@ final class SmithBrain {
             // The gate on changing anything after reading text from outside the conversation lasts
             // for the conversation: it lifts when they themselves say yes
             let yes = GoAhead.isYes(lastUser)
-            var result = try await runner.run(request, readTheWeb: webRead, personSaidYes: yes) { chatEvent in sink.yield(chatEvent) }
+            let result = try await runner.run(request, readTheWeb: webRead, personSaidYes: yes) { chatEvent in sink.yield(chatEvent) }
             webRead = result.readTheWeb
             sink.finish()
             await consumer.value
             // Stopped meanwhile: what was taken back stays taken back
             guard !Task.isCancelled else { return }
-            // Written again, never cut: only a reply that changed nothing and looked nothing up, so a
-            // rewrite can't do anything twice
-            var rewrites = 0
-            while liftTurn, !state.withheld, rewrites < LiftCheck.maxRewrites, !result.changedData, state.lookups.isEmpty {
-                let found = LiftCheck.faults(in: state.all.joined(separator: " "))
-                guard !found.isEmpty else { break }
-                rewrites += 1
-                var rewrite = request
-                rewrite.system.append(SystemBlock(LiftCheck.rewriteNote(found)))
-                let draftKept = state.all
-                state.all = []
-                let (retryEvents, retrySink) = AsyncStream<ChatEvent>.makeStream()
-                let retryConsumer = consumeReply(retryEvents, reply: reply, state: state, holdForScreening: true, present: present)
-                let retried = try await runner.run(rewrite, readTheWeb: webRead, personSaidYes: yes) { chatEvent in retrySink.yield(chatEvent) }
-                retrySink.finish()
-                await retryConsumer.value
-                guard !Task.isCancelled else { return }
-                // A rewrite that came back empty: the draft before it stands
-                if state.all.isEmpty { state.all = draftKept; break }
-                result = retried
-                webRead = retried.readTheWeb
-            }
             await screenWholeReply(reply: reply, state: state, lastUser: lastUser, screening: screening,
                                    holdForScreening: holdReply, present: present)
             guard !Task.isCancelled else { return }
@@ -941,8 +934,8 @@ final class SmithBrain {
     /// them for this reply, memory included), then a one-off instruction (a greeting, a briefing:
     /// what the button asked for). The rest of memory is reached through the tool.
     private func currentMomentBlock(momentNote: String, turnInstruction: String?, guidance: String) -> String {
-        var block = momentNote + "\n\n" + guidance
-        if let turnInstruction { block += "\n\n" + turnInstruction }
+        var block = guidance.isEmpty ? momentNote : momentNote + "\n\n" + guidance
+        if let turnInstruction { block += "\n\n" + EngineTexts.additionalHeading + "\n" + turnInstruction }
         return block
     }
 
@@ -1324,6 +1317,8 @@ final class SmithBrain {
         idleTimer = Timer.scheduledTimer(withTimeInterval: Self.sumUpAfterIdle, repeats: false) { [weak self] _ in
             Task { @MainActor in
                 guard let self, !self.isThinking, self.messages.contains(where: { message in message["role"]?.string == "assistant" }) else { return }
+                // The transcript so far goes to Saved Chats too, so nothing said is ever left unsaved
+                await self.saveChatSoFar()
                 await self.wrapUp(self.messages)
             }
         }
@@ -1339,7 +1334,7 @@ final class SmithBrain {
     /// Why the last update of the memory summary left parts unwritten (shown on the memory page); nil when it didn't.
     var summaryProblem: String?
 
-    /// "That's all" or Done. Keeps a summary; discards the transcript.
+    /// "That's all" or End the conversation. Its transcript goes to Saved Chats, and it is summed up.
     func endConversation() async {
         // A reply still on its way is stopped first: left running, it would finish by
         // putting the whole transcript back behind the empty chat
@@ -1347,15 +1342,15 @@ final class SmithBrain {
         let transcript = messages
         let began = conversationBegan
         let notes = conversationNotes
-        // What was said, word for word, for Chronicles (unless they just had it saved by asking)
-        let spoken = chatAlreadySavedByAsking ? nil : chatTranscript
+        // What was said, word for word, for Saved Chats: every chat, every time
+        let ending = endingChat()
         clearChat()
         let checkpoint = summaryID
         summaryID = nil
         forgetConversationUnderWay()
+        // The chat closes: its transcript is saved to Saved Chats, then it is summed up
+        await saveEndingChat(ending)
         guard transcript.contains(where: { message in message["role"]?.string == "assistant" }) else { return }
-        // The chat closes: its transcript is saved to Chronicles, then it is summed up
-        if let spoken { await saveClosedChat(spoken) }
         await wrapUp(transcript, replacing: checkpoint, startedAt: began, notes: notes)
     }
 

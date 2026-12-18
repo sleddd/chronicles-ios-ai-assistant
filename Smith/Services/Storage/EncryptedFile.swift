@@ -39,7 +39,7 @@ nonisolated enum EncryptedFile {
                                              "conversations.smith", "letters.smith", "smith-cloud.smith",
                                              "reminders.smith", "memory-summary.smith", "drafts.smith", RequestLogStore.file,
                                              "companion-identity.smith", "raised-recently.smith", "recall-index.smith",
-                                             "conversation-under-way.smith"]
+                                             "conversation-under-way.smith", "chats-to-save.smith"]
     private static let vaultLock = NSLock()
     nonisolated(unsafe) private static var vault: SymmetricKey?
 

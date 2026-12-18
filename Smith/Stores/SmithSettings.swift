@@ -76,8 +76,6 @@ struct SmithSettings: Codable, Equatable {
     var lastDream: DreamReport?
     /// When they last said something to the companion: so a conversation later the same day carries on, not starts over.
     var lastSpokeAt: Date?
-    /// Each chat's transcript is saved to Chronicles (the Journal) when it closes.
-    var saveChatsToChronicles = true
     var concerns = ConcernSettings()
     var freshness = Freshness.Settings()
     var goalMentionInBriefing = true

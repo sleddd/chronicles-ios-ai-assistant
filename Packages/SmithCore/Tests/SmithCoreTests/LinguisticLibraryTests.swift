@@ -59,7 +59,7 @@ import Foundation
         context.linguisticProfileID = "plainspoken"
         #expect(!withoutVoice.matches(context: context, spoken: false))
         let blocks = context.stableBlocks(spoken: false).map(\.text)
-        #expect(blocks[0].hasPrefix("You are Sam, an AI companion talking with the person.\n\nSam always takes the conversational lead"))
+        #expect(blocks[0].hasPrefix("You are Sam, an AI companion talking with the person.\n\n## Identity"))
         #expect(blocks[1].hasPrefix("## Voice and style"))
         // An id the library doesn't know applies no voice
         context.linguisticProfileID = "no-such-voice"
@@ -83,16 +83,16 @@ struct WrittenVoiceTests {
     }
 }
 
-/// The voice is restated at the end of each reply's guidance, so it holds in long conversations.
-struct VoiceReminderTests {
-    @Test func theReminderNamesTheVoiceAndItsManner() throws {
+/// The selected voice agrees with the core identity (selective capitals, voice cues), with the owner's examples.
+struct VoiceAgreesWithCoreTests {
+    @Test func familiarExpressiveNoLongerForbidsWhatTheCoreAllows() throws {
         let library = try #require(LinguisticLibrary.bundled)
-        let familiar = try #require(library.profile(id: "familiar_expressive"))
-        #expect(LinguisticPrompt.reminder(familiar) == "Voice for this reply: stay in the Familiar Expressive voice. Speak in warm, "
-                + "rhythmic, everyday conversational English—like a sharp, grounded friend talking out loud.")
-        let wry = try #require(library.profile(id: "wry"))
-        #expect(LinguisticPrompt.reminder(wry).hasPrefix("Voice for this reply: stay in the " + wry.name + " voice. "))
-        let text = ReplyGuidance(lead: .init(thing: nil), voiceReminder: LinguisticPrompt.reminder(familiar)).text(companionName: "Sam", personName: "Robin")
-        #expect(text.hasSuffix(LinguisticPrompt.reminder(familiar)))
+        let prompt = try #require(library.profile(id: "familiar_expressive")?.prompt)
+        #expect(prompt.contains("selective CAPITALIZATION") && prompt.contains("supported voice cues"))
+        #expect(!prompt.contains("instead of ALL CAPS") && !prompt.contains("never use asterisk"))
+        // The owner's five examples, all kept
+        #expect(prompt.contains("That is frustrating.") && prompt.contains("You really thought that job was going to be yours."))
+        #expect(prompt.contains("come on through") && prompt.contains("keep on working") && prompt.contains("claim the whole place"))
     }
 }
+

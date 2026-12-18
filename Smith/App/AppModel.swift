@@ -109,6 +109,8 @@ final class AppModel {
             self.brain.recall.refresh(force: true)
             // A conversation cut off before it was summed up (the app quit) is summed up now
             Task { await self.brain.sumUpConversationCutOff() }
+            // Apple's on-device model loaded now, so the first message is read by it and not the fallback
+            OnDeviceEmotionReader.prewarm()
         }
         chronicles.onAIChoiceChanged = { [unowned self] in self.brain.refreshHeadline() }
         ReminderNotifier.shared.start()
@@ -480,6 +482,8 @@ final class AppModel {
     /// Back to the screen they were on, the conversation still going (Done ends it).
     func leaveConversationOpen() {
         showChat = false
+        // Closing the chat saves it to Saved Chats (it stays open; later words bring the same entry up to date)
+        Task { await brain.saveChatSoFar() }
     }
 
     func endConversation() {
