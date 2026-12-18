@@ -110,6 +110,9 @@ public struct TurnPrep: Codable, Sendable, Equatable {
                                     jsonSchema: schema)
         // Declining to prepare is never counted as a refusal against them
         request.countsRefusals = false
+        // A small job: each provider's least expensive model (the caller retries on the chosen one,
+        // except on OpenAI, whose guidance is Luna only)
+        request.light = true
         return request
     }
 

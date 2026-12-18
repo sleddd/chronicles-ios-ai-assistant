@@ -33,6 +33,9 @@ public struct ClaudeRequest: Sendable {
     /// caching out on purpose (nothing of theirs is kept in the provider's cache), and
     /// ReviewFixTests holds the chat to that. Set it on a request to cache that request.
     public var cachePrompt = false
+    /// A small background call (the guidance step before each reply): each provider sends it to its
+    /// least expensive model that does the job (`LightModels`), not the one chosen for Sam.
+    public var light = false
     public init(model: ClaudeModel, maxTokens: Int = 16000, effort: String = "low",
                 system: [SystemBlock], messages: [JSONValue], tools: [JSONValue] = [], jsonSchema: JSONValue? = nil) {
         self.model = model; self.maxTokens = maxTokens; self.effort = effort
@@ -52,7 +55,7 @@ public struct ClaudeRequest: Sendable {
             systemBlocks[lastIndex] = .object(lastBlock)
         }
         var requestBody: [String: JSONValue] = [
-            "model": .string(model.rawValue),
+            "model": .string(light ? LightModels.anthropic : model.rawValue),
             "max_tokens": .number(Double(maxTokens)),
             "stream": true,
             // Thinking can't be turned off on these models; effort sets its depth.

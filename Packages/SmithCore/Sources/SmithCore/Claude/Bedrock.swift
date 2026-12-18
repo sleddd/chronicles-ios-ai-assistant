@@ -365,9 +365,10 @@ public struct BedrockTransport: ClaudeTransport {
     public func stream(_ request: ClaudeRequest) -> AsyncThrowingStream<SSEEvent, Error> {
         GuardedStream.make(request, guardrail: guardrail) { request, emitter in
             guard let bedrockCredentials = credentials(), bedrockCredentials.isComplete else { throw ClaudeError.missingKey }
-            guard let model = model()?.trimmingCharacters(in: .whitespaces), !model.isEmpty else {
+            guard let chosen = model()?.trimmingCharacters(in: .whitespaces), !chosen.isEmpty else {
                 throw ClaudeError.api("Choose an Amazon Bedrock model in Chronicles' AI settings.")
             }
+            let model = request.light ? LightModels.bedrock(chosen: chosen) : chosen
             guard let url = URL(string: "https://bedrock-runtime.\(bedrockCredentials.region).amazonaws.com/model/\(SigV4.encode(model))/converse-stream") else {
                 throw ClaudeError.malformed
             }

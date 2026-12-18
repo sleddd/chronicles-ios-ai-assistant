@@ -112,17 +112,26 @@ struct SettingsAICard: View {
         Caption("\(Keychain.storageDescription). Never synced.", size: 10, color: Theme.faint)
         // Saved when they finish typing: a half-typed model name is never used for a request
         CommitField(title: "Model", value: provider == .openai ? app.store.settings.openAIModel : app.store.settings.geminiModel,
-                    prompt: "Model name") { name in setModel(name.trimmingCharacters(in: .whitespacesAndNewlines), provider) }
+                    prompt: provider == .openai ? LightModels.openAI : "Model name") { name in setModel(name.trimmingCharacters(in: .whitespacesAndNewlines), provider) }
             .textFieldStyle(.plain).fieldBox()
         HStack(spacing: 16) {
+            // OpenAI: Luna is always one of the choices, first
+            if provider == .openai {
+                Button(LightModels.openAI) { setModel(LightModels.openAI, provider) }
+                    .buttonStyle(.tap).foregroundStyle(Theme.planAccent)
+            }
             Button(loadingModels ? "Loading…" : "Choose from my models") { loadModels(provider) }
                 .buttonStyle(.tap).foregroundStyle(Theme.planAccent).disabled(!hasOtherKey || loadingModels)
             if !models.isEmpty {
                 Menu("\(models.count) models") {
-                    ForEach(models, id: \.self) { modelName in Button(modelName) { setModel(modelName, provider) } }
+                    let listed = provider == .openai ? [LightModels.openAI] + models.filter { $0 != LightModels.openAI } : models
+                    ForEach(listed, id: \.self) { modelName in Button(modelName) { setModel(modelName, provider) } }
                 }
                 .menuStyle(.borderlessButton).fixedSize()
             }
+        }
+        if provider == .openai {
+            Caption("Guidance before each reply always uses \(LightModels.openAI).", size: 10, color: Theme.dim)
         }
         if let modelStatus { Caption(modelStatus, size: 10, color: Theme.dim) }
     }

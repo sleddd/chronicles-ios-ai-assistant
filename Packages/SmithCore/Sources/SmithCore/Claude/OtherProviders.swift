@@ -245,9 +245,11 @@ public struct OpenAICompatibleTransport: ClaudeTransport {
     public func stream(_ request: ClaudeRequest) -> AsyncThrowingStream<SSEEvent, Error> {
         GuardedStream.make(request, guardrail: guardrail) { request, emitter in
             guard let key = apiKey(), !key.isEmpty else { throw ClaudeError.missingKey }
-            guard let model = model()?.trimmingCharacters(in: .whitespaces), !model.isEmpty else {
-                throw ClaudeError.api("Choose a \(provider.name) model in Settings.")
-            }
+            // The chosen model (OpenAI with none chosen: Luna); the guidance step on OpenAI always Luna
+            var chosen = model()?.trimmingCharacters(in: .whitespaces) ?? ""
+            if chosen.isEmpty, provider == .openai { chosen = LightModels.openAI }
+            guard !chosen.isEmpty else { throw ClaudeError.api("Choose a \(provider.name) model in Settings.") }
+            let model = request.light ? LightModels.otherProvider(provider, chosen: chosen) : chosen
             guard let url = provider.chatURL else { throw ClaudeError.malformed }
             emitter.asking(model: model)
             var urlRequest = URLRequest(url: url)

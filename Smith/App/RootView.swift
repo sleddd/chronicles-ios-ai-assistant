@@ -33,6 +33,8 @@ struct RootView: View {
             .overlay { if phase != .active { Theme.ink.ignoresSafeArea() } }
             #endif
             .onChange(of: app.chronicles.state) { _, _ in
+                // Locked: every placeholder is forgotten with the rest of what Smith held
+                if !app.chronicles.isUnlocked { PrivacyShield.shared.forget() } else { app.updatePrivacyShield() }
                 app.brain.refreshHeadline()
                 #if os(macOS)
                 // The day's greeting waited for this if Smith was locked when the Mac woke
@@ -42,7 +44,8 @@ struct RootView: View {
                 Task { await app.safety.refresh() }
                 Task { await app.syncAppleHealth() }
             }
-            .onChange(of: app.chronicles.lastSync) { _, _ in
+            .onChange(of: app.chronicles.lastSync, initial: true) { _, _ in
+                app.updatePrivacyShield()
                 app.brain.refreshHeadline()
                 app.syncDoseNotifications()
             }

@@ -6,7 +6,7 @@ extension SmithSettings {
     func modelName(for provider: AIProvider) -> String {
         switch provider {
         case .anthropic: model.label
-        case .openai: openAIModel.isEmpty ? "Default model" : openAIModel
+        case .openai: openAIModel.isEmpty ? LightModels.openAI : openAIModel
         case .gemini: geminiModel.isEmpty ? "Default model" : geminiModel
         case .bedrock: "Chosen in Chronicles"
         }

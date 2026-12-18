@@ -49,7 +49,8 @@ nonisolated enum APIKeys {
     /// Where every request to the AI goes. Decided when each request is made, so Chronicles'
     /// choice is followed as soon as it arrives (and dropped when Smith locks).
     static func transport(_ settings: SmithSettings) -> ClaudeTransport {
-        ChosenTransport(own: settings.aiProvider, openAIModel: settings.openAIModel, geminiModel: settings.geminiModel)
+        // Whatever the provider, nothing personal reaches it: placeholders out, the real thing back
+        ShieldedTransport(ChosenTransport(own: settings.aiProvider, openAIModel: settings.openAIModel, geminiModel: settings.geminiModel))
     }
 
     private struct ChosenTransport: ClaudeTransport {

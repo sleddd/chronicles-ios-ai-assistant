@@ -1010,6 +1010,8 @@ final class SmithBrain {
         let model = store.settings.model
         let carried = turnPrep
         let transport = APIKeys.transport(store.settings)
+        let provider = APIKeys.provider(store.settings)
+        let providerName = provider.name
         let conversation = conversationID
         let raisedBefore = store.raisedRecently.fromEarlierConversations(than: conversation, now: Date())
         return Task { [weak self] () -> PreparedTurn in
@@ -1021,14 +1023,24 @@ final class SmithBrain {
                 self?.turnPrepChronicles = (Date(), chronicles)
             }
             let personContext = (known + chronicles).joined(separator: "\n\n")
-            let request = TurnPrep.request(model: model, transcript: transcript, personContext: personContext.isEmpty ? nil : personContext,
+            var request = TurnPrep.request(model: model, transcript: transcript, personContext: personContext.isEmpty ? nil : personContext,
                                            carried: carried, avoidedSubjects: avoided, recentlyRaised: raisedBefore,
                                            memoryCandidates: candidateLines,
                                            companionName: companionName, personName: personName)
-            let answer = try? await ChatRunner(transport: transport, tools: []).complete(request, whole: true)
-            let prep = answer.flatMap { text in TurnPrep.parse(text, avoidedSubjects: avoided) }
+            // The provider's smaller model first; the model chosen for Sam when that one is turned down
+            // (never on OpenAI: its guidance is Luna only, whatever model is chosen for Sam)
+            let runner = ChatRunner(transport: transport, tools: [])
+            var prep = (try? await runner.complete(request, whole: true)).flatMap { text in TurnPrep.parse(text, avoidedSubjects: avoided) }
+            let preparedLight = prep != nil
+            if prep == nil, provider != .openai {
+                request.light = false
+                prep = (try? await runner.complete(request, whole: true)).flatMap { text in TurnPrep.parse(text, avoidedSubjects: avoided) }
+            }
             let chosen = prep.map { prep in prep.recalledPositions(of: candidates.count).map { position in candidates[position] } } ?? []
-            let shownFrom = ([personContext] + (candidateLines.isEmpty ? [] : ["Recalled candidates:\n" + candidateLines.joined(separator: "\n")]))
+            let preparedBy = preparedLight ? "Prepared by \(providerName)'s smaller model."
+                : provider == .openai ? "Not prepared: \(LightModels.openAI) didn't answer."
+                : "Prepared by the model chosen for Sam (\(providerName)'s smaller model wasn't available)."
+            let shownFrom = ([preparedBy, personContext] + (candidateLines.isEmpty ? [] : ["Recalled candidates:\n" + candidateLines.joined(separator: "\n")]))
                 .filter { part in !part.isEmpty }.joined(separator: "\n\n")
             let prepared = PreparedTurn(prep: prep, preparedFrom: shownFrom.isEmpty ? "Only the conversation." : shownFrom, chosen: chosen)
             // Kept for this message and carried to the next, unless the chat was cleared meanwhile
