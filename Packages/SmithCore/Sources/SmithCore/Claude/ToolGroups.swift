@@ -12,7 +12,7 @@ public enum ToolGroups {
         public let tools: [String]
     }
 
-    public static let always: Set<String> = ["discover_tools", "memory", "express", "react"]
+    public static let always: Set<String> = ["discover_tools", "memory", "express", "react", "health_data"]
 
     /// The namespaces. A tool may sit in more than one (undo goes with every kind of change).
     public static let groups: [Group] = [
@@ -23,7 +23,7 @@ public enum ToolGroups {
               tools: ["list_topics", "find_entries", "read_entry", "create_entry", "update_entry", "delete_entry",
                       "search_journal", "journal_summary", "find_tags", "tag_entry", "save_note", "save_message", "save_conversation", "undo_change"]),
         Group(name: "wellness", holds: "sleep, mood, hydration, meals, medications, habits and wins",
-              tools: ["wellness_history", "update_wellness", "log_meal", "medications", "log_dose", "add_medication", "update_medication", "check_habit", "wins", "add_win", "undo_change"]),
+              tools: ["health_data", "wellness_history", "update_wellness", "log_meal", "medications", "log_dose", "add_medication", "update_medication", "check_habit", "wins", "add_win", "undo_change"]),
         Group(name: "media", holds: "books, films, television and music",
               tools: ["find_media", "add_media", "update_media", "web_search", "undo_change"]),
         Group(name: "household", holds: "shopping, recipes and bills",

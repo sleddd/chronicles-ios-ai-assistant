@@ -1255,11 +1255,17 @@ extension ChroniclesConnection {
             guard await save({ for merge in merges { try await writer.mergeCheckIns(merge) } }) else { return lastError }
             checkIns = await sync.freshCheckIns()
         }
-        let pending: [(figures: AppleHealthSync.DayFigures, checkInID: Int?)] = days.compactMap { figures in
-            let checkIn = checkIns.filter { $0.metadata["_customFields"]?["date"]?.string == figures.day }.min { $0.id < $1.id }
-            let changes = AppleHealthSync.checkInChange(current: checkIn?.metadata["_customFields"]?.object ?? [:],
-                                                        lastBroughtIn: checkIn?.metadata["_appleHealth"]?.object ?? [:], figures: figures)
-            return changes == nil ? nil : (figures, checkIn?.id)
+        // Every card for the day gets Apple Health's figures (a day with two cards never keeps a stale
+        // count on one of them); a day with none gets one
+        let pending: [(figures: AppleHealthSync.DayFigures, checkInID: Int?)] = days.flatMap { figures -> [(figures: AppleHealthSync.DayFigures, checkInID: Int?)] in
+            let cards = checkIns.filter { $0.metadata["_customFields"]?["date"]?.string == figures.day }
+            guard !cards.isEmpty else {
+                return AppleHealthSync.checkInChange(current: [:], lastBroughtIn: [:], figures: figures) == nil ? [] : [(figures, nil)]
+            }
+            return cards.compactMap { card in
+                AppleHealthSync.checkInChange(current: card.metadata["_customFields"]?.object ?? [:],
+                                              lastBroughtIn: card.metadata["_appleHealth"]?.object ?? [:], figures: figures) == nil ? nil : (figures, card.id)
+            }
         }
         guard !pending.isEmpty else { return nil }
         let saved = await save {

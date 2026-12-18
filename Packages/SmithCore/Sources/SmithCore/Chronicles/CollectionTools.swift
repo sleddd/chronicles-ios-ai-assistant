@@ -33,7 +33,8 @@ public struct UpdateMediaTool: LocalTool {
             "rating": ["type": "number", "description": "Their own rating, 0.5 to 5 in halves. Only if they gave one."],
             "season": ["type": "string", "description": "TV: the season they're on, like \"Season 2\""],
             "add_notes": ["type": "string", "description": "Their own words about it, added after any notes already there"],
-        ], "additionalProperties": false]
+            "explicit": explicitProperty,
+        ], "required": ["explicit"], "additionalProperties": false]
     }
 
     public func run(_ input: JSONValue) async throws -> String {
@@ -54,9 +55,7 @@ public struct UpdateMediaTool: LocalTool {
             item = match
         }
 
-        guard ChroniclesWriteRequest.allowsMediaUpdate(title: item.title, in: userMessage) else {
-            return "Not changed. This needs their direct request to update the named title in Media. Continue the conversation."
-        }
+        guard input["explicit"]?.bool == true else { return askFirst("change \(item.title) in Media") }
         var changes: [String: JSONValue] = [:]
         var said: [String] = []
         let shelf = input["shelf"]?.string.flatMap { ["current", "want", "done", "paused", "dnf"].contains($0) ? $0 : nil }

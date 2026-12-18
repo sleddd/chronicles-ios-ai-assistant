@@ -161,13 +161,17 @@ final class AppleHealth {
     #if os(iOS)
     // MARK: reading HealthKit
 
+    /// Everything Apple Health has: every quantity and category type, workouts, and their details.
+    /// What is shared is theirs to choose on Apple's sheet. (Not medication doses: HealthKit refuses them
+    /// here; they are readable for the medications chosen on the per-medication sheet.)
     private static var readTypes: Set<HKObjectType> {
-        [HKQuantityType(.stepCount), HKQuantityType(.dietaryWater), HKQuantityType(.activeEnergyBurned),
-         HKQuantityType(.appleExerciseTime), HKQuantityType(.restingHeartRate), HKQuantityType(.heartRateVariabilitySDNN),
-         HKQuantityType(.bodyMass), HKQuantityType(.distanceWalkingRunning), HKQuantityType(.distanceCycling),
-         HKQuantityType(.distanceSwimming), HKCategoryType(.sleepAnalysis), HKObjectType.workoutType()]
-        // (Not medication doses: HealthKit refuses them here. Doses are readable for the medications
-        // chosen on the per-medication sheet, `requestPerObjectReadAuthorization`.)
+        var types = Set<HKObjectType>(AppleHealthTypes.quantityTypes.map { $0 as HKObjectType })
+        types.formUnion(AppleHealthTypes.categoryTypes.map { $0 as HKObjectType })
+        types.insert(HKObjectType.workoutType())
+        // Not their age, sex, blood type or skin type: kept from Sam (their choice), so never asked for
+        let details: [HKCharacteristicTypeIdentifier] = [.wheelchairUse, .activityMoveMode]
+        types.formUnion(details.map { HKCharacteristicType($0) as HKObjectType })
+        return types
     }
 
     private static func explain(_ error: Error) -> String {
@@ -223,9 +227,123 @@ final class AppleHealth {
         let steps = try await dailySums(.stepCount, unit: .count(), days: days)
         let water = try await dailySums(.dietaryWater, unit: .literUnit(with: .milli), days: days)
         let sleep = try await sleepByDay(days: days)
+        // Everything else, every type they share
+        var metrics = await quantityFigures(days: days)
+        for (day, figures) in await categoryFigures(days: days) { metrics[day, default: [:]].merge(figures) { _, new in new } }
+        let today = Day.key()
+        let profile = await profileFigures()
+        let medications = await medicationList()
         return (0..<days).reversed().map { daysAgo in
             let day = Day.key(for: startOfDay(daysAgo: daysAgo))
-            return AppleHealthSync.DayFigures(day: day, sleepHours: sleep[day], waterMilliliters: water[day], steps: steps[day])
+            return AppleHealthSync.DayFigures(day: day, sleepHours: sleep[day], waterMilliliters: water[day], steps: steps[day],
+                                              metrics: metrics[day] ?? [:],
+                                              profile: day == today ? profile : [:], medications: day == today ? medications : [])
+        }
+    }
+
+    /// Every quantity type, per day: a total for those that add up (energy, distance…), the average,
+    /// lowest and highest for readings (heart rate, blood pressure…), in their Health app's units.
+    private func quantityFigures(days: Int) async -> [String: [String: String]] {
+        let types = AppleHealthTypes.quantityTypes.filter { ![.stepCount, .dietaryWater].contains(HKQuantityTypeIdentifier(rawValue: $0.identifier)) }
+        let units = (try? await store.preferredUnits(for: Set(types))) ?? [:]
+        let start = startOfDay(daysAgo: days - 1)
+        let store = self.store
+        return await withTaskGroup(of: [String: [String: String]].self) { group in
+            for type in types {
+                guard let unit = units[type] else { continue }
+                group.addTask {
+                    let cumulative = type.aggregationStyle == .cumulative
+                    let options: HKStatisticsOptions = cumulative ? .cumulativeSum : [.discreteAverage, .discreteMin, .discreteMax]
+                    let query = HKStatisticsCollectionQueryDescriptor(
+                        predicate: HKSamplePredicate.quantitySample(type: type, predicate: HKQuery.predicateForSamples(withStart: start, end: nil)),
+                        options: options, anchorDate: start, intervalComponents: DateComponents(day: 1))
+                    guard let collection = try? await query.result(for: store) else { return [:] }
+                    let label = AppleHealthTypes.label(type.identifier)
+                    let isPercent = unit.unitString == "%"
+                    let unitName = AppleHealthMetrics.unitName(unit.unitString)
+                    func text(_ quantity: HKQuantity?) -> String? {
+                        guard let value = quantity?.doubleValue(for: unit) else { return nil }
+                        return AppleHealthMetrics.number(isPercent ? value * 100 : value) + (unitName.isEmpty ? "" : unitName == "%" ? "%" : " " + unitName)
+                    }
+                    var byDay: [String: [String: String]] = [:]
+                    collection.enumerateStatistics(from: start, to: Date()) { statistics, _ in
+                        let day = Day.key(for: statistics.startDate)
+                        if cumulative {
+                            if let total = text(statistics.sumQuantity()) { byDay[day, default: [:]][label] = total }
+                        } else if let average = text(statistics.averageQuantity()) {
+                            let lowest = text(statistics.minimumQuantity()), highest = text(statistics.maximumQuantity())
+                            byDay[day, default: [:]][label] = lowest == highest || lowest == nil
+                                ? average : "\(average) on average (lowest \(lowest!), highest \(highest ?? average))"
+                        }
+                    }
+                    return byDay
+                }
+            }
+            var all: [String: [String: String]] = [:]
+            for await partial in group { for (day, figures) in partial { all[day, default: [:]].merge(figures) { _, new in new } } }
+            return all
+        }
+    }
+
+    nonisolated static let severityWords = [HKCategoryValueSeverity.notPresent.rawValue: "not present", HKCategoryValueSeverity.mild.rawValue: "mild",
+                                HKCategoryValueSeverity.moderate.rawValue: "moderate", HKCategoryValueSeverity.severe.rawValue: "severe"]
+    nonisolated static let sleepStages = [HKCategoryValueSleepAnalysis.inBed.rawValue: "in bed", HKCategoryValueSleepAnalysis.awake.rawValue: "awake",
+                              HKCategoryValueSleepAnalysis.asleepCore.rawValue: "core", HKCategoryValueSleepAnalysis.asleepDeep.rawValue: "deep",
+                              HKCategoryValueSleepAnalysis.asleepREM.rawValue: "REM", HKCategoryValueSleepAnalysis.asleepUnspecified.rawValue: "asleep"]
+
+    /// Every category type, per day: how often it was logged, for how long, and (symptoms) how bad at
+    /// worst; sleep by stage.
+    private func categoryFigures(days: Int) async -> [String: [String: String]] {
+        let start = startOfDay(daysAgo: days).addingTimeInterval(12 * 3600)
+        let store = self.store
+        return await withTaskGroup(of: [String: [String: String]].self) { group in
+            for type in AppleHealthTypes.categoryTypes {
+                group.addTask {
+                    let query = HKSampleQueryDescriptor(
+                        predicates: [.categorySample(type: type, predicate: HKQuery.predicateForSamples(withStart: start, end: nil))], sortDescriptors: [])
+                    guard let samples = try? await query.result(for: store), !samples.isEmpty else { return [:] }
+                    let label = AppleHealthTypes.label(type.identifier)
+                    var byDay: [String: [String: String]] = [:]
+                    if type.identifier == HKCategoryTypeIdentifier.sleepAnalysis.rawValue {
+                        let grouped = Dictionary(grouping: samples) { AppleHealthSync.sleepDay(endingAt: $0.endDate) }
+                        for (day, nightSamples) in grouped {
+                            for (stage, stageSamples) in Dictionary(grouping: nightSamples, by: \.value) {
+                                let hours = AppleHealthSync.asleepHours(stageSamples.map { ($0.startDate, $0.endDate) })
+                                byDay[day, default: [:]]["Sleep, \(Self.sleepStages[stage] ?? "other")"] = AppleHealthMetrics.number(hours) + " h"
+                            }
+                        }
+                        return byDay
+                    }
+                    for (day, daySamples) in Dictionary(grouping: samples, by: { Day.key(for: $0.startDate) }) {
+                        var parts = ["logged \(daySamples.count) \(daySamples.count == 1 ? "time" : "times")"]
+                        let minutes = daySamples.reduce(0.0) { $0 + $1.endDate.timeIntervalSince($1.startDate) } / 60
+                        if minutes >= 1 { parts.append("\(AppleHealthMetrics.number(minutes)) min in all") }
+                        let worst = daySamples.map(\.value).max() ?? 0
+                        if let word = Self.severityWords[worst], label != "Mindful session" { parts.append("at worst \(word)") }
+                        byDay[day, default: [:]][label] = parts.joined(separator: ", ")
+                    }
+                    return byDay
+                }
+            }
+            var all: [String: [String: String]] = [:]
+            for await partial in group { for (day, figures) in partial { all[day, default: [:]].merge(figures) { _, new in new } } }
+            return all
+        }
+    }
+
+    /// Their details: wheelchair use (when they share it). Never their age, sex, blood type or skin
+    /// type: those are kept from Sam.
+    private func profileFigures() async -> [String: String] {
+        var profile: [String: String] = [:]
+        if let wheelchair = try? store.wheelchairUse().wheelchairUse, wheelchair != .notSet { profile["Uses a wheelchair"] = wheelchair == .yes ? "yes" : "no" }
+        return profile
+    }
+
+    /// Apple Health's medication list (the ones they let Smith read), archived ones marked.
+    private func medicationList() async -> [String] {
+        guard let medications = try? await HKUserAnnotatedMedicationQueryDescriptor().result(for: store) else { return [] }
+        return medications.map { medication in
+            (medication.nickname ?? medication.medication.displayText) + (medication.isArchived ? " (archived)" : "")
         }
     }
 

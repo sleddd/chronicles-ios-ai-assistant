@@ -245,7 +245,7 @@ import Testing
 @Suite struct ToolGroupTests {
     @Test func aTurnStartsWithFourToolsWhateverIsSaid() {
         let exposure = ToolExposure.forTurn(history: [], webSearchPossible: true)
-        #expect(exposure.current == ["discover_tools", "memory", "express", "react"])
+        #expect(exposure.current == ["discover_tools", "memory", "express", "react", "health_data"])
         #expect(!exposure.webSearch)
     }
 

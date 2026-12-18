@@ -211,10 +211,10 @@ import Testing
     @Test func whatComesUpInConversationIsSavedAtOnce() async throws {
         let server = try seededServer()
         let tools = try await actions(server)
-        #expect(try await run(tools, "log_meal", ["description": "pizza", "meal_type": "dinner", "day": "2026-11-24", "source": "I ate pizza for dinner last night."]).contains("Logged pizza for dinner on"))
+        #expect(try await run(tools, "log_meal", ["description": "pizza", "meal_type": "dinner", "day": "2026-11-24", "source": "I ate pizza for dinner last night.", "explicit": true]).contains("Logged pizza for dinner on"))
         let meal = fields(server, try #require(server.created.last))
         #expect(meal["consumedDate"]?.string == "2026-11-24")
-        #expect(try await run(tools, "log_meal", ["description": "cake", "day": "2026-11-26"]).contains("hasn't come yet"))
+        #expect(try await run(tools, "log_meal", ["description": "cake", "day": "2026-11-26", "explicit": true]).contains("hasn't come yet"))
         #expect(try await run(tools, "update_wellness", ["sleep_hours": 6.5]).contains("slept 6.5h"))
     }
 
@@ -222,12 +222,12 @@ import Testing
         let server = try seededServer()
         let plans = "I’m thinking of having pizza for dinner."
         let tools = try await actions(server, userMessage: plans)
-        #expect(try await run(tools, "add_media", ["title": "pizza", "type": "book"]).hasPrefix("Not saved."))
+        #expect(try await run(tools, "add_media", ["title": "pizza", "type": "book"]).hasPrefix("Not done."))
 
         for message in ["Yes, I ate.", "I ate just right today.", "Please log that I did not eat too much."] {
             let tools = try await actions(server, userMessage: message)
             let rating = message.contains("too much") ? "too_much" : "just_right"
-            #expect(try await run(tools, "update_wellness", ["eating": .string(rating)]).hasPrefix("Not saved."))
+            #expect(try await run(tools, "update_wellness", ["eating": .string(rating)]).hasPrefix("Not done."))
         }
         #expect(server.created.isEmpty)
 
@@ -243,7 +243,7 @@ import Testing
             "rating": 0, "notes": "Odd and lovely"]])
         let writes = Collector()
         let tools = try await actions(server, writes: writes, userMessage: "Mark Piranesi as read in my Media journal.")
-        #expect(try await run(tools, "update_media", ["title": "piranesi", "shelf": "done", "rating": 5, "add_notes": "The statues"]).contains("Read"))
+        #expect(try await run(tools, "update_media", ["title": "piranesi", "shelf": "done", "rating": 5, "add_notes": "The statues", "explicit": true]).contains("Read"))
         var customFields = fields(server, 60)
         #expect(customFields["shelf"]?.string == "done" && customFields["progress"]?.int == 100 && customFields["rating"]?.double == 5)
         #expect(customFields["notes"]?.string == "Odd and lovely\nThe statues" && customFields["creator"]?.string == "Susanna Clarke")

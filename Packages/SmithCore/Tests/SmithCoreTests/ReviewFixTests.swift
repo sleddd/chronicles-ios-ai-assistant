@@ -144,25 +144,6 @@ private let webSearch: [SSEEvent] = [
         #expect(turnResult.messages.last?["content"]?.array?.isEmpty == false)
     }
 
-    @Test func afterReadingTheWebNothingChangesUntilTheySayYes() async throws {
-        let ran = Counter()
-        let tools: [LocalTool] = [Note(ran: ran)]
-        // The turn that searched
-        let first = try await ChatRunner(transport: RecordingTransport(replies: [webSearch]), tools: tools).run(ask()) { _ in }
-        #expect(first.readTheWeb)
-
-        // A later turn that isn't a go-ahead: the write waits, and the gate stays
-        let second = try await ChatRunner(transport: RecordingTransport(replies: [SSE.toolCall(id: "t1", name: "note", input: "{}"), SSE.textReply("Shall I?")]),
-                                          tools: tools).run(ask("thanks"), readTheWeb: first.readTheWeb, personSaidYes: GoAhead.isYes("thanks")) { _ in }
-        #expect(ran.value == 0)
-        #expect(second.readTheWeb && !second.changedData)
-
-        // Their own yes: done, and the gate is answered for
-        let third = try await ChatRunner(transport: RecordingTransport(replies: [SSE.toolCall(id: "t2", name: "note", input: "{}"), SSE.textReply("Done.")]),
-                                         tools: tools).run(ask("yes, go ahead"), readTheWeb: second.readTheWeb, personSaidYes: GoAhead.isYes("yes, go ahead")) { _ in }
-        #expect(ran.value == 1)
-        #expect(third.changedData && !third.readTheWeb)
-    }
 
     @Test func aGoAheadIsAShortPlainYes() {
         for yes in ["Yes", "yes please", "Go ahead.", "ok do it", "Sure, that’s right"] { #expect(GoAhead.isYes(yes), "\(yes)") }

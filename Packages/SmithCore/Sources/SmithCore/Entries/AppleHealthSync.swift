@@ -20,8 +20,15 @@ public enum AppleHealthSync {
         public var sleepHours: Double?
         public var waterMilliliters: Double?
         public var steps: Double?
-        public init(day: String, sleepHours: Double? = nil, waterMilliliters: Double? = nil, steps: Double? = nil) {
+        /// Every other figure for the day, by label, with its unit ("Resting heart rate": "58 bpm").
+        public var metrics: [String: String]
+        /// Their details (age, sex, blood type…) and Apple Health's medication list: put on today's check-in.
+        public var profile: [String: String]
+        public var medications: [String]
+        public init(day: String, sleepHours: Double? = nil, waterMilliliters: Double? = nil, steps: Double? = nil,
+                    metrics: [String: String] = [:], profile: [String: String] = [:], medications: [String] = []) {
             self.day = day; self.sleepHours = sleepHours; self.waterMilliliters = waterMilliliters; self.steps = steps
+            self.metrics = metrics; self.profile = profile; self.medications = medications
         }
     }
 
@@ -53,6 +60,19 @@ public enum AppleHealthSync {
             guard stillApples else { continue }
             if currentValue != appleValue { set[field] = .number(appleValue) }
             if lastValue != appleValue { broughtIn[field] = .number(appleValue) }
+        }
+        // Everything else Apple Health has for the day is Apple's alone: always its latest
+        if !figures.metrics.isEmpty, AppleHealthMetrics.values(.object(fields)) != figures.metrics {
+            set[AppleHealthMetrics.field] = .object(figures.metrics.mapValues { .string($0) })
+        }
+        // Their details: kept up to date, and anything no longer read (age, sex, blood type) taken off
+        let keptProfile = AppleHealthMetrics.profile(.object(fields))
+        let savedKeys = Set((fields[AppleHealthMetrics.profileField]?.object ?? [:]).keys)
+        if (keptProfile != figures.profile && !figures.profile.isEmpty) || !savedKeys.isDisjoint(with: AppleHealthMetrics.withheld) {
+            set[AppleHealthMetrics.profileField] = .object(figures.profile.mapValues { .string($0) })
+        }
+        if !figures.medications.isEmpty, AppleHealthMetrics.medications(.object(fields)) != figures.medications {
+            set[AppleHealthMetrics.medicationsField] = .array(figures.medications.map { .string($0) })
         }
         guard !set.isEmpty || broughtIn != lastBroughtIn else { return nil }
         return (set, broughtIn)

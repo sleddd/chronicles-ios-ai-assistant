@@ -245,3 +245,45 @@ import Foundation
         #expect(fields?["duration"]?.string == "32" && fields?["distance"]?.string == "3.10" && fields?["calories"]?.string == "312")
     }
 }
+
+@Suite struct WithheldDetailsTests {
+    @Test func ageSexBloodAndSkinTypeNeverReachSam() {
+        // An older sync saved them on a check-in: they're never read back…
+        let fields: [String: JSONValue] = ["appleHealthProfile": ["Age": "41", "Biological sex": "female", "Blood type": "O+", "Skin type (Fitzpatrick)": "3", "Uses a wheelchair": "no"]]
+        #expect(AppleHealthMetrics.profile(.object(fields)) == ["Uses a wheelchair": "no"])
+        // …and the next sync takes them off
+        let change = AppleHealthSync.checkInChange(current: fields, lastBroughtIn: [:],
+                                                   figures: AppleHealthSync.DayFigures(day: "2026-12-17", profile: ["Uses a wheelchair": "no"]))
+        #expect(change?.set["appleHealthProfile"] == ["Uses a wheelchair": "no"])
+        let nothingLeft = AppleHealthSync.checkInChange(current: ["appleHealthProfile": ["Age": "41"]], lastBroughtIn: [:],
+                                                        figures: AppleHealthSync.DayFigures(day: "2026-12-17"))
+        #expect(nothingLeft?.set["appleHealthProfile"] == [:])
+    }
+}
+
+@Suite struct OneCheckInADayTests {
+    @Test func aDayWithTwoCardsReadsAsOneWithTheNewerFigures() {
+        let older = WellnessDay(entryID: "10", fields: ["date": "2026-12-17", "steps": 640, "moodScore": 4, "appleHealth": ["Heart rate": "70 bpm"]])!
+        let newer = WellnessDay(entryID: "25", fields: ["date": "2026-12-17", "steps": 7000, "sleepHours": 3.5, "appleHealth": ["Heart rate": "72 bpm"]])!
+        let other = WellnessDay(entryID: "11", fields: ["date": "2026-12-16", "steps": 3900])!
+        let days = WellnessDay.oneADay([newer, other, older])
+        #expect(days.map(\.date) == ["2026-12-17", "2026-12-16"])
+        #expect(days[0].steps == 7000 && days[0].mood == 4 && days[0].sleepHours == 3.5)
+        #expect(days[0].appleHealth == ["Heart rate": "72 bpm"])
+        #expect(WellnessHistoryTool.line(days[0]).contains("7000 steps"))
+        #expect(!WellnessHistoryTool.line(days[0]).contains("640"))
+    }
+}
+
+@Suite struct SavedCopyStillOpensTests {
+    /// A check-in saved before steps and the Apple Health figures existed still opens.
+    @Test func olderSavedCheckInsStillOpen() throws {
+        let saved = #"{"entryID":"10","date":"2026-12-16","mood":4,"sleepHours":7,"sleepQuality":3,"water":5,"waterGoal":8,"stress":2,"workDay":0,"social":0,"procrastination":0}"#
+        let day = try JSONDecoder().decode(WellnessDay.self, from: Data(saved.utf8))
+        #expect(day.mood == 4 && day.steps == 0 && day.appleHealth.isEmpty)
+        // …and what's saved now opens again
+        var withApple = day; withApple.steps = 7000; withApple.appleHealth = ["Heart rate": "70 bpm"]
+        let again = try JSONDecoder().decode(WellnessDay.self, from: JSONEncoder().encode(withApple))
+        #expect(again == withApple)
+    }
+}

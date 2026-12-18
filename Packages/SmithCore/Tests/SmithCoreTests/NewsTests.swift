@@ -41,23 +41,4 @@ import Testing
     }
 
     /// Headlines are other people's words: after reading them, nothing is changed in the same reply.
-    @Test func nothingIsChangedAfterReadingTheNews() async throws {
-        struct Write: LocalTool {
-            var changesData: Bool { true }
-            var name: String { "write" }
-            var description: String { "write" }
-            var inputSchema: JSONValue { ["type": "object"] }
-            func run(_ input: JSONValue) async throws -> String { Issue.record("should not run"); return "" }
-        }
-        let news = NewsTool(fetch: { _ in NewsFeeds.parse(self.feed, source: "BBC") }, now: { self.now })
-        let transport = RecordingTransport(replies: [
-            SSE.toolCall(id: "t1", name: "news", input: #"{"topic": "formula1"}"#),
-            SSE.toolCall(id: "t2", name: "write", input: #"{}"#),
-            SSE.textReply("Done."),
-        ])
-        let turnResult = try await ChatRunner(transport: transport, tools: [news, Write()]).run(
-            ClaudeRequest(model: .opus, system: [], messages: [["role": "user", "content": "who won?"]])) { _ in }
-        #expect(turnResult.readTheWeb && !turnResult.changedData)
-        #expect(turnResult.messages[4]["content"]?.array?.first?["content"]?.string?.hasPrefix("Not done.") == true)
-    }
 }

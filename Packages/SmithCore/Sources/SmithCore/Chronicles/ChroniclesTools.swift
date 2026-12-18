@@ -62,7 +62,7 @@ public struct ChroniclesActionContext: Sendable {
 /// to Smith's question. Otherwise the tool answers "ask first" and does nothing.
 let explicitProperty: JSONValue = [
     "type": "boolean",
-    "description": "Whether they asked for this change themselves, or said yes to it. With false, nothing is changed.",
+    "description": "Whether they asked for this, or agreed to it, in any words at all (\"yeah\", \"go ahead\", \"log it\", \"sure, do that\", or asking outright). True whenever they want it done. With false, nothing is changed.",
 ]
 
 func askFirst(_ what: String) -> String {
@@ -213,14 +213,14 @@ public struct LogMealTool: LocalTool {
     }
     public var inputSchema: JSONValue {
         ["type": "object", "properties": [
-            "description": ["type": "string", "description": "The words for what they had, copied from their message."],
-            "source": ["type": "string", "description": "The full sentence from their latest message confirming this meal or asking to log it, copied verbatim."],
+            "description": ["type": "string", "description": "What they had."],
+            "source": ["type": "string", "description": "Optional: what they said about it."],
             "meal_type": ["type": "string", "enum": ["breakfast", "lunch", "dinner", "snack", "supplement"]],
             "day": ["type": "string", "description": "YYYY-MM-DD when it wasn't today (\"last night\"). Default today."],
             "time": ["type": "string", "description": "HH:MM, if they said when. Default now."],
             "ingredients": ["type": "string"],
             "explicit": explicitProperty,
-        ], "required": ["description", "source"], "additionalProperties": false]
+        ], "required": ["description", "explicit"], "additionalProperties": false]
     }
     static let mealTypes = ["breakfast", "lunch", "dinner", "snack", "supplement"]
     static let maxIngredients = 2000
@@ -236,15 +236,8 @@ public struct LogMealTool: LocalTool {
         }
         let itemWords = ChroniclesWriteRequest.words(item)
         let source = input["source"]?.string ?? ""
-        // Logged when the food is one they named in this conversation (now or earlier, loosely: a typo
-        // fixed or a rewording still counts): nothing is logged that they never mentioned, and Undo
-        // stays on screen for two minutes
-        let askedNow = Self.asksToLog(userMessage)
-        let named = ([userMessage] + earlierMessages).contains { message in Self.namesMeal(itemWords, in: message) }
-        guard Self.confirmsMeal(itemWords, source: source, in: userMessage) || (askedNow && named) else {
-            if !askedNow { return "Not logged. They haven't asked for it to be logged; offer, and log it when they say yes." }
-            return "Not logged: \"\(item)\" isn't a food they named in this conversation. Use the food's name in their own words."
-        }
+        // Logged when they asked for it or agreed, in any words (Undo stays on screen for two minutes)
+        guard input["explicit"]?.bool == true else { return askFirst("log \(item)") }
         guard let topic = await context.topicID(["Meals"]) else { return "There's no Meals topic in their Chronicles yet." }
         if await context.isKeptFromAI(topic: topic) { return "They keep Meals from AI, so you can't log it. They can add it in Chronicles." }
         let now = context.now()
@@ -724,15 +717,14 @@ public struct AddMediaTool: LocalTool {
             "rating": ["type": "number", "description": "Their own rating, 0.5 to 5 in halves. Only if they gave one."],
             "progress": ["type": "integer", "description": "How far through, 0 to 100 percent"],
             "notes": ["type": "string", "description": "Their own words about it. Only if they gave some."],
-        ], "required": ["title", "type"], "additionalProperties": false]
+            "explicit": explicitProperty,
+        ], "required": ["title", "type", "explicit"], "additionalProperties": false]
     }
     public func run(_ input: JSONValue) async throws -> String {
         let title = input["title"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !title.isEmpty else { return "No title given." }
         guard let type = input["type"]?.string, ["book", "movie", "tv", "music"].contains(type) else { return "type must be book, movie, tv or music." }
-        guard ChroniclesWriteRequest.allowsMedia(title: title, in: userMessage) else {
-            return "Not saved. This needs their direct request to save the named title as media. Continue the conversation."
-        }
+        guard input["explicit"]?.bool == true else { return askFirst("save \(title) to Media") }
         let shelf = input["shelf"]?.string.flatMap { ["current", "want", "done", "paused", "dnf"].contains($0) ? $0 : nil } ?? ""
         // Halves from 0.5 to 5; anything else is no rating
         let rating = (input["rating"]?.double).map { (max(0, min(5, $0)) * 2).rounded() / 2 } ?? 0
@@ -838,9 +830,10 @@ public struct UpdateWellnessTool: LocalTool {
             "work_day": scale, "social": scale,
             "procrastination": ["type": "integer", "minimum": 1, "maximum": 5, "description": "1 not at all … 5 all day"],
             "eating": ["type": "string", "enum": ["too_little", "just_right", "too_much"],
-                       "description": "Only when they directly ask to record their own stated eating rating. Saying they ate is not a rating."],
+                       "description": "How they ate: too little, just right or too much."],
             "woke_at_night": ["type": "boolean"], "dreamed": ["type": "boolean"],
             "day": ["type": "string", "description": "YYYY-MM-DD; default today"],
+            "explicit": explicitProperty,
         ], "additionalProperties": false]
     }
     public func run(_ input: JSONValue) async throws -> String {
@@ -859,8 +852,8 @@ public struct UpdateWellnessTool: LocalTool {
         if let procrastination = scale("procrastination") { set["procrastination"] = .number(Double(procrastination)); said.append("procrastinated \(WellnessDay.procrastinationWords[procrastination - 1])") }
         if let eating = input["eating"]?.string {
             guard ["too_little", "just_right", "too_much"].contains(eating),
-                  isTapOnScreen || ChroniclesWriteRequest.allowsEatingRating(eating, in: userMessage) else {
-                return "Not saved. They must state their own eating rating and ask to record it. Continue the conversation."
+                  isTapOnScreen || input["explicit"]?.bool == true else {
+                return askFirst("record that they ate \(eating.replacingOccurrences(of: "_", with: " "))")
             }
             set["eating"] = .string(eating)
             said.append("ate \(eating.replacingOccurrences(of: "_", with: " "))")
@@ -933,7 +926,7 @@ public enum ChroniclesActionTools {
          EditTaskTool(context), TaskBlockersTool(context), DeleteTaskTool(context), EditPrioritiesTool(context), EditEventTool(context), TagEntryTool(context),
          MarkBillPaidTool(context), UpdateWellnessTool(context, userMessage: userMessage), ApplyPlanTool(context), UndoChangeTool(context),
          UpdateMediaTool(context, userMessage: userMessage), AddRecipeTool(context), UpdateRecipeTool(context), AddToShoppingListTool(context)]
-            + EntryTools.all(context) + [WellnessHistoryTool(context)]
+            + EntryTools.all(context) + [WellnessHistoryTool(context), HealthDataTool(context)]
     }
 
 }

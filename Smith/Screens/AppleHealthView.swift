@@ -175,6 +175,20 @@ struct AppleHealthView: View {
             Text(verbatim: "Nothing has come in from Apple Health yet. Connect it on your iPad in Health, Apple Health.")
                 .font(Theme.openSans(15)).foregroundStyle(Theme.planSecondary).chroniclesCard()
         } else {
+            // Today, as the iPad brought it in: steps, sleep, water and every other figure Apple Health has
+            let cards = entries.filter { $0.metadata["_widgetType"]?.string == "wellness-checkin" }
+                .compactMap { WellnessDay(entryID: String($0.id), fields: $0.metadata["_customFields"] ?? [:]) }
+            let today = WellnessDay.oneADay(cards).first { $0.date == Day.key() }
+            Text(verbatim: "Today").font(Theme.openSans(17, weightValue: 600)).foregroundStyle(Theme.planText)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 14, alignment: .top)], spacing: 14) {
+                tile("Steps", value: (today?.steps ?? 0) > 0 ? HealthCompare.countText(today!.steps) : "—", caption: "today")
+                tile("Sleep", value: (today?.sleepHours ?? 0) > 0 ? String(format: "%.1f", today!.sleepHours) : "—", unit: "h", caption: "last night")
+                tile("Water", value: (today?.water ?? 0) > 0 ? "\(today!.water)" : "—", unit: "glasses", caption: "today")
+                ForEach((today?.appleHealth ?? [:]).keys.sorted(), id: \.self) { label in
+                    tile(label, value: today?.appleHealth[label] ?? "—", caption: "today")
+                }
+            }
+            Text(verbatim: "This week").font(Theme.openSans(17, weightValue: 600)).foregroundStyle(Theme.planText).padding(.top, 6)
             HStack(alignment: .top, spacing: 14) {
                 chart("Steps", checkIns.map { ($0.date, $0.steps) }, color: NameTagStyle.voiceOn)
                 chart("Sleep (h)", checkIns.map { ($0.date, $0.sleepHours) }, color: Theme.violet)

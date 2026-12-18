@@ -202,6 +202,8 @@ public struct ReplyGuidance: Sendable {
     public var keyThings: String?
     /// `Aspirations.text`: their vision and the goals they're going after.
     public var reachingFor: String?
+    /// Their health right now: today and the last days from Apple Health and their check-ins.
+    public var health: String?
     public var lastConversation: (when: String, about: String)?
     public var likes: [String]
     /// What was recalled for this message, a line each (`RecallIndex.briefLine`).
@@ -222,7 +224,8 @@ public struct ReplyGuidance: Sendable {
 
     public init(today: String? = nil, personMood: PersonMood? = nil, keyThings: String? = nil, lastConversation: (when: String, about: String)? = nil,
                 likes: [String] = [], recalled: [String] = [], prep: TurnPrep? = nil, spokeToday: Bool = false, lead: Lead? = nil,
-                reachingFor: String? = nil, voiceReminder: String? = nil) {
+                reachingFor: String? = nil, health: String? = nil, voiceReminder: String? = nil) {
+        self.health = health
         self.voiceReminder = voiceReminder
         self.today = today; self.personMood = personMood; self.keyThings = keyThings; self.lastConversation = lastConversation
         self.reachingFor = reachingFor
@@ -262,6 +265,7 @@ public struct ReplyGuidance: Sendable {
         }
         if let keyThings { sections.append(EngineTexts.keyThingsHeading + "\n" + keyThings) }
         if let reachingFor { sections.append(EngineTexts.reachingForHeading + "\n" + reachingFor) }
+        if let health { sections.append(EngineTexts.healthHeading + "\n" + health) }
         if let lastConversation {
             // An earlier conversation today is carried into this one (not greeted over)
             let talkedToday = lastConversation.when == MemoryDigest.earlierToday
@@ -289,6 +293,9 @@ public struct ReplyGuidance: Sendable {
         // Last, so it is the nearest thing to the reply: who leads, and with what
         if let lead {
             sections.append(lead.thing.map { thing in EngineTexts.leadLine.replacingOccurrences(of: "{thing}", with: thing) } ?? EngineTexts.leadOwnLine)
+        } else {
+            // Every reply takes the initiative, not only when their message says little
+            sections.append(EngineTexts.keepGoingLine)
         }
         // The voice, very last: the nearest reminder of how to say it
         if let voiceReminder { sections.append(voiceReminder) }

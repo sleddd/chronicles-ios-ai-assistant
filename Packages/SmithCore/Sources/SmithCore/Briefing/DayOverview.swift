@@ -141,7 +141,7 @@ public struct DayOverview: Equatable, Sendable {
 
         return DayOverview(today: today, events: events, tasksToday: todays, overdue: overdue, deadlinesSoon: deadlines,
                            doses: doses, bills: BillsDue.upcoming(snapshot.bills, today: today, days: billDays, privateIDs: privateBillIDs),
-                           priorities: priorities, goalMention: goal, wellness: snapshot.wellness.first { $0.date == today },
+                           priorities: priorities, goalMention: goal, wellness: WellnessDay.oneADay(snapshot.wellness).first { $0.date == today },
                            blockedBy: blocked, priorityItems: snapshot.priorities?.items ?? [],
                            wins: snapshot.wins?.items ?? [], shoppingLists: snapshot.shoppingLists ?? [],
                            habits: habits, exercise: exercise)

@@ -28,6 +28,9 @@ public enum HealthInsights {
         public var weeks: [String] = []
         /// One line per day of the period (the most recent `maxDays`)
         public var days: [String] = []
+        /// Their details from Apple Health (age, sex, blood type…) and its medication list
+        public var appleProfile: [String: String] = [:]
+        public var appleMedications: [String] = []
 
         public init(periodLabel: String) { self.periodLabel = periodLabel }
 
@@ -40,9 +43,15 @@ public enum HealthInsights {
                 guard !items.isEmpty else { return }
                 sections.append(heading + "\n" + items.map { "- \($0.title)" + ($0.details.isEmpty ? "" : " (\($0.details.joined(separator: "; ")))") }.joined(separator: "\n"))
             }
+            if !appleProfile.isEmpty {
+                sections.append("About them, from Apple Health: " + appleProfile.keys.sorted().map { "\($0) \(appleProfile[$0]!)" }.joined(separator: ", ") + ".")
+            }
             list("Conditions they have:", conditions)
             list("Allergies:", allergies)
             list("Medications and supplements:", medications)
+            if !appleMedications.isEmpty {
+                sections.append("Medications in Apple Health:\n" + appleMedications.map { "- \($0)" }.joined(separator: "\n"))
+            }
             list("Medical changes they noted:", changes)
             if !medicationChanges.isEmpty {
                 sections.append("Medication changes, dated:\n" + medicationChanges.map { "- \($0)" }.joined(separator: "\n"))
@@ -242,7 +251,18 @@ public enum HealthInsights {
         let end = min(to, today)
         let dayList = HealthCompare.days(max(from, Day.addDays(end, -(maxDays - 1))), end)
         let sessions = HealthLibrary.exerciseSessions(all, topics: topics)
-        profile.days = dayList.compactMap { dayLine($0, scope: scope, sessions: sessions, habits: habits, medications: medications, doseLogs: doseLogs) }
+        // Every day's check-in, Apple Health included, and what they ate
+        let checkIns = WellnessDay.oneADay(all.filter { $0.metadata["_widgetType"]?.string == "wellness-checkin" }
+            .compactMap { WellnessDay(entryID: String($0.id), fields: $0.metadata["_customFields"] ?? [:]) })
+        let appleByDay = Dictionary(checkIns.map { ($0.date, $0.appleHealth) }, uniquingKeysWith: { first, second in first.merging(second) { _, new in new } })
+        if let latest = checkIns.filter({ !$0.appleHealthProfile.isEmpty || !$0.appleHealthMedications.isEmpty }).max(by: { $0.date < $1.date }) {
+            profile.appleProfile = latest.appleHealthProfile
+            profile.appleMedications = latest.appleHealthMedications
+        }
+        let foods = Dictionary(grouping: HealthLibrary.foodRows(all, topics: topics), by: \.day).mapValues { rows in rows.map { row in
+            (row.meal == "Food" ? "" : row.meal.lowercased() + ": ") + row.item } }
+        profile.days = dayList.compactMap { dayLine($0, scope: scope, sessions: sessions, habits: habits, medications: medications, doseLogs: doseLogs,
+                                                     foods: foods[$0] ?? [], appleHealth: appleByDay[$0] ?? [:]) }
         profile.weeks = weekLines(HealthCompare.days(from, end), scope: scope)
         let habitsByTarget = targets.map { HealthCompare.habitRows(scope, habits: habits, target: $0) }
         profile.habits = HealthCompare.habitRows(scope, habits: habits, target: nil).map { row in
@@ -260,7 +280,7 @@ public enum HealthInsights {
     /// One day: "Tue 2026-12-02 | sleep 6.5 h, rested Fair | water 5 | steps 8,421 | exercise 30 min (Running) | mood Good |
     /// stress High | symptoms: Headache 7, Nausea 3 | doses: Sertraline 08:00 taken, 20:00 skipped | habits: Walk"; nil when nothing.
     static func dayLine(_ day: String, scope: HealthCompare.Scope, sessions: [HealthLibrary.ExerciseSession], habits: [Habit],
-                        medications: [Medication], doseLogs: [DoseLog]) -> String? {
+                        medications: [Medication], doseLogs: [DoseLog], foods: [String] = [], appleHealth: [String: String] = [:]) -> String? {
         var parts: [String] = []
         let answers = scope.inventory[day]?.answers ?? [:]
         func number(_ question: HealthCompare.Question) -> Double? { answers[question]?.number }
@@ -292,6 +312,8 @@ public enum HealthInsights {
         if !doses.isEmpty { parts.append("doses: " + doses.joined(separator: ", ")) }
         let ticked = habits.filter { $0.count(on: day) > 0 }.map(\.name)
         if !ticked.isEmpty { parts.append("habits: " + ticked.joined(separator: ", ")) }
+        if !foods.isEmpty { parts.append("ate: " + foods.joined(separator: "; ")) }
+        if !appleHealth.isEmpty { parts.append("Apple Health: " + AppleHealthMetrics.phrases(appleHealth).joined(separator: ", ")) }
         guard !parts.isEmpty else { return nil }
         let weekday = HealthCompare.weekdayNames[Day.weekday(day) % 7]
         return "\(weekday) \(day) | " + parts.joined(separator: " | ")

@@ -400,10 +400,17 @@ public struct WellnessDay: Codable, Equatable, Sendable {
     public var dreamed: Bool?
     /// The cycle today, as Chronicles keeps it: "" (none), "light", "medium" or "heavy" (older days may say "spotting"); nil when not set.
     public var flowIntensity: String?
+    /// From Apple Health (synced into the check-in): steps (0 = none), and every other figure it has
+    /// for the day (`AppleHealthMetrics`).
+    public var steps = 0.0
+    public var appleHealth: [String: String] = [:]
+    /// Their details from Apple Health (age, sex, blood type…) and its medication list, as last synced.
+    public var appleHealthProfile: [String: String] = [:]
+    public var appleHealthMedications: [String] = []
 
     public init(entryID: String, date: String) { self.entryID = entryID; self.date = date }
 
-    init?(entryID: String, fields customFields: JSONValue) {
+    public init?(entryID: String, fields customFields: JSONValue) {
         guard let date = customFields["date"]?.string, Day.isValid(date) else { return nil }
         self.init(entryID: entryID, date: String(date.prefix(10)))
         mood = customFields["moodScore"]?.int ?? 0
@@ -419,6 +426,71 @@ public struct WellnessDay: Codable, Equatable, Sendable {
         wokeAtNight = customFields["wokeAtNight"]?.bool
         dreamed = customFields["dreamed"]?.bool
         flowIntensity = customFields["flowIntensity"]?.string
+        steps = customFields["steps"]?.double ?? 0
+        appleHealth = AppleHealthMetrics.values(customFields)
+        appleHealthProfile = AppleHealthMetrics.profile(customFields)
+        appleHealthMedications = AppleHealthMetrics.medications(customFields)
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case entryID, date, mood, sleepHours, sleepQuality, water, waterGoal, stress, workDay, social, procrastination
+        case eating, wokeAtNight, dreamed, flowIntensity, steps, appleHealth, appleHealthProfile, appleHealthMedications
+    }
+
+    /// Read leniently: a copy saved before a field existed (steps, the Apple Health figures) still opens,
+    /// that field simply empty. Only the day itself is required.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        entryID = try container.decode(String.self, forKey: .entryID)
+        date = try container.decode(String.self, forKey: .date)
+        mood = try container.decodeIfPresent(Int.self, forKey: .mood) ?? 0
+        sleepHours = try container.decodeIfPresent(Double.self, forKey: .sleepHours) ?? 0
+        sleepQuality = try container.decodeIfPresent(Int.self, forKey: .sleepQuality) ?? 0
+        water = try container.decodeIfPresent(Int.self, forKey: .water) ?? 0
+        waterGoal = try container.decodeIfPresent(Int.self, forKey: .waterGoal) ?? 8
+        stress = try container.decodeIfPresent(Int.self, forKey: .stress) ?? 0
+        workDay = try container.decodeIfPresent(Int.self, forKey: .workDay) ?? 0
+        social = try container.decodeIfPresent(Int.self, forKey: .social) ?? 0
+        procrastination = try container.decodeIfPresent(Int.self, forKey: .procrastination) ?? 0
+        eating = try container.decodeIfPresent(String.self, forKey: .eating)
+        wokeAtNight = try container.decodeIfPresent(Bool.self, forKey: .wokeAtNight)
+        dreamed = try container.decodeIfPresent(Bool.self, forKey: .dreamed)
+        flowIntensity = try container.decodeIfPresent(String.self, forKey: .flowIntensity)
+        steps = try container.decodeIfPresent(Double.self, forKey: .steps) ?? 0
+        appleHealth = try container.decodeIfPresent([String: String].self, forKey: .appleHealth) ?? [:]
+        appleHealthProfile = try container.decodeIfPresent([String: String].self, forKey: .appleHealthProfile) ?? [:]
+        appleHealthMedications = try container.decodeIfPresent([String].self, forKey: .appleHealthMedications) ?? []
+    }
+
+    /// One check-in per day: a day with more than one card (made in two places) is read as one, the
+    /// newer card's answers over the older's, so there's only ever one figure for a day.
+    public static func oneADay(_ days: [WellnessDay]) -> [WellnessDay] {
+        let byDate = Dictionary(grouping: days, by: \.date)
+        return byDate.values.map { cards in
+            let ordered = cards.sorted { (Int($0.entryID) ?? 0) < (Int($1.entryID) ?? 0) }
+            var merged = ordered[0]
+            for card in ordered.dropFirst() {
+                if card.mood > 0 { merged.mood = card.mood }
+                if card.sleepHours > 0 { merged.sleepHours = card.sleepHours }
+                if card.sleepQuality > 0 { merged.sleepQuality = card.sleepQuality }
+                if card.water > 0 { merged.water = card.water }
+                merged.waterGoal = card.waterGoal
+                if card.stress > 0 { merged.stress = card.stress }
+                if card.workDay > 0 { merged.workDay = card.workDay }
+                if card.social > 0 { merged.social = card.social }
+                if card.procrastination > 0 { merged.procrastination = card.procrastination }
+                if card.eating != nil { merged.eating = card.eating }
+                if card.wokeAtNight != nil { merged.wokeAtNight = card.wokeAtNight }
+                if card.dreamed != nil { merged.dreamed = card.dreamed }
+                if card.flowIntensity != nil { merged.flowIntensity = card.flowIntensity }
+                if card.steps > 0 { merged.steps = card.steps }
+                merged.appleHealth.merge(card.appleHealth) { _, newer in newer }
+                if !card.appleHealthProfile.isEmpty { merged.appleHealthProfile = card.appleHealthProfile }
+                if !card.appleHealthMedications.isEmpty { merged.appleHealthMedications = card.appleHealthMedications }
+            }
+            return merged
+        }
+        .sorted { $0.date > $1.date }
     }
 
     /// The check-in as the quick entry's form holds it (Chronicles' field names): only what has been answered.

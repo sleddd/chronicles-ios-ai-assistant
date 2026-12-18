@@ -71,7 +71,7 @@ struct EntryEditorView: View {
         .task(id: topic?.id) {
             // Wellness is one check-in a day: a new one opens with what today's already has, and saves into it
             guard editing == nil, EntryKind.of(topicName: topic?.name) == .wellness, model.entryDraft.kindFields.isEmpty,
-                  let today = app.store.snapshot?.wellness.first(where: { day in day.date == Day.key() }) else { return }
+                  let today = WellnessDay.oneADay(app.store.snapshot?.wellness ?? []).first(where: { day in day.date == Day.key() }) else { return }
             model.entryDraft.kindFields = today.formFields
         }
         .task(id: topic?.finance) {

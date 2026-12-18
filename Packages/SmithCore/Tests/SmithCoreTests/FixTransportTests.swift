@@ -233,18 +233,6 @@ private struct RecordingMemory: LocalTool {
 
     // MARK: memory and the gate on changes
 
-    @Test func aMemorySearchIsNotAChangeButGatesALaterChange() async throws {
-        let ran = Counter()
-        let search = SSE.toolCall(id: "m1", name: "memory", input: #"{"operation":"search","query":"plans"}"#)
-        let create = SSE.toolCall(id: "m2", name: "memory", input: #"{"operation":"create","content":"x"}"#)
-        let transport = RecordingTransport(replies: [search, create, SSE.textReply("Shall I save it?")])
-        let result = try await ChatRunner(transport: transport, tools: [RecordingMemory(ran: ran)]).run(ask()) { _ in }
-        // The search ran; the save waited for their go-ahead
-        #expect(ran.value == 1)
-        #expect(!result.changedData)
-        #expect(result.readTheWeb)
-        #expect(transport.bodies[2].contains("text from outside this conversation"))
-    }
 
     @Test func aReadOnlyToolTurnsDownChanges() async throws {
         let ran = Counter()

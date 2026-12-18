@@ -394,7 +394,7 @@ public struct WellnessHistoryTool: LocalTool {
     public var name: String { "wellness_history" }
     public var description: String {
         "Reads their wellness check-ins in Chronicles for a span of days: sleep hours and how rested, mood, stress, water, eating, "
-            + "waking in the night. Default: the last 7 days."
+            + "waking in the night, and everything from Apple Health: steps, activity, heart rate, HRV, breathing, blood oxygen, weight and body, blood pressure, glucose, sleep stages. Default: the last 7 days."
     }
     public var inputSchema: JSONValue {
         ["type": "object", "properties": [
@@ -413,12 +413,14 @@ public struct WellnessHistoryTool: LocalTool {
                   ExportParser.topicNumber(entry.metadata).map(hidden.contains) != true,
                   let wellnessDay = WellnessDay(entryID: String(entry.id), fields: entry.metadata["_customFields"] ?? [:]) else { return nil }
             return wellnessDay.date >= firstDay && wellnessDay.date <= lastDay ? wellnessDay : nil
-        }.sorted { $0.date > $1.date }
-        guard !days.isEmpty else { return "No wellness check-ins from \(firstDay) to \(lastDay)." }
-        return days.map(Self.line).joined(separator: "\n")
+        }
+        // One per day, however many cards a day has
+        let oneADay = WellnessDay.oneADay(days)
+        guard !oneADay.isEmpty else { return "No wellness check-ins from \(firstDay) to \(lastDay)." }
+        return oneADay.map(Self.line).joined(separator: "\n")
     }
 
-    static func line(_ day: WellnessDay) -> String {
+    public static func line(_ day: WellnessDay) -> String {
         var parts: [String] = []
         if day.sleepHours > 0 { parts.append("slept \(day.sleepHours.formatted())h" + (day.sleepQuality > 0 ? " (rested \(day.sleepQuality)/5)" : "")) }
         else if day.sleepQuality > 0 { parts.append("rested \(day.sleepQuality)/5") }
@@ -427,6 +429,8 @@ public struct WellnessHistoryTool: LocalTool {
         if day.stress > 0 { parts.append("stress \(day.stress)/5") }
         if day.water > 0 { parts.append("water \(day.water)/\(day.waterGoal)") }
         if let eating = day.eating { parts.append("ate " + eating.replacingOccurrences(of: "_", with: " ")) }
+        if day.steps > 0 { parts.append("\(Int(day.steps.rounded())) steps") }
+        parts += AppleHealthMetrics.phrases(day.appleHealth)
         return "\(day.date): " + (parts.isEmpty ? "nothing recorded" : parts.joined(separator: ", "))
     }
 }

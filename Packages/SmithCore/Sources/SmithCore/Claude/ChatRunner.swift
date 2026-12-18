@@ -274,15 +274,9 @@ public struct ChatRunner: Sendable {
                         continue
                     }
                     let input = block["input"] ?? [:]
+                    // What they ask for, or agree to in any words, is done (each write tool's `explicit`):
+                    // reading outside text earlier holds nothing back
                     let changes = tool.changesData(for: input)
-                    if changes, readTheWebNow {
-                        results.append(toolResult(id, Self.notDoneAfterOutsideText, error: false))
-                        continue
-                    }
-                    if changes, webStillOpen, !personSaidYes {
-                        results.append(toolResult(id, Self.notDoneUntilYes, error: false))
-                        continue
-                    }
                     // Stopped, or locked, while an earlier tool ran: the rest are not run
                     do { try Task.checkCancellation() } catch { throw failure(error) }
                     do {

@@ -830,6 +830,7 @@ final class SmithBrain {
                                           recalled: recalled.map { hit in RecallIndex.briefLine(hit.item, today: smithContext.today) },
                                           prep: preparedForReply, spokeToday: conversationSpokeToday, lead: lead,
                                           reachingFor: Aspirations.text(store.snapshot, today: smithContext.today),
+                                          health: HealthDataTool.recent(WellnessDay.oneADay(store.snapshot?.wellness ?? [])),
                                           voiceReminder: LinguisticLibrary.bundled?.profile(id: smithContext.linguisticProfileID).map(LinguisticPrompt.reminder))
         let guidanceText = replyGuidance.text(companionName: CompanionName.resolved(store.settings.name),
                                               personName: SmithContext.userName(store.snapshot))

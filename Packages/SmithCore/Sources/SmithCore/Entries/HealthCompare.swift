@@ -109,20 +109,15 @@ public enum HealthCompare {
 
     /// The wellness check-ins among the entries.
     public static func wellness(_ all: [LiveEntry]) -> [Wellness] {
-        all.filter { $0.metadata["_widgetType"]?.string == "wellness-checkin" }.compactMap { entry in
-            let fields = HealthLibrary.fields(entry)
-            let date = HealthLibrary.string(fields["date"])
-            guard Day.isValid(date) else { return nil }
-            func whole(_ key: String) -> Int { HealthLibrary.number(fields[key]).flatMap { Int(safelyRounding: $0.rounded(.towardZero)) } ?? 0 }
-            var checkIn = Wellness(date: date)
-            checkIn.mood = whole("moodScore"); checkIn.sleepQuality = whole("sleepQuality"); checkIn.work = whole("workDay")
-            checkIn.social = whole("social"); checkIn.procrastination = whole("procrastination"); checkIn.stress = whole("stress")
-            checkIn.sleepHours = HealthLibrary.number(fields["sleepHours"]) ?? 0
-            checkIn.water = HealthLibrary.number(fields["waterGlasses"]) ?? 0
-            checkIn.steps = HealthLibrary.number(fields["steps"]) ?? 0
-            checkIn.wokeAtNight = fields["wokeAtNight"]?.bool
-            checkIn.dreamed = fields["dreamed"]?.bool
-            checkIn.eating = fields["eating"]?.string ?? ""
+        // One per day, however many cards a day has (the newer card's answers over the older's)
+        let cards = all.filter { $0.metadata["_widgetType"]?.string == "wellness-checkin" }
+            .compactMap { WellnessDay(entryID: String($0.id), fields: $0.metadata["_customFields"] ?? [:]) }
+        return WellnessDay.oneADay(cards).map { day in
+            var checkIn = Wellness(date: day.date)
+            checkIn.mood = day.mood; checkIn.sleepQuality = day.sleepQuality; checkIn.work = day.workDay
+            checkIn.social = day.social; checkIn.procrastination = day.procrastination; checkIn.stress = day.stress
+            checkIn.sleepHours = day.sleepHours; checkIn.water = Double(day.water); checkIn.steps = day.steps
+            checkIn.wokeAtNight = day.wokeAtNight; checkIn.dreamed = day.dreamed; checkIn.eating = day.eating ?? ""
             return checkIn
         }
     }

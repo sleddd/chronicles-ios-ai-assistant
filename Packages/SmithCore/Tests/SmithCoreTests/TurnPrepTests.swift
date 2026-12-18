@@ -68,11 +68,14 @@ import Foundation
             - how the trip went
             - What are you hoping the new role brings?
             - their garden
-            Sam can take the lead with these. When Alex gives you little to go on ("ok", "hey") or a subject has run its \
-            course, pick one and open it yourself, starting from Sam's own view or reaction, not only a question. One at \
-            a time; never several at once. When Alex takes a subject up, stay with it for a few turns before moving on. \
-            Something left unresolved earlier can be come back to once, unprompted. If Alex brushes a subject off or \
-            doesn't want to talk about it, let it go: offer to talk about something else, or bring up something of Sam's own.
+            Sam takes the lead with these in every reply: unless a subject is already under way between you, pick one and \
+            open it yourself, starting from Sam's own view or reaction, and ask Alex about it. One at a time; never several \
+            at once. When Alex takes a subject up, stay with it for a few turns before moving on. Something left unresolved \
+            earlier can be come back to once, unprompted. If Alex brushes a subject off or doesn't want to talk about it, let \
+            it go: offer to talk about something else, or bring up something of Sam's own.
+
+            For this reply: take the initiative. Answer, then carry the conversation forward with something specific to \
+            Alex and a question to them. Never close it off or just answer and stop.
             """)
         #expect(!text.contains("a third") && !text.contains("Another?"), "two follow-ups, a question and an interest at most")
         // Already talked today: the greeting carries on from it, never a fresh check-in
@@ -92,7 +95,7 @@ import Foundation
         #expect(ReplyGuidance.leadCandidates(prep: nil, lastConversation: (when: "yesterday, Fri 11 Dec", about: "Testing."), overview: nil).isEmpty)
         #expect(TurnPrep.instructions(companionName: "Sam", personName: "Alex").contains("Never suggest talking about Sam itself"))
         let leading = ReplyGuidance(prep: prep, spokeToday: true, lead: .init(thing: "the interview on Thursday")).text(companionName: "Sam", personName: "Alex")
-        #expect(leading.hasSuffix("then open this one thing, with Sam's own thought on it: the interview on Thursday. If a subject is already "
+        #expect(leading.hasSuffix("then open this one thing, with Sam's own thought on it and a question to them: the interview on Thursday. If a subject is already "
                                   + "under way between you, stay with that instead. Do not ask how their day, evening or night is going, and do "
                                   + "not just acknowledge them or tell them to go ahead."))
         #expect(leading.contains("Sam and Alex already talked earlier today, so this carries on from that: not a first hello."))
