@@ -94,11 +94,12 @@ public enum NonverbalStyle {
     /// When the engine shows nothing of what it feels, a cue still comes through at this share of
     /// its own strength: a calm companion can still chuckle, just faintly.
     static let calmestShare = 0.4
-    /// How much of a laugh comes through at each playfulness. Earnest has none: laughter is not
-    /// appropriate in that moment, whatever the model wrote.
+    /// How much of a laugh comes through at each playfulness. A laugh Sam wrote is always heard
+    /// (the owner, 18 December 2026: written laughs were never performed); an earnest moment only
+    /// softens it.
     static func laughterShare(_ playfulness: CompanionReaction.Playfulness) -> Double {
         switch playfulness {
-        case .earnest: 0
+        case .earnest: 0.6
         case .light: 0.75
         case .lively: 1
         }

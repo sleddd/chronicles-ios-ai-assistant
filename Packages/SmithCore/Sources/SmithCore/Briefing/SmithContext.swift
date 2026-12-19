@@ -52,22 +52,24 @@ public struct SmithContext: Sendable {
         stableBlocks(spoken: spoken) + [SystemBlock(dayText())]
     }
 
-    /// The core identity, then who the formed companion is (when there is one), the linguistic voice,
-    /// and, for replies read aloud, what the voice can do. (Memory's purpose is in the core identity.) ConversationPromptSnapshot reuses these instructions until their
+    /// The core identity, with the selected voice (and, for replies read aloud, what the voice can do)
+    /// straight under Identity; then who the formed companion is, when there is one. ConversationPromptSnapshot reuses these instructions until their
     /// inputs change. The clock and current facts travel in the message history.
     public func stableBlocks(spoken: Bool) -> [SystemBlock] {
-        let whoIsWho = SystemBlock(CompanionSystemPrompt.text(engine: engine, personality: personality, personName: Self.userName(snapshot)))
+        // The selected voice with its examples, and for replies read aloud what the voice can do: straight under Identity
+        var voice: [String] = []
+        if let library = LinguisticLibrary.bundled, let profile = library.profile(id: linguisticProfileID) {
+            voice.append(LinguisticPrompt.text(library: library, profile: profile, spoken: spoken))
+        }
+        if spoken { voice.append(expressiveVoice ? VoiceLines.cues : VoiceLines.plainSpeech) }
+        let whoIsWho = SystemBlock(CompanionSystemPrompt.text(engine: engine, personality: personality, personName: Self.userName(snapshot),
+                                                              voice: voice.isEmpty ? nil : voice.joined(separator: "\n\n")))
         var sections: [String] = []
         // Who the formed companion is: its interests, tastes, values and pursuits
         if let companionIdentity {
             sections.append(IdentityContext.stableText(identity: companionIdentity, companionName: CompanionName.resolved(name),
                                                        personName: Self.userName(snapshot)))
         }
-        // How replies are put into words: the selected voice only, with its examples
-        if let library = LinguisticLibrary.bundled, let profile = library.profile(id: linguisticProfileID) {
-            sections.append(LinguisticPrompt.text(library: library, profile: profile, spoken: spoken))
-        }
-        if spoken { sections.append(expressiveVoice ? VoiceLines.cues : VoiceLines.plainSpeech) }
         // Who is who in a block of its own, so the current moment can go straight after it
         return sections.isEmpty ? [whoIsWho] : [whoIsWho, SystemBlock(sections.joined(separator: "\n\n"))]
     }

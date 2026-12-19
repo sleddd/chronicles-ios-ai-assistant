@@ -58,11 +58,18 @@ enum EmoteText {
         }
     }
 
-    /// The text inside one block: a voice cue (*laughs*) is left out; **bold**, *emphasis*,
-    /// `code` and [links](…) are styled.
+    /// Marks an emote while the markdown is read, so it can be styled after (private-use characters).
+    private static let emoteOpen: Character = "\u{E000}", emoteClose: Character = "\u{E001}"
+
+    /// The text inside one block: an emote (*smiles*, *laughs*) shows in soft italics, asterisks kept
+    /// (the owner, 18 December 2026: they were left out, so Sam's emoting never showed); **bold**,
+    /// *emphasis*, `code` and [links](…) are styled. The voice still performs emotes as cues.
     static func styled(_ text: String) -> AttributedString {
         var shownText = text.replacingOccurrences(of: "**", with: boldMark)
-        shownText = Asterisks.map(shownText, cue: { _ in " " }, emphasis: { emphasized in "*" + emphasized + "*" })
+        // An emote: a voice cue, or anything his face can make ("*shakes head*")
+        func emote(_ inner: String) -> String { String(emoteOpen) + inner.trimmingCharacters(in: .whitespaces) + String(emoteClose) }
+        shownText = Asterisks.map(shownText, cue: emote,
+                                  emphasis: { inner in OrbExpression.fromCue("*" + inner + "*") != nil ? emote(inner) : "*" + inner + "*" })
         shownText = shownText.replacingOccurrences(of: boldMark, with: "**")
         shownText = replacing(repeatedSpaces, in: shownText, with: " ")
         shownText = replacing(spacesBeforePunctuation, in: shownText, with: "$1")
@@ -74,6 +81,14 @@ enum EmoteText {
         // Links in the accent colour, so they read as something to tap
         for run in styledText.runs where run.link != nil {
             styledText[run.range].foregroundColor = Theme.teal
+        }
+        // Emotes: soft italics between their asterisks
+        while let open = styledText.characters.firstIndex(of: emoteOpen),
+              let close = styledText.characters[open...].firstIndex(of: emoteClose) {
+            var emote = AttributedString("*" + String(styledText.characters[styledText.characters.index(after: open)..<close]) + "*")
+            emote.inlinePresentationIntent = .emphasized
+            emote.foregroundColor = Theme.dim
+            styledText.replaceSubrange(open...close, with: emote)
         }
         return styledText
     }

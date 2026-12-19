@@ -39,9 +39,13 @@ extension SmithBrain {
             MemoryTool { [weak self] action in
                 // A search matches by meaning with Apple's sentence model: off the main thread
                 if case .search(let query) = action, let memories = await MainActor.run(body: { self?.searchableMemories() }) {
-                    return await Task.detached(priority: .userInitiated) {
+                    let found = await Task.detached(priority: .userInitiated) {
                         MemoryRecall.text(store: memories.aboutYou, conversations: memories.conversations, query)
                     }.value
+                    // And their Chronicles entries that relate to it by meaning (what the guidance step used to recall)
+                    // …and, when goals are paused, that memories about them may be out of date
+                    let pausedNote = await MainActor.run { GoalStanding.memoryNote(self?.store.snapshot) }
+                    return found + (await self?.relatedEntries(query.text) ?? "") + pausedNote
                 }
                 return await MainActor.run { self?.memory(action) ?? "Not saved." }
             },
@@ -49,7 +53,10 @@ extension SmithBrain {
             SearchJournalTool { [weak self] query in await self?.chronicles.searchJournal(query) },
             FindTagsTool { await MainActor.run { store.taggedEntries } },
             ReactTool { [weak self] emoji in await MainActor.run { self?.react(emoji) ?? false } },
-            ExpressTool { [weak self] orbExpression in await MainActor.run { self?.express(orbExpression, waitForReply: true) } },
+            ExpressTool { [weak self] orbExpression in await MainActor.run { self?.express(orbExpression, waitForReply: true, inReply: true) } },
+            // Memory on the hot path: the skills say when, and catch_up is where things stand
+            LoadSkillTool(companionName: CompanionName.resolved(store.settings.name), personName: SmithContext.userName(store.snapshot)),
+            CatchUpTool { [weak self] in await MainActor.run { self?.catchUp() ?? "Nothing to catch up on." } },
         ] + (actionContext.map(scheduleTools) ?? [])
         let assistant: [LocalTool] = [
             JournalSummaryTool { digest },

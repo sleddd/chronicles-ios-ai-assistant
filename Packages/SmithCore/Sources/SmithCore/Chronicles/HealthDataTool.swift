@@ -9,9 +9,7 @@ public struct HealthDataTool: LocalTool {
     public init(_ context: ChroniclesActionContext) { self.context = context }
     public var name: String { "health_data" }
     public var description: String {
-        "All of their health data for a span of days: Apple Health (every figure they share: steps, sleep and its stages, water, heart rate, "
-            + "resting heart rate, HRV, blood pressure, blood oxygen, weight, activity, workouts, symptoms and more), their check-ins, meals, "
-            + "symptoms, medications and doses, conditions, allergies and habits. Default: the last 14 days."
+        "Retrieve personal health, wellness, medication and allergy information for a date range. Default: the last 14 days."
     }
     public var inputSchema: JSONValue {
         ["type": "object", "properties": [

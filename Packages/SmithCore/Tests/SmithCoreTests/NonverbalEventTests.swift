@@ -98,10 +98,13 @@ import Testing
 
     // MARK: the engine's say
 
-    @Test func earnestMomentDropsLaughterButNotOtherCues() {
+    @Test func earnestMomentSoftensLaughterButKeepsIt() {
+        // A laugh Sam wrote is always heard (the owner, 18 December 2026); an earnest moment softens it
         let events = NonverbalEvents.extract(from: "*laughs* I see. *chuckles* *sighs*").events
         let earnest = NonverbalStyle.realize(events, for: NonverbalVoice(profileID: "wry", reaction: reaction(playfulness: .earnest)))
-        #expect(earnest.map(\.kind) == [.sigh])
+        let lively = NonverbalStyle.realize(events, for: NonverbalVoice(profileID: "wry", reaction: reaction(playfulness: .lively)))
+        #expect(earnest.map(\.kind) == [.laugh, .chuckle, .sigh])
+        #expect(earnest[0].intensity < lively[0].intensity)
     }
 
     @Test func intensityScalesWithTheReaction() throws {
@@ -134,7 +137,7 @@ import Testing
         #expect(NonverbalSpeech.elevenLabsText("*laughs heartily* Brilliant.", voice: NonverbalVoice(profileID: "familiar_expressive", reaction: nil))
                 == "[laughs heartily] Brilliant.")
         let earnest = NonverbalVoice(profileID: "wry", reaction: reaction(playfulness: .earnest))
-        #expect(NonverbalSpeech.elevenLabsText(sentence, voice: earnest) == "The books have evidently adopted an expansionist policy.")
+        #expect(NonverbalSpeech.elevenLabsText(sentence, voice: earnest) == "The books have evidently adopted an expansionist policy. [chuckles softly]")
     }
 
     // MARK: Apple adapter
@@ -183,7 +186,7 @@ import Testing
         let lively = NonverbalVoice(profileID: "wry", reaction: reaction(playfulness: .lively))
         let earnest = NonverbalVoice(profileID: "wry", reaction: reaction(playfulness: .earnest))
         #expect(OrbExpression.forPresented("*laughs* Quite.", voice: lively) == .laugh)
-        #expect(OrbExpression.forPresented("*laughs* Quite.", voice: earnest) == nil)
+        #expect(OrbExpression.forPresented("*laughs* Quite.", voice: earnest) == .laugh)
         // The first event with a face decides
         #expect(OrbExpression.forPresented("*sighs* *smiles* Fine.", voice: lively) == .smile)
         // No cue: the older readings still apply

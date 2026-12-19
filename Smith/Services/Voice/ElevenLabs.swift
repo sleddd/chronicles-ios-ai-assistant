@@ -13,6 +13,9 @@ nonisolated enum ElevenLabs {
     }
 
     enum Model: String, CaseIterable, Codable, Sendable {
+        /// The models that perform audio tags ([laughs], [warmly]).
+        var performsEmotes: Bool { self == .v4 || self == .v4Turbo }
+
         case v4Turbo = "eleven_v4_turbo"
         case v4 = "eleven_v4"
         case flash = "eleven_flash_v2_5"

@@ -33,10 +33,10 @@ public enum WrapUp {
     /// when written, and the summary still reads right next week.
     public static func instructions(name: String = CompanionName.fallback, today: String? = nil) -> String {
         var text = """
-            Summarize this conversation between a person and their AI companion, \(name), for \(name)'s memory, so a \
-            later conversation can pick up where this one left off. In two to four plain sentences, written about "they" \
-            and \(name): what was talked about, anything decided, ideas either of them developed, and what was left open \
-            or meant to be come back to. Only what was actually said; no quotes, no interpretation of them beyond it.
+            Summarize this conversation between a person and their AI companion, \(name), for \(name)'s memory, in two \
+            to four plain sentences written about "they". Preserve what they communicated, requested, decided and \
+            explicitly valued. Exclude \(name)'s interpretations, advice and attempted emotional interventions unless \
+            they endorsed them. Only what was actually said; no quotes, no interpretation of them beyond it.
             """
         if let today, let date = Day.date(today) {
             text += "\n\n" + """
@@ -49,7 +49,8 @@ public enum WrapUp {
         }
         text += "\n\n" + """
             Then list the open threads it leaves: things they are waiting on or about to do, decisions still being made, \
-            and subjects either of them meant to come back to, practical or not. A thread is something that could \
+            and subjects they meant to come back to, practical or not. Never one that comes from \(name)'s suggestions, \
+            advice or interventions unless they took it up. A thread is something that could \
             naturally come up again in conversation, not a task for \(name). Threads are about their life or a \
             subject, never about the conversation itself (who asked what, or what went unanswered). Give each the date it concerns \
             (yyyy-MM-dd) only when the conversation established one. Leave out anything settled within the conversation.

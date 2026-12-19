@@ -54,7 +54,10 @@ struct SettingsElevenLabsCard: View {
                 SettingRow("Expression") { Picker("Expression", selection: Binding(get: { settings.elevenExpression }, set: { expression in store.updateSettings { $0.elevenExpression = expression }; app.applyVoiceSettings() })) {
                     ForEach(ElevenLabs.Expression.allCases, id: \.self) { Text($0.label).tag($0) }
                 }.labelsHidden() }
-                Caption("With the v4 models, \(settings.name) laughs, sighs and changes tone with what’s said. Expressive gives the voice the most room; Steady keeps it even.", size: 10, color: Theme.faint)
+                Caption("Only Eleven v4 and v4 Turbo perform \(settings.name)'s emotes out loud (*laughs*, *sighs*, *warmly*). Flash, Multilingual and the Apple voice say the words without them. Expressive gives the voice the most room; Steady keeps it even and can flatten them.", size: 10, color: Theme.faint)
+                if !settings.elevenModel.performsEmotes {
+                    Caption("With \(settings.elevenModel.label.components(separatedBy: " (").first ?? "this model"), \(settings.name)'s laughs and tones aren't heard. Choose Eleven v4 or v4 Turbo to hear them.", size: 10, color: Theme.rose)
+                }
             } else if hasElevenKey && !elevenLoading {
                 Button("Load my voices") { loadElevenVoices() }.buttonStyle(.tap).foregroundStyle(Theme.planAccent)
             }

@@ -114,12 +114,11 @@ import Foundation
         return context
     }
 
-    @Test func theNoteGivesTheEmotionalStateAsDimensionsWithOrWithoutAVoice() {
+    @Test func theNoteSaysHowSamFeelsInProseWithOrWithoutAVoice() {
         for voice in ["wry", nil] {
             let note = context(voice: voice).momentNote(state: engine.initialState(for: .sam), previousMessageAt: nil)
-            for dimension in ["- Mood: ", "- Energy: ", "- Affection toward the person: ", "- Emotional openness: ", "- Playfulness: ", "- Curiosity: "] {
-                #expect(note.contains(dimension), "\(dimension)")
-            }
+            #expect(note.contains("## How you're feeling\nYou're feeling content"))
+            #expect(note.contains("playful") && note.contains("curious") && note.contains("toward the person"))
             // No register or kind of humor (those are the voice's), and no expression block
             #expect(!note.contains("Expression:") && !note.contains("dry wit") && !note.contains("articulate"))
         }
@@ -129,7 +128,7 @@ import Foundation
         let state = engine.personMessage(text: "My dog died this morning.", reading: EmotionReading([.sadness: 0.8, .grief: 0.6]),
                                          personality: .sam, state: engine.initialState(for: .sam), at: engineTestDate).state
         for voice in ["theatrical", "familiar_expressive", "wry"] {
-            #expect(context(voice: voice).momentNote(state: state, previousMessageAt: nil).contains("- Playfulness: low"), "\(voice)")
+            #expect(context(voice: voice).momentNote(state: state, previousMessageAt: nil).contains("not in a playful mood"), "\(voice)")
         }
     }
 }
@@ -166,20 +165,20 @@ import Foundation
     }
 }
 
-/// The companion is told how the person seems (feeling, mood, energy) before its own reaction.
+/// How the person seems is read (it moves Sam's own mood), but never handed to Sam: Sam has their words.
 @Suite struct PersonMoodTests {
     let engine = CompanionEngine(companionName: "Sam")
 
-    @Test func aFrustratedChargedMessageReadsAsSuchInTheContext() throws {
+    @Test func aFrustratedChargedMessageIsReadButNotHandedToSam() throws {
         let state = engine.personMessage(text: "This bug is driving me up the wall.", reading: EmotionReading([.annoyance: 0.7, .anger: 0.3]),
                                          personality: .sam, state: engine.initialState(for: .sam), at: engineTestDate).state
         let personMood = try #require(state.personMood)
-        let guidance = ReplyGuidance(personMood: personMood).text(companionName: "Sam", personName: "Alex")
-        #expect(guidance == "Alex's apparent state (inferred from their words)\n- Mood: low\n- Energy: high\n- Latest feeling: frustrated")
+        #expect(personMood.feelingWord == "frustrated" && personMood.isDown)
         let note = MomentNote.text(engine: engine, personality: .sam, state: state, personName: "Alex", now: engineTestDate,
                                    timeZone: TimeZone(identifier: "UTC")!, previousMessageAt: nil)
-        #expect(!note.contains("apparent state"), "it lives in the rest of the context, not the note")
-        #expect(note.contains("- Current reaction: feels for Alex, who sounds frustrated"))
+        // Sam's own feelings only: nothing read into theirs (the owner, 18 December 2026)
+        #expect(!note.contains("apparent state") && !note.contains("frustrated") && !note.contains("sounds"))
+        #expect(note.contains("## How you're feeling\nYou're feeling "))
     }
 
     @Test func moodCarriesAcrossMessagesWhileTheFeelingIsTheLatest() throws {

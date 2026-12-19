@@ -86,15 +86,13 @@ import Testing
     }
 }
 
-@Suite struct ReplyGuidanceMemoryTests {
+@Suite struct DatesFromTodayTests {
     @Test func datesAreCountedFromTodayWithTheDayItself() {
         #expect(Day.ago("2026-12-12", today: "2026-12-12") == "today")
         #expect(Day.ago("2026-12-11", today: "2026-12-12") == "yesterday, Fri 11 Dec")
         #expect(Day.ago("2026-12-09", today: "2026-12-12") == "3 days ago, Wed 9 Dec")
         #expect(Day.ago("2026-11-20", today: "2026-12-12") == "3 weeks ago, Fri 20 Nov")
         #expect(Day.long("2026-12-12") == "Saturday 12 December 2026")
-        let guidance = ReplyGuidance(today: "2026-12-12", recalled: ["Planted tomatoes (3 days ago, Wed 9 Dec)"]).text(companionName: "Sam", personName: "Alex")
-        #expect(guidance.contains("dates as they read here are counted from today, Saturday 12 December 2026"))
     }
 
     @Test func aConversationSavedAgainTodayIsStillAboutTheDayItWasHad() {

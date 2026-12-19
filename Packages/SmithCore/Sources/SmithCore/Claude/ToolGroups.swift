@@ -12,7 +12,10 @@ public enum ToolGroups {
         public let tools: [String]
     }
 
-    public static let always: Set<String> = ["discover_tools", "memory", "express", "react", "health_data"]
+    /// Memory on the hot path (the owner, 18 December 2026): the companion calls for what it needs
+    /// instead of having it put in front of it, so what the guidance step used to gather is always at hand.
+    public static let always: Set<String> = ["discover_tools", "memory", "express", "react", "health_data",
+                                             "load_skill", "catch_up", "today_overview", "goals_progress", "search_journal"]
 
     /// The namespaces. A tool may sit in more than one (undo goes with every kind of change).
     public static let groups: [Group] = [

@@ -69,7 +69,8 @@ import Testing
 
     @Test func aNewConversationSendsFourToolsAndDiscoveryAddsOnlyWhatWasAskedFor() async throws {
         let all = Self.registry()
-        let permanent: Set<String> = ["discover_tools", "memory", "express", "react", "health_data"]
+        // The tools always in front of Sam (memory on the hot path) that this registry holds, and discovery
+        let permanent = ToolGroups.always.intersection(Set(all.map(\.name)).union(["discover_tools"]))
         let planning = Set(ToolGroups.groups.first { $0.name == "planning" }!.tools)
 
         // Turn 1: the model discovers planning, uses one tool, then answers

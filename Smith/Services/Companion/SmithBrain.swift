@@ -115,52 +115,6 @@ final class SmithBrain {
     }
 
 
-    /// Memory's small core, at the start of a conversation: when they last talked and what about,
-    /// how they like Sam to be, the threads still open, and what Sam asked lately and what they said.
-    /// Nil once it has gone, or with nothing to say. Everything else is recalled when it fits.
-    private func openingMemory() -> String? {
-        guard store.settings.memoryEnabled else { return nil }
-        var shown = memoryShown ?? []
-        defer { memoryShown = shown }
-        let user = SmithContext.userName(store.snapshot)
-        guard memoryShown == nil else { return nil }
-        let now = Date()
-        let opening = MemoryDigest.opening(store: store.settings.referenceSavedMemories ? store.aboutYou : AboutYouStore(),
-                                           conversations: store.settings.referenceChatHistory ? store.conversations : [],
-                                           user: user, restingThreads: store.raisedRecently.restingThreads(now: now))
-        if let opening {
-            shown.formUnion(opening.noteIDs); shown.formUnion(opening.summaryIDs)
-            recallShown.formUnion(opening.noteIDs.map { id in RecallItem.Source.savedMemory.rawValue + ":" + id.uuidString })
-            recallShown.formUnion(opening.summaryIDs.map { id in RecallItem.Source.conversation.rawValue + ":" + id.uuidString })
-        }
-        // What Sam asked in earlier conversations and what they said: so it isn't asked again
-        let answered = store.raisedRecently.answeredInEarlierConversations(than: conversationID, now: now)
-        let person = user ?? "they"
-        let answeredBlock = answered.isEmpty ? nil : "Recently asked, and what \(person) said (don't ask these again; build on the answers):\n"
-            + answered.map { item in "- \(item.text) — \(person): \(item.answer ?? "")" }.joined(separator: "\n")
-        let parts = [opening?.text, answeredBlock].compactMap { part in part }
-        return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
-    }
-
-    /// What the conversation is about now, for recall: their latest message, the one before it,
-    /// and the start of Sam's last reply.
-    private var recallQuery: String {
-        let theirs = turns.filter { turn in !turn.isBriefing && !turn.text.isEmpty }.suffix(2).map(\.text)
-        let lastReply = lines.last { line in line.who == .smith }.map { line in String(line.text.prefix(300)) }
-        return (theirs + [lastReply].compactMap { reply in reply }).joined(separator: "\n")
-    }
-
-    /// Recall for their message: what clearly fits (for the reply when the guidance step isn't back
-    /// in time), and the likely candidates the guidance step chooses from. Neither repeats what was
-    /// already shown in this conversation.
-    private func recallForMessage() async -> MessageRecall {
-        guard store.settings.memoryEnabled else { return MessageRecall() }
-        let query = recallQuery
-        async let clear = recall.search(query, limits: .reply, excluding: recallShown, strict: true)
-        async let candidates = recall.search(query, limits: .candidates, excluding: recallShown, strict: false)
-        return MessageRecall(clear: await clear, candidates: await candidates)
-    }
-
     /// The day's overview for the screen. Building the whole context (concerns, the
     /// journal digest, what Smith knows) is slow, and the home screen redraws many
     /// times a second while the microphone level moves: so one result is kept for a
@@ -198,11 +152,25 @@ final class SmithBrain {
     /// Chosen before his reply appeared: shown from the moment it does.
     @ObservationIgnored private var expressionWaits = false
 
-    /// `waitForReply`: chosen while he is still answering, with no words on screen yet.
-    func express(_ orbExpression: OrbExpression, waitForReply: Bool = false) {
+    /// `waitForReply`: chosen while he is still answering, with no words on screen yet. `inReply`: made with
+    /// the express tool, so it also shows as an emote in his reply ("*smiles*"), where it stays.
+    func express(_ orbExpression: OrbExpression, waitForReply: Bool = false, inReply: Bool = false) {
         expression = (orbExpression, Date())
         expressionWaits = waitForReply && isThinking && latestReplyID == nil
+        guard inReply, isThinking else { return }
+        let emote = "*" + orbExpression.emote + "*"
+        // Into the reply under way, where he is; before its first words when none have shown yet
+        if let replyID = currentReplyID, let lineIndex = lines.firstIndex(where: { line in line.id == replyID }) {
+            lines[lineIndex].text += " " + emote
+        } else {
+            facesBeforeReply.append(emote)
+        }
     }
+
+    /// Faces made with the express tool before the reply's first words: they open the reply when it appears.
+    @ObservationIgnored var facesBeforeReply: [String] = []
+    /// The reply being written now (nil before its first words).
+    @ObservationIgnored var currentReplyID: UUID?
 
     /// Their reaction on one of Smith's messages (nil takes it off). He is told with their next message.
     func react(to lineID: UUID, with emoji: String?) {
@@ -318,8 +286,6 @@ final class SmithBrain {
     static let earlierMessagesRead = 20
 
     func noteWrite() {
-        // Something changed in Chronicles: the assessment reads it afresh next time
-        turnPrepChronicles = nil
         guard isThinking, !turns.isEmpty else { return }
         turns[turns.count - 1].wrote = true
     }
@@ -340,36 +306,19 @@ final class SmithBrain {
         let smithContext = context()
         // What goes with a message: the moment note as it reads at the start of a conversation
         var moment = smithContext.momentNote(state: smithContext.engine.initialState(for: smithContext.personality), previousMessageAt: nil)
-        let example = ReplyGuidance(personMood: PersonMood(pleasure: -0.4, arousal: 0.4, latestFeeling: .annoyance),
-                                    keyThings: smithContext.overview?.keyThingsText(), lastConversation: (when: "…", about: "…"),
-                                    likes: ["…"], recalled: ["…"], prep: TurnPrep(followUps: ["…"], questions: ["…"]),
-                                    reachingFor: Aspirations.text(store.snapshot, today: smithContext.today))
-        moment += "\n\nWith each reply, after Sam's emotional state, the rest of the current context (information only, no "
-            + "instructions): how they seem, read on this device from their words; their circumstances from Chronicles (not in a "
-            + "time of crisis); their aspirations; their health; and, as the memory settings allow, the recent conversation, how they "
-            + "like Sam to be and the relevant memories; then the possible conversation threads and what could be saved, from the "
-            + "guidance step (below). For example, with today's circumstances as they stand:\n"
-            + example.text(companionName: CompanionName.resolved(store.settings.name), personName: SmithContext.userName(store.snapshot))
+        moment += "\n\nNothing else is put in front of Sam: it calls for what it needs (catch_up, memory, today_overview, "
+            + "goals_progress, health_data, search_journal), as its capabilities and skills say."
         for rule in safety.extraRules { moment += "\n\n" + rule.text }
         if ChatSafety.baselineSent, !safety.safeMode {
             moment += "\n\nOnly in a time of crisis (a message touching on suicide, self-harm or disordered eating, or safe mode "
                 + "on), this goes last in the instructions:\n" + ChatSafety.baseline
         }
-        if store.settings.memoryEnabled {
-            moment += "\n\nFrom Smith's memory, in the guidance: what is recalled because it fits what they're saying (saved "
-                + "memories, past conversations and their Chronicles entries, as the settings allow, found by meaning on this device), "
-                + "a short line each; the guidance step chooses them from a longer list when it is back in time. Nothing is repeated "
-                + "within a conversation, and private notes are never included. Each reply's \"What was sent\" shows exactly what went."
+        // The skills Sam can load, in full
+        moment += "\n\nThe skills Sam can load with load_skill, in full:"
+        for skill in SkillLibrary.all {
+            moment += "\n\n" + skill.name + "\n" + skill.filledInstructions(companion: CompanionName.resolved(store.settings.name),
+                                                                              personName: SmithContext.userName(store.snapshot))
         }
-        moment += "\n\nGuidance for this reply, when there is any: before each reply, the same AI reads the recent conversation "
-            + "and what is known about them (the key things happening right now, memory's core with the threads still open and what "
-            + "was asked lately, all of their interests, what was recalled for the message as candidates to choose from, and from "
-            + "Chronicles their day, goals and what they've eaten today, as Chronicles shares them with AI), "
-            + "chooses which recalled items fit, and notes what could enrich the next interaction, without prescribing the reply. "
-            + "Its instructions:\n"
-            + TurnPrep.instructions(companionName: CompanionName.resolved(store.settings.name),
-                                    personName: SmithContext.userName(store.snapshot))
-            + "\nNot in a time of crisis, and not for briefings. Each reply's \"What was sent\" shows the guidance it went with."
 
         let web = Self.toolsOn && APIKeys.provider(store.settings).hasWebSearch
         // Exactly what a new conversation sends: the permanent tools, defined in full. The others
@@ -641,6 +590,7 @@ final class SmithBrain {
     private func clearChat() {
         conversationBegan = Date()
         conversationID = UUID()
+        currentReplyID = nil; facesBeforeReply = []
         savedChatText = nil
         messages = []; lines = []; turns = []; noted = []
         reactionsSent = [:]; lastReactionNotes = []
@@ -648,9 +598,7 @@ final class SmithBrain {
         engineState = CompanionEngine(companionName: CompanionName.fallback).initialState(for: .default)
         lastPersonMessageAt = nil
         appraisedLineID = nil
-        conversationMemory = nil; conversationMemoryRead = false; conversationLastTalk = nil; conversationLikes = []; conversationSpokeToday = false
-        memoryShown = nil; conversationNotes = []
-        messageRecall = nil; recallShown = []; turnPrep = nil; turnPrepLineID = nil; turnPrepPreparedFrom = nil; turnPrepChosen = []
+        conversationNotes = []
         saveOfferedLastTurn = false
         lastAskedQuestions = []
         webRead = false
@@ -665,21 +613,10 @@ final class SmithBrain {
     /// The conversation engine's state for this conversation: Sam's mood, any hurt, the ledger.
     /// It doesn't move yet (that comes with on-device emotion reading), so it stays at rest.
     @ObservationIgnored private var engineState = CompanionEngine(companionName: CompanionName.fallback).initialState(for: .default)
-    /// Their latest message was read by the on-device model (not the rough sentiment fallback).
-    @ObservationIgnored private var moodReadByModel = false
     /// When they last sent a message in this conversation, for the gap in the moment note.
     @ObservationIgnored private var lastPersonMessageAt: Date?
     /// The message the engine has already read, so a regenerated reply doesn't read it twice.
     @ObservationIgnored private var appraisedLineID: UUID?
-    /// Memory's opening block (summary, open threads, meaningful moments, recent conversations),
-    /// read at the first message and kept in the system prompt for the whole conversation.
-    @ObservationIgnored private var conversationMemory: String?
-    @ObservationIgnored private var conversationMemoryRead = false
-    /// For the reply's guidance, read at the conversation's first message: when they last talked
-    /// and what about, and how they like Sam to be.
-    @ObservationIgnored private var conversationLastTalk: (when: String, about: String)?
-    @ObservationIgnored private var conversationLikes: [String] = []
-    @ObservationIgnored private var conversationSpokeToday = false
     /// Chats that couldn't be saved when they closed are being saved now (`savePendingChats`).
     @ObservationIgnored var savingPendingChats = false
     /// Each conversation's entry in Saved Chats, once saved (recorded by every save, so one finishing after
@@ -689,27 +626,8 @@ final class SmithBrain {
     @ObservationIgnored var savedChatText: String?
     /// The save under way, so saves run one after another.
     @ObservationIgnored var chatSave: Task<Void, Never>?
-    /// The fewest words in a message for how they seem to go with the reply.
-    static let wordsToReadMood = 4
     /// How hard the model thinks before a chat reply.
     static let replyEffort = "medium"
-    /// Notes from memory related to their latest message, and that message (a regenerated reply reuses them).
-    /// What was recalled for their latest message (a regenerated reply reuses it).
-    @ObservationIgnored private var messageRecall: (lineID: UUID, recall: MessageRecall)?
-    /// What recall has already put in front of Sam in this conversation (not repeated).
-    @ObservationIgnored private var recallShown: Set<String> = []
-    /// What the guidance step chose to recall for the message `turnPrepLineID` (a regenerated reply reuses it).
-    @ObservationIgnored private var turnPrepChosen: [RecallIndex.Hit] = []
-    /// The pre-turn assessment's latest notes, and the message they were made for. A late answer
-    /// still lands here, and goes to the next reply as last turn's notes.
-    @ObservationIgnored private var turnPrep: TurnPrep?
-    @ObservationIgnored private var turnPrepLineID: UUID?
-    /// What those notes were prepared from, shown under the reply in "What was sent".
-    @ObservationIgnored private var turnPrepPreparedFrom: String?
-    /// What the assessment last read from Chronicles, and when (reused while fresh).
-    @ObservationIgnored private var turnPrepChronicles: (readAt: Date, sections: [String])?
-    /// How long the assessment's Chronicles reads are reused.
-    static let turnPrepChroniclesFreshFor: TimeInterval = 300
     /// The questions in Sam's last reply, waiting for their answer (their next message).
     @ObservationIgnored private var lastAskedQuestions: [String] = []
     /// The last reply had something to offer to save, so this one (likely their yes) has the tools to save it.
@@ -718,13 +636,6 @@ final class SmithBrain {
     static let saveToolNames = ["log_meal", "add_win", "add_media", "create_entry", "list_topics"]
     /// The longest the on-device topic reading may take before the word matching alone is used.
     static let topicSpottingDeadline: Duration = .milliseconds(1500)
-    /// The longest a reply waits for the pre-turn assessment before going without it (last turn's notes instead).
-    static let turnPrepDeadline: Duration = .milliseconds(2500)
-    /// With no earlier notes to fall back on (a conversation's first message, a greeting), it waits longer.
-    static let firstTurnPrepDeadline: Duration = .milliseconds(4500)
-    /// Notes and summaries from memory already put in front of him in this conversation.
-    /// nil: the conversation's opening memory block hasn't gone yet.
-    @ObservationIgnored private var memoryShown: Set<UUID>?
     /// Notes saved or changed in this conversation: its summary records them.
     @ObservationIgnored var conversationNotes: Set<UUID> = []
     @ObservationIgnored private(set) var conversationBegan = Date()
@@ -744,6 +655,8 @@ final class SmithBrain {
         let speak = spoken || (store.settings.speakTypedReplies && !store.settings.muted)
         let speakAloud = speak && !store.settings.muted
         isThinking = true
+        // A fresh reply: no faces carried over from the last one
+        currentReplyID = nil; facesBeforeReply = []
         lastError = nil
         // A new answer clears the last answer's memory pills (Me still lists the notes).
         noted = []
@@ -764,11 +677,7 @@ final class SmithBrain {
         // A conversation's first reply starts the engine at rest for the personality it has now (a
         // companion formed or developed since the last conversation)
         if lastPersonMessageAt == nil { engineState = smithContext.engine.initialState(for: smithContext.personality) }
-        // Memory for this message, read first so the pre-turn assessment draws on it too. The assessment
-        // runs while their message is read below; never in a time of crisis
-        let memory = await memoryForMessage()
         let inCrisis = safety.safeMode || (screening?.touchesRisk ?? false)
-        let preparing = startTurnPrep(turnInstruction: turnInstruction, inCrisis: inCrisis, memory: memory, smithContext: smithContext)
         // Which of their Chronicles topics their message has something for, read on this device meanwhile
         let spotting = turnInstruction == nil && !inCrisis ? startTopicSpotting(latestMessageText) : nil
         // Their message, read on this device and played through the engine (once per message: a
@@ -790,7 +699,6 @@ final class SmithBrain {
             let read = await EmotionReadingRace.readTellingSource(latestMessageText, preferred: OnDeviceEmotionReader(earlier: Array(earlier)))
             // Nothing guessed when the model didn't answer; in a few words only an unmistakable feeling counts (EmotionReadingRace.forEngine)
             let reading = EmotionReadingRace.forEngine(read.reading, fromModel: read.fromModel, message: latestMessageText)
-            moodReadByModel = read.fromModel
             engineState = smithContext.engine.personMessage(text: latestMessageText, reading: reading,
                                                             personality: smithContext.personality, state: engineState).state
         }
@@ -799,60 +707,17 @@ final class SmithBrain {
         let momentNote = smithContext.momentNote(state: engineState, previousMessageAt: lastPersonMessageAt)
         lastPersonMessageAt = smithContext.now
         if turnInstruction == nil, !latestMessageText.isEmpty { store.updateSettings { settings in settings.lastSpokeAt = Date() } }
-        let guidance = await turnPrepForReply(preparing, turnInstruction: turnInstruction, inCrisis: inCrisis)
-        // Something to offer to save in Chronicles, now or just offered: the tools that save it are at
-        // hand for this reply (they still save only on their yes)
-        // What their message has for one of their topics is always offered for saving, whether or not
-        // the assessment noted it (spotted on this device)
-        var preparedForReply = guidance.prep
-        if let spotting {
-            let spotted = await spotting.value
-            let noted = preparedForReply?.couldSave ?? []
-            let added = spotted.filter { item in
-                let topic = item.components(separatedBy: "→").last?.trimmingCharacters(in: .whitespaces) ?? item
-                return !noted.contains { existing in existing.localizedCaseInsensitiveContains(topic) }
-            }
-            if !added.isEmpty {
-                var withSpotted = preparedForReply ?? TurnPrep()
-                withSpotted.couldSave += added
-                preparedForReply = withSpotted
-            }
-        }
-        let offersSave = !(preparedForReply?.couldSave.isEmpty ?? true)
-        // Asked outright to log, record or save something: the tools are at hand straight away
+        // Something in their message for one of their topics (spotted on this device), now or just
+        // offered, or asked outright to log something: the tools that save it are at hand (no text goes with it)
+        let offersSave = await spotting?.value.isEmpty == false
         let asksToSave = latestMessageText.range(of: #"\b(log|record|save|add|track|note down|write down)\b"#,
                                                  options: [.regularExpression, .caseInsensitive]) != nil
         if offersSave || saveOfferedLastTurn || asksToSave { _ = exposure.add(Self.saveToolNames) }
         saveOfferedLastTurn = offersSave
-        // What this reply is offered to raise, remembered so later conversations don't open it again
-        if let prep = preparedForReply {
-            store.raisedRecently = store.raisedRecently.recording(prep.followUps + prep.questions, conversationID: conversationID, at: Date())
-        }
-        // What the reply recalls: what the guidance step chose when it's back in time for this message
-        // (it read the whole conversation); otherwise only what clearly fits on its own
-        let recalled = guidance.chosen ?? memory.recall.clear
-        recallShown.formUnion(recalled.map(\.item.id))
-        // Their allergies, conditions and medications, read from their topics for every reply
-        let healthRecords = await chronicles.journal()
-        // The rest of the current context, information only: how they seem, their circumstances (not in
-        // a time of crisis), aspirations and health, the recent conversation, how they like Sam to be,
-        // what was recalled, possible threads and what could be saved. How Sam responds is the core identity's.
-        // How they seem goes only with a message long enough to read it from: a greeting or a word or
-        // two says too little…
-        let readableMessage = latestMessageText.split(whereSeparator: \.isWhitespace).count >= Self.wordsToReadMood
-        // …and only when the on-device model read it: the rough fallback hears only good or bad, and
-        // is never passed on as how they feel
-        let replyGuidance = ReplyGuidance(today: smithContext.today, personMood: readableMessage && moodReadByModel ? engineState.personMood : nil,
-                                          keyThings: inCrisis ? nil : smithContext.overview?.keyThingsText(),
-                                          lastConversation: conversationLastTalk, likes: conversationLikes,
-                                          recalled: recalled.map { hit in RecallIndex.briefLine(hit.item, today: smithContext.today) },
-                                          prep: preparedForReply, spokeToday: conversationSpokeToday,
-                                          reachingFor: Aspirations.text(store.snapshot, today: smithContext.today),
-                                          health: HealthDataTool.recent(WellnessDay.oneADay(store.snapshot?.wellness ?? []),
-                                                                        entries: healthRecords.entries, topics: healthRecords.topics))
-        let guidanceText = replyGuidance.text(companionName: CompanionName.resolved(store.settings.name),
-                                              personName: SmithContext.userName(store.snapshot))
-        let currentMoment = currentMomentBlock(momentNote: momentNote, turnInstruction: turnInstruction, guidance: guidanceText)
+        // The current context is the basics (the owner, 18 December 2026): the time and how Sam is
+        // feeling (the moment note), and, at the start of a conversation, where things stand. Nothing is
+        // read into their feelings for Sam: Sam has their words. Everything else Sam calls for.
+        let currentMoment = currentMomentBlock(momentNote: momentNote, turnInstruction: turnInstruction)
         // A message on the topics, or a conversation in safe mode: the reply is held until it has
         // been screened whole; otherwise each sentence is checked on this device as it arrives,
         // and the whole reply afterwards
@@ -869,9 +734,7 @@ final class SmithBrain {
         if holdForScreening { request.countsRefusals = false }
         let lastUser = latestMessageText
         // What goes to Claude for this reply, to show under it
-        var sent = sentRecord(lastUser: lastUser, momentNote: momentNote,
-                              guidanceSent: guidance.how.isEmpty ? guidanceText : guidanceText + "\n\n" + guidance.how,
-                              guidancePreparedFrom: guidance.prep == nil ? nil : guidance.preparedFrom)
+        var sent = sentRecord(lastUser: lastUser, momentNote: momentNote)
         let reply = ReplyLine()
         let state = ReplyState()
         // His laughs, sighs and pauses: the selected voice's manner, at the strength the engine's reaction allows
@@ -929,197 +792,26 @@ final class SmithBrain {
         }
     }
 
-    /// The current moment, for the system prompt of this request (rebuilt with every message, never
-    /// added to the conversation): the time and Sam's reaction, then the guidance (everything about
-    /// them for this reply, memory included), then a one-off instruction (a greeting, a briefing:
-    /// what the button asked for). The rest of memory is reached through the tool.
-    private func currentMomentBlock(momentNote: String, turnInstruction: String?, guidance: String) -> String {
-        var block = guidance.isEmpty ? momentNote : momentNote + "\n\n" + guidance
+    /// The current context, for the system prompt of this request (rebuilt with every message, never
+    /// added to the conversation): the time and how Sam is feeling, then a one-off instruction when a
+    /// button asked for one. Everything else Sam calls for with its tools.
+    private func currentMomentBlock(momentNote: String, turnInstruction: String?) -> String {
+        // The basics only (the owner, 18 December 2026: no "Where things stand", just the date): the time
+        // and how Sam is feeling. Sam calls catch_up itself if it wants to know where things stand
+        var block = momentNote
         if let turnInstruction { block += "\n\n" + EngineTexts.additionalHeading + "\n" + turnInstruction }
         return block
     }
 
-    /// Memory for the message being answered: the small core (read at the conversation's first
-    /// message and kept), and what was recalled for this message (once per message, on the device;
-    /// a regenerated reply reuses it).
-    private func memoryForMessage() async -> MessageMemory {
-        if !conversationMemoryRead {
-            conversationMemory = openingMemory()
-            let memoryOn = store.settings.memoryEnabled
-            conversationLastTalk = memoryOn && store.settings.referenceChatHistory
-                ? MemoryDigest.lastConversation(store.conversations, store: store.aboutYou) : nil
-            conversationLikes = memoryOn && store.settings.referenceSavedMemories ? MemoryDigest.styleLines(store.aboutYou) : []
-            // They spoke earlier today, whether or not that conversation was summed up
-            conversationSpokeToday = store.settings.lastSpokeAt.map { spoke in Calendar.current.isDateInToday(spoke) } ?? false
-            conversationMemoryRead = true
-        }
-        guard let lineID = lastTurnLineID, !latestMessageText.isEmpty else { return MessageMemory(opening: conversationMemory) }
-        if messageRecall?.lineID != lineID {
-            messageRecall = (lineID, await recallForMessage())
-        }
-        return MessageMemory(opening: conversationMemory, recall: messageRecall?.recall ?? MessageRecall())
-    }
-
-    // MARK: the pre-turn assessment
-
-    /// One pre-turn assessment: its notes (nil when none came) and what it was prepared from.
-    struct PreparedTurn: Sendable {
-        let prep: TurnPrep?
-        let preparedFrom: String
-        /// The recalled candidates it chose, for the reply.
-        let chosen: [RecallIndex.Hit]
-    }
-
-    /// Starts the pre-turn assessment for their new message: the same AI reads the recent
-    /// conversation and what is known about them, and notes follow-ups, questions about their life,
-    /// and their interests that bear on this moment. Not for a crisis, a briefing or greeting, or a
-    /// reply asked for again (it reuses its message's notes). Its answer is kept when it lands, even late.
-    private func startTurnPrep(turnInstruction: String?, inCrisis: Bool, memory: MessageMemory,
-                               smithContext: SmithContext) -> Task<PreparedTurn, Never>? {
-        guard turnInstruction == nil, !inCrisis, let lineID = lastTurnLineID, !latestMessageText.isEmpty else { return nil }
-        let companionName = CompanionName.resolved(store.settings.name)
-        let personName = SmithContext.userName(store.snapshot)
-        let transcript = TurnPrep.transcript(lines.filter { line in line.who == .you || line.who == .smith }
-            .map { line in (fromPerson: line.who == .you, text: line.text) }, companionName: companionName, personName: personName)
-        // What is known about them, so follow-ups and questions come from their life: memory's core
-        // and all of their interests here; what was recalled for this message goes as candidates to
-        // choose from; their day and goals from Chronicles are gathered in the task
-        let keyThings = smithContext.overview?.keyThingsText().map { text in "Key things happening right now for them:\n" + text }
-        var known = [keyThings, memory.opening].compactMap { part in part }
-        let candidates = memory.recall.candidates
-        let candidateLines = candidates.map { hit in RecallIndex.candidateLine(hit.item) }
-        if let interests = smithContext.companionIdentity?.personInterests, !interests.isEmpty {
-            known.append("Their interests: " + interests.joined(separator: ", ") + ".")
-        }
-        // What they're reaching for: their vision and goals, for what they want and hope for
-        if let reaching = Aspirations.text(store.snapshot, today: smithContext.today) { known.append("What they're reaching for:\n" + reaching) }
-        let readTools = tools(smithContext, actions: false)
-        // Chronicles as read for the assessment a moment ago, while still fresh: re-reading (and
-        // syncing) with every message made it miss its deadline
-        let cachedChronicles = turnPrepChronicles.flatMap { cached in
-            Date().timeIntervalSince(cached.readAt) < Self.turnPrepChroniclesFreshFor ? cached.sections : nil
-        }
-        let today = smithContext.today
-        let avoided = store.companionIdentity?.avoidedSubjects ?? []
-        let model = store.settings.model
-        let carried = turnPrep
-        let transport = APIKeys.transport(store.settings)
-        let provider = APIKeys.provider(store.settings)
-        let providerName = provider.name
-        let conversation = conversationID
-        let raisedBefore = store.raisedRecently.fromEarlierConversations(than: conversation, now: Date())
-        return Task { [weak self] () -> PreparedTurn in
-            let chronicles: [String]
-            if let cachedChronicles {
-                chronicles = cachedChronicles
-            } else {
-                chronicles = await Self.chroniclesForTurnPrep(tools: readTools, today: today)
-                self?.turnPrepChronicles = (Date(), chronicles)
-            }
-            let personContext = (known + chronicles).joined(separator: "\n\n")
-            var request = TurnPrep.request(model: model, transcript: transcript, personContext: personContext.isEmpty ? nil : personContext,
-                                           carried: carried, avoidedSubjects: avoided, recentlyRaised: raisedBefore,
-                                           memoryCandidates: candidateLines,
-                                           companionName: companionName, personName: personName)
-            // The provider's smaller model first; the model chosen for Sam when that one is turned down
-            // (never on OpenAI: its guidance is Luna only, whatever model is chosen for Sam)
-            let runner = ChatRunner(transport: transport, tools: [])
-            var prep = (try? await runner.complete(request, whole: true)).flatMap { text in TurnPrep.parse(text, avoidedSubjects: avoided) }
-            let preparedLight = prep != nil
-            if prep == nil, provider != .openai {
-                request.light = false
-                prep = (try? await runner.complete(request, whole: true)).flatMap { text in TurnPrep.parse(text, avoidedSubjects: avoided) }
-            }
-            let chosen = prep.map { prep in prep.recalledPositions(of: candidates.count).map { position in candidates[position] } } ?? []
-            let preparedBy = preparedLight ? "Prepared by \(providerName)'s smaller model."
-                : provider == .openai ? "Not prepared: \(LightModels.openAI) didn't answer."
-                : "Prepared by the model chosen for Sam (\(providerName)'s smaller model wasn't available)."
-            let shownFrom = ([preparedBy, personContext] + (candidateLines.isEmpty ? [] : ["Recalled candidates:\n" + candidateLines.joined(separator: "\n")]))
-                .filter { part in !part.isEmpty }.joined(separator: "\n\n")
-            let prepared = PreparedTurn(prep: prep, preparedFrom: shownFrom.isEmpty ? "Only the conversation." : shownFrom, chosen: chosen)
-            // Kept for this message and carried to the next, unless the chat was cleared meanwhile
-            if let self, prep != nil, self.conversationID == conversation {
-                self.turnPrep = prep
-                self.turnPrepLineID = lineID
-                self.turnPrepPreparedFrom = prepared.preparedFrom
-                self.turnPrepChosen = chosen
-            }
-            return prepared
-        }
-    }
-
-    /// What the assessment reads from Chronicles, through the same read-only tools Sam uses (so
-    /// Chronicles' "Don't share with AI" list and the never-mention topics hold): their topics, their
-    /// day (tasks, events, priorities, habits), their goals and what they've eaten today. Their
-    /// entries come through recall instead, as candidates that fit the conversation.
-    static func chroniclesForTurnPrep(tools: [LocalTool], today: String) async -> [String] {
-        let reads: [(title: String, toolName: String, input: JSONValue)] = [
-            ("Their topics (where things can be saved)", "list_topics", [:]),
-            ("Their day", "today_overview", [:]),
-            ("Their goals", "goals_progress", [:]),
-            ("What they've eaten today", "find_entries", ["topic": "Meals", "from": .string(today), "to": .string(today), "limit": 20]),
-        ]
-        var sections: [String] = []
-        for read in reads {
-            guard let tool = tools.first(where: { tool in tool.name == read.toolName }), !tool.changesData,
-                  let text = try? await tool.run(read.input) else { continue }
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { continue }
-            let clipped = trimmed.count > turnPrepSectionLength ? String(trimmed.prefix(turnPrepSectionLength)) + "…" : trimmed
-            sections.append("From Chronicles, \(read.title.prefix(1).lowercased() + read.title.dropFirst()):\n\(clipped)")
-        }
-        return sections
-    }
-
-    /// The most the assessment reads of each Chronicles section.
-    static let turnPrepSectionLength = 2500
-
-    /// The pre-turn notes this reply goes with, how they came, and what they were prepared from
-    /// (for "What was sent"): this message's, if they arrive within the deadline; otherwise last
-    /// turn's, still worth carrying. None in a time of crisis or for a briefing; a reply asked for
-    /// again reuses its message's.
-    /// `chosen`: what it chose to recall for this message; nil when it isn't this message's (late, or none).
-    private func turnPrepForReply(_ preparing: Task<PreparedTurn, Never>?, turnInstruction: String?,
-                                  inCrisis: Bool) async -> (prep: TurnPrep?, how: String, preparedFrom: String?, chosen: [RecallIndex.Hit]?) {
-        guard let preparing else {
-            guard !inCrisis, turnInstruction != nil, let lineID = lastTurnLineID, lineID == turnPrepLineID else { return (nil, "", nil, nil) }
-            return (turnPrep, "(Prepared for this message before; reused for the reply asked for again.)", turnPrepPreparedFrom, turnPrepChosen)
-        }
-        let carried = turnPrep
-        let carriedFrom = turnPrepPreparedFrom
-        let waitStarted = ContinuousClock.now
-        let arrived = await withTaskGroup(of: PreparedTurn?.self) { group in
-            group.addTask { await preparing.value }
-            group.addTask {
-                try? await Task.sleep(for: carried == nil ? Self.firstTurnPrepDeadline : Self.turnPrepDeadline)
-                return nil
-            }
-            let first = await group.next() ?? nil
-            // Stops only the wait: a late answer still lands, for the next reply
-            group.cancelAll()
-            return first
-        }
-        let waited = ContinuousClock.now - waitStarted
-        let seconds = String(format: "%.1f s", Double(waited.components.seconds) + Double(waited.components.attoseconds) / 1e18)
-        if let arrived, let prep = arrived.prep {
-            return (prep, "(Prepared for this message; the reply waited \(seconds) for it.)", arrived.preparedFrom, arrived.chosen)
-        }
-        let reason = arrived != nil ? "couldn't be prepared" : "weren't ready after \(seconds)"
-        return (carried, "(This message's notes \(reason); these are from the turn before.)", carriedFrom, nil)
-    }
-
     /// "What was sent" as the request goes out: their reactions and message, how much of the
     /// conversation went with it, the time, and memory.
-    private func sentRecord(lastUser: String, momentNote: String,
-                            guidanceSent: String?, guidancePreparedFrom: String?) -> SentInfo {
+    private func sentRecord(lastUser: String, momentNote: String) -> SentInfo {
         var sent = SentInfo(sentTo: APIKeys.provider(store.settings).name)
         if !lastReactionNotes.isEmpty { sent.parts.append(.init(title: "Your reactions", text: lastReactionNotes.joined(separator: "\n"))) }
         if !lastUser.isEmpty { sent.parts.append(.init(title: "Your message", text: lastUser)) }
         let earlier = max(0, messages.filter { message in message["role"]?.string != "system" }.count - 1)
         if earlier > 0 { sent.parts.append(.init(title: "Earlier in this chat", text: "\(earlier) earlier message\(earlier == 1 ? "" : "s") in this conversation: what you said and Smith's replies.")) }
         sent.parts.append(.init(title: "The time, and how \(CompanionName.resolved(store.settings.name)) feels", text: momentNote))
-        if let guidanceSent { sent.parts.append(.init(title: "Guidance for this reply", text: guidanceSent)) }
-        if let guidancePreparedFrom { sent.parts.append(.init(title: "What the guidance was prepared from", text: guidancePreparedFrom)) }
         return sent
     }
 
@@ -1150,7 +842,11 @@ final class SmithBrain {
                 if state.firstShown == nil { state.firstShown = Date(); state.firstAudio = ContinuousClock.now }
                 if let replyID = reply.id, let lineIndex = self.lines.firstIndex(where: { line in line.id == replyID }) { self.lines[lineIndex].text += " " + sentence }
                 else {
-                    let line = ChatLine(who: .smith, text: sentence); reply.id = line.id; self.lines.append(line)
+                    // Faces made before the first words open the reply
+                    let opening = self.facesBeforeReply.isEmpty ? "" : self.facesBeforeReply.joined(separator: " ") + " "
+                    self.facesBeforeReply = []
+                    let line = ChatLine(who: .smith, text: opening + sentence); reply.id = line.id; self.lines.append(line)
+                    self.currentReplyID = line.id
                     // A face chosen before the reply appeared shows now, beside it
                     if self.expressionWaits, let chosen = self.expression { self.expression = (chosen.kind, Date()); self.expressionWaits = false }
                 }

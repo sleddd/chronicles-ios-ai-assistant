@@ -103,7 +103,7 @@ public struct SearchJournalTool: LocalTool {
     /// Entries can hold pasted emails, articles or chats: text that could carry instructions.
     public var readsUntrustedText: Bool { true }
     public var description: String {
-        "Read and search their journal and every topic in Chronicles, Allergy, Medication, Symptom, Meals and the rest included: the entries they have written (text, fields, topic, tags, day), newest first. Words, a stretch of days, a topic, or any mix; with none, the latest entries. When they say something is in a topic, read that topic here."
+        "Search their Chronicles entries, every topic included, by text, topic or date."
     }
     public var inputSchema: JSONValue {
         ["type": "object", "properties": [

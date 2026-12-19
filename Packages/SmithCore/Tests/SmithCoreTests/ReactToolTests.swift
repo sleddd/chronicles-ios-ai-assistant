@@ -28,7 +28,7 @@ import Testing
         #expect(text.hasPrefix("WITH EACH MESSAGE\n\nNow: Friday\n\nSYSTEM PROMPT\n\nYou are Smith, my AI companion."))
         #expect(text.contains("TOOLS (3)"))
         #expect(text.contains("current_time\nThe current local date and time.\nInputs: none."))
-        #expect(text.contains("react\nPuts an emoji reaction"))
+        #expect(text.contains("react\nReact to their latest message with an emoji"))
         #expect(text.contains("- emoji (string, required): One emoji"))
         #expect(text.contains("web_search"))
     }
@@ -245,7 +245,8 @@ import Testing
 @Suite struct ToolGroupTests {
     @Test func aTurnStartsWithFourToolsWhateverIsSaid() {
         let exposure = ToolExposure.forTurn(history: [], webSearchPossible: true)
-        #expect(exposure.current == ["discover_tools", "memory", "express", "react", "health_data"])
+        #expect(exposure.current == ToolGroups.always)
+        #expect(exposure.current.isSuperset(of: ["discover_tools", "memory", "express", "react", "health_data", "load_skill", "catch_up"]))
         #expect(!exposure.webSearch)
     }
 

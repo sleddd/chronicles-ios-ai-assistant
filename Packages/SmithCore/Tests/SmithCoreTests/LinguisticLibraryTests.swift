@@ -60,7 +60,11 @@ import Foundation
         #expect(!withoutVoice.matches(context: context, spoken: false))
         let blocks = context.stableBlocks(spoken: false).map(\.text)
         #expect(blocks[0].hasPrefix("You are Sam, an AI companion talking with the person.\n\n## Identity"))
-        #expect(blocks[1].hasPrefix("## Voice and style"))
+        // Straight under Identity, before the rest of the core (the owner, 18 December 2026)
+        let core = blocks[0]
+        let identity = try #require(core.range(of: "## Identity\n")), voice = try #require(core.range(of: "## Voice and style"))
+        let delivery = try #require(core.range(of: "## Expressive delivery"))
+        #expect(identity.lowerBound < voice.lowerBound && voice.lowerBound < delivery.lowerBound)
         // An id the library doesn't know applies no voice
         context.linguisticProfileID = "no-such-voice"
         #expect(!context.stableBlocks(spoken: false).map(\.text).joined().contains("## Voice and style"))

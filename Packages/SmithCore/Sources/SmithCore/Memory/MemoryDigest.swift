@@ -47,7 +47,7 @@ public enum MemoryDigest {
              Array(newestFirst(current.filter { fact in fact.category == .style || fact.tagged("interaction") }).prefix(styleLimit))),
             // Dormant threads (long untouched, or about a day well past) stay in memory but out of here;
             // a thread asked about lately rests (it still comes up when they mention it)
-            ("Open threads and intentions",
+            ("Previously discussed subjects",
              Array(newestFirst(available(store).filter { fact in isOpen(fact) && !ConversationThreads.isDormant(fact, now: now)
                 && !restingThreads.contains(fact.id) }).prefix(openThreadLimit))),
         ]

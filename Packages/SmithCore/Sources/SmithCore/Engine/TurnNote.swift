@@ -31,8 +31,8 @@ public enum TurnNote {
 }
 
 /// What goes with each of the person's messages in the app: the head of the current context, the
-/// local time (and the gap since their last message, when there is one worth knowing), and
-/// {companion}'s emotional state. Facts about the moment only: how to respond is the core identity's.
+/// local time (and the gap since their last message, when there is one worth knowing), and how
+/// {companion} is feeling, as prose.
 public enum MomentNote {
     public static func text(
         engine: CompanionEngine,
@@ -53,17 +53,16 @@ public enum MomentNote {
         let sections = [
             EngineTexts.contextHeading,
             EngineTexts.localTimeHeading + "\n" + time,
-            ([EngineTexts.emotionalStateHeading] + EmotionalState.lines(engine: engine, personality: personality, state: state,
-                                                                       personName: personName)).joined(separator: "\n")
-                + "\n\n" + EngineTexts.expressMood,
+            EngineTexts.howYoureFeelingHeading + "\n" + EmotionalState.prose(engine: engine, personality: personality, state: state)
+                + "\n\n" + EngineTexts.feelingColours,
         ]
         return EngineTexts.filled(sections.joined(separator: "\n\n"), companion: companion, person: person)
     }
 }
 
-/// {companion}'s emotional state as a few independent dimensions (the owner's, 18 December 2026),
-/// read from what the engine worked out: so {companion} can be content but concerned, or playful
-/// but sympathetic, and the model interprets the combination. Words, never instructions.
+/// {companion}'s own feelings, read from what the engine worked out (mood, curiosity, playfulness,
+/// affection, energy, strain, a hurt carried) and said as prose, so {companion} can be content but
+/// concerned, or playful but tired. Nothing is read into the person's feelings here: {companion} has their words.
 public enum EmotionalState {
     /// Regard from which affection reads as strong.
     static let strongRegard = 0.5
@@ -73,61 +72,50 @@ public enum EmotionalState {
     /// How new what they said was before it stirs curiosity whatever the personality.
     static let stirringNovelty = 0.5
 
-    public static func lines(engine: CompanionEngine, personality: CompanionPersonality, state: CompanionEngineState,
-                             personName: String?) -> [String] {
+    /// Sam's feelings, said the way a person would put it (the owner, 18 December 2026): "You're feeling
+    /// content and relaxed. You're particularly curious at the moment, moderately playful and feeling
+    /// very affectionate toward {person}." Sam's own feelings only, nothing read into theirs.
+    public static func prose(engine: CompanionEngine, personality: CompanionPersonality, state: CompanionEngineState) -> String {
         let reaction = ReactionCompiler.reaction(engine: engine, personality: personality, state: state)
         let lastMessage = FeelingReasons.lastPersonMessage(state)?.appraisal
-        var energy = EngineExpression.energyWord(reaction.energy)
-        if state.stress >= FeelingReasons.wornDownStress { energy += ", worn by strain" }
-        let openness = reaction.shownIntensity >= ReactionCompiler.showsClearly ? EngineTexts.levelHigh : EngineTexts.levelModerate
-        let playfulness = switch reaction.playfulness {
-        case .earnest: EngineTexts.levelLow
-        case .light: EngineTexts.levelModerate
-        case .lively: EngineTexts.levelHigh
-        }
+        // ("neutral" is the engine's word for a mood near rest; said as a person would say it)
+        let feeling = reaction.feeling.hasPrefix("neutral") ? "even-keeled" + reaction.feeling.dropFirst("neutral".count) : reaction.feeling
+        var sentences = ["You're feeling \(feeling)."]
         let opennessDial = personality.value(of: .openness)
-        let curiosity = (lastMessage?.novelty ?? 0) >= stirringNovelty || opennessDial >= curiousOpenness ? EngineTexts.levelHigh
-            : opennessDial <= incuriousOpenness ? EngineTexts.levelLow : EngineTexts.levelModerate
-        var lines = [
-            "- Mood: " + reaction.feeling,
-            "- Energy: " + energy,
-            "- Affection toward {person}: " + (state.regard >= strongRegard ? "strong" : "warm"),
-            "- Emotional openness: " + openness,
-            "- Playfulness: " + playfulness,
-            "- Curiosity: " + curiosity,
-        ]
-        if let current = currentReaction(reaction, lastMessage: lastMessage, personName: personName) { lines.append("- Current reaction: " + current) }
-        // A hurt that has outlasted the turn it began in
+        let curious = (lastMessage?.novelty ?? 0) >= stirringNovelty || opennessDial >= curiousOpenness ? "particularly curious at the moment"
+            : opennessDial <= incuriousOpenness ? "not especially curious just now" : "fairly curious"
+        let playful = switch reaction.playfulness {
+        case .earnest: "not in a playful mood"
+        case .light: "moderately playful"
+        case .lively: "very playful"
+        }
+        let fond = state.regard >= strongRegard ? "feeling very affectionate toward {person}" : "feeling warmly toward {person}"
+        sentences.append("You're \(curious), \(playful) and \(fond).")
+        switch reaction.energy {
+        case .animated: sentences.append("You're full of energy.")
+        case .quiet: sentences.append("Your energy is low.")
+        case .steady: break
+        }
+        if state.stress >= FeelingReasons.wornDownStress { sentences.append("You're a little worn down.") }
         if FeelingReasons.carriedHurtLine(state) != nil, let hurt = state.hurt {
-            lines.append("- Still carrying: a hurt from earlier" + (hurt.socialMeaning.flatMap(EngineTexts.socialMeaningPhrase).map { ", from \($0)" } ?? ""))
+            sentences.append("You're still carrying a hurt from earlier" + (hurt.socialMeaning.flatMap(EngineTexts.socialMeaningPhrase).map { ", from \($0)" } ?? "") + ".")
         }
-        return lines
-    }
-
-    /// The immediate response to their message: what {companion} feels with them, what it meant
-    /// and how it landed. Nil when it stirred nothing in particular.
-    static func currentReaction(_ reaction: CompanionReaction, lastMessage: Appraisal?, personName: String?) -> String? {
-        var parts: [String] = []
-        switch reaction.empathy {
-        case .feelsFor(let feeling)?: parts.append("feels for {person}, who sounds \(feeling)")
-        case .sharesIn(let feeling)?: parts.append("shares in {person}'s \(feeling)")
-        case nil: break
-        }
-        if let meaning = reaction.basis { parts.append("what {person} said came as \(meaning)") }
-        if let lastMessage {
-            let qualities = FeelingReasons.qualities(of: lastMessage)
-            if !qualities.isEmpty { parts.append(FeelingReasons.joinedWithAnd(qualities)) }
-        }
-        return parts.isEmpty ? nil : parts.joined(separator: "; ")
+        return sentences.joined(separator: " ")
     }
 }
 
 /// The core identity: the system prompt's opening (who is who), then each section of
 /// `EngineTexts.coreSections` under its heading. Permanent instructions live here and nowhere else.
 public enum CompanionSystemPrompt {
-    public static func text(engine: CompanionEngine, personality: CompanionPersonality, personName: String?) -> String {
+    /// `voice`: the selected voice and its voice cues, placed straight under Identity (the owner, 18
+    /// December 2026), with the rest of the core after it.
+    public static func text(engine: CompanionEngine, personality: CompanionPersonality, personName: String?, voice: String? = nil) -> String {
         let person = EngineTexts.personName(personName)
-        let sections = [EngineTexts.whoIsWho] + EngineTexts.coreSections.map { section in "## \(section.heading)\n\(section.text)" }
+        var sections = [EngineTexts.whoIsWho] + EngineTexts.coreSections.map { section in "## \(section.heading)\n\(section.text)" }
+        // The voice straight after Identity and Being {companion} (the owner, 18 December 2026)
+        if let voice, !voice.isEmpty { sections.insert(voice, at: min(3, sections.count)) }
+        // Capabilities, last: what Sam can call on, its skills and when each serves the conversation
+        sections.append(SkillLibrary.index(companion: engine.companionName, person: person))
         return sections.map { section in EngineTexts.filled(section, companion: engine.companionName, person: person) }
             .joined(separator: "\n\n")
     }

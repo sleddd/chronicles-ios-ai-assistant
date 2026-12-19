@@ -422,7 +422,7 @@ final class VoiceIO: NSObject {
 
         /// ElevenLabs' v4 models perform audio tags like [laughs] and [sighs].
         var performsEmotes: Bool {
-            if case .eleven(_, let model) = self { return model == .v4 || model == .v4Turbo }
+            if case .eleven(_, let model) = self { return model.performsEmotes }
             return false
         }
     }

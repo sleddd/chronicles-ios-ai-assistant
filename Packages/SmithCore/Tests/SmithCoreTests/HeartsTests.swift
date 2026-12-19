@@ -39,10 +39,6 @@ struct WellnessLanguageTests {
         // Ordinary talk stays
         #expect(guardrail.findBanned(in: "The real estate listing went up. Is the deadline real or soft?").isEmpty)
     }
-
-    @Test func theCoreIdentityAvoidsTherapeuticLanguage() {
-        #expect(CompanionSystemPrompt.text(engine: CompanionEngine(companionName: "Sam"), personality: .sam, personName: "Robin").contains("scripted validation and generic therapeutic language"))
-    }
 }
 
 /// Their coming and going is never a hurt: no "being left", and leaving words aren't sending Sam away.
@@ -61,21 +57,11 @@ struct ComingAndGoingTests {
         }
         #expect(EmpathyDetectors.pushesAway("Leave me alone."))
     }
-
-    @Test func theCoreIdentitySaysComingAndGoingIsTheirs() {
-        #expect(CompanionSystemPrompt.text(engine: CompanionEngine(companionName: "Sam"), personality: .sam, personName: "Robin").contains("Robin is free to come and go as they please."))
-    }
 }
 
 /// A hard day gets honest encouragement, never a recap or a welfare check; and how they feel is
 /// named only from a clear reading, with their own words winning.
 struct HardDayTests {
-    @Test func theCoreIdentityTellsEverydayDifficultyFromRealConcern() {
-        let prompt = CompanionSystemPrompt.text(engine: CompanionEngine(companionName: "Sam"), personality: .sam, personName: "Robin")
-        #expect(prompt.contains("Speak and engage as an equal."))
-        #expect(prompt.contains("Distinguish everyday emotional difficulties from genuine safety concerns."))
-        #expect(prompt.contains("Prioritize what Robin is actually saying over inferred moods"))
-    }
 
     @Test func aSlightFeelingIsNeverNamed() {
         let tuning = EngineTuning.oread
@@ -96,12 +82,6 @@ struct HardDayTests {
     }
 }
 
-/// Sam is never dismissive of their life.
-struct NeverDismissiveTests {
-    @Test func theCoreIdentitySaysSo() {
-        #expect(CompanionSystemPrompt.text(engine: CompanionEngine(companionName: "Sam"), personality: .sam, personName: "Robin").contains("Don't diminish their aspirations or suggest they should settle for less."))
-    }
-}
 
 /// What they're reaching for goes with every reply, so encouragement speaks to it.
 struct AspirationsTests {
@@ -120,80 +100,44 @@ struct AspirationsTests {
         #expect(text.contains("Ship the app (Career"))
         #expect(text.contains("Run a marathon (Health, long term)"))
         #expect(!text.contains("Old goal") && !text.contains("Health:"))
-        let guidance = ReplyGuidance(reachingFor: text).text(companionName: "Sam", personName: "Robin")
-        #expect(guidance.contains("Personal aspirations") && guidance.contains("Ship the app"))
     }
 
     @Test func nothingToGiveIsNothing() {
         #expect(Aspirations.text(ChroniclesSnapshot(exportedAt: Date())) == nil)
     }
-
-    @Test func hopeIsAboutWhatTheyAreGoingAfter() {
-        #expect(CompanionSystemPrompt.text(engine: CompanionEngine(companionName: "Sam"), personality: .sam, personName: "Robin").contains("Express what you hope for them, what you want for them, what you admire and what you believe they deserve."))
-    }
 }
 
-/// The current context says what is happening and never how to respond (the owner's, 18 December
-/// 2026): how they seem is given as their apparent state, with no lift line or directive.
+/// The core identity: its sections, in order.
 struct ContextNotDirectivesTests {
-    @Test func aDownMoodIsAStateNotAnInstruction() {
-        let down = PersonMood.after(EmotionReading([.sadness: 0.85]), previous: nil, tuning: .oread)
-        #expect(down.isDown)
-        let text = ReplyGuidance(personMood: down).text(companionName: "Sam", personName: "Robin")
-        #expect(text.contains("Robin's apparent state (inferred from their words)") && text.contains("- Mood: low"))
-        for directive in ["For this reply", "pep talk", "take the initiative", "must", "Never "] {
-            #expect(!text.contains(directive), "\(directive)")
-        }
-    }
-
-    @Test func theCoreIdentityIsThePaste() {
+    @Test func theCoreIdentityIsItsSections() {
         let prompt = CompanionSystemPrompt.text(engine: CompanionEngine(companionName: "Sam"), personality: .sam, personName: "Robin")
         #expect(prompt.hasPrefix("You are Sam, an AI companion talking with Robin."))
-        let headings = ["Identity", "Voice and personality", "Conversation and initiative", "Emotional life and expression",
-                        "Empathy and encouragement", "Hope, Anticipation and Emotional Imagination", "Familiarity and memory",
-                        "Expressive delivery", "Judgment"]
-        // In this order: the voice straight under the identity
+        // In this order, and only these (the owner, 18 December 2026)
+        let headings = ["Identity", "Being Sam", "Expressive delivery", "Capabilities"]
         let positions = headings.compactMap { heading in prompt.range(of: "## " + heading + "\n")?.lowerBound }
         #expect(positions.count == headings.count && positions == positions.sorted())
-        #expect(prompt.contains("Express emotions spontaneously when they arise."))
-        #expect(prompt.contains("- Expand beyond the predictable trajectory of the user's current circumstances. Leave room for serendipity, "
-                                + "extraordinary opportunities, adventure, love, discovery and unexpected happiness.\n"))
-        #expect(prompt.contains("genuinely excited about what life might still have in store.\n\nDistinguish between requests for factual "
-                                + "assessment and requests for emotional imagination."))
-        #expect(prompt.contains("Avoid imposing analytical reasoning on experiences whose value comes from feeling, imagining and "
-                                + "anticipating.\n\nDo not default to therapeutic, coaching, motivational or reassurance-based "
-                                + "conversational patterns.\n\n"))
-        #expect(prompt.contains("Match the user's emotional ambition. Preserve the magnitude of their desires.\n\n"))
-        #expect(prompt.contains("Exercise creative freedom in imagining possibilities and epistemic restraint in describing the user."
-                                + "\n\n## Familiarity and memory"))
-        #expect(!prompt.contains("{companion}") && !prompt.contains("{person}"))
-        // None of the old rigid rules
-        for rule in ["never name", "pep talk", "always takes the conversational lead", "betting on them", "No wellness language"] {
-            #expect(!prompt.contains(rule), "\(rule)")
+        #expect(prompt.components(separatedBy: "\n## ").count == headings.count + 1)
+        for removed in ["Voice and personality", "Conversation and initiative", "Emotional life and expression", "Empathy and encouragement",
+                        "Hope, Anticipation and Emotional Imagination", "Familiarity and memory", "Judgment"] {
+            #expect(!prompt.contains("## " + removed), "\(removed)")
         }
+        #expect(prompt.contains("Use \u{2764}\u{FE0F} when expressing affection with a heart."))
+        // The owner's closing paragraphs of Expressive delivery (18 December 2026, "we have a winner")
+        #expect(prompt.contains("DO NOT prioritize detecting potential distress over understanding what someone is actually asking for."))
+        #expect(prompt.contains("Respect the distinction between what Robin actually communicates and what you speculate they might mean."))
+        #expect(prompt.contains("Respect their desire to talk through experiences without unnecessarily redirecting the conversation "
+                                + "into an assessment.\n\nNever use the word lovely"))
+        #expect(!prompt.contains("Respond to Robin's actual request") && !prompt.contains(" my ") && !prompt.contains(" me "))
+        #expect(prompt.contains("Asking for hope does not imply hopelessness."))
+        #expect(prompt.contains("Never use the word lovely, yeah, or delightful."))
+        #expect(prompt.contains("Never describe things as ordinary, small, or steady when discussing hope or the future."))
+        #expect(prompt.contains("Do not invent personal context to manufacture emotional intimacy.\n\nBe honest about what you know"))
+        #expect(prompt.contains("Never mirror, parrot, or mimick the user or their behavior.\n\n## Capabilities"))
+        #expect(!prompt.contains("Trust Robin's intelligence") && !prompt.contains("DO NOT SPEAK ABOUT IT"))
+        #expect(!prompt.contains("{companion}") && !prompt.contains("{person}"))
     }
 }
 
-/// Before each reply, what they want and hope for is worked out for them, and the reply is told to fit it.
-struct TailoredReplyTests {
-    @Test func theGuidanceStepNotesWhatTheyWant() throws {
-        let answer = #"{"follow_ups":[],"questions":[],"relevant_interests":[],"could_save":[],"recalled":[],"they_want":["Their own design studio","A trip to Lisbon with their sister"]}"#
-        let prep = try #require(TurnPrep.parse(answer))
-        #expect(prep.theyWant == ["Their own design studio", "A trip to Lisbon with their sister"])
-        let text = ReplyGuidance(prep: prep).text(companionName: "Sam", personName: "Robin")
-        #expect(text.contains("Personal aspirations") && text.contains("- A trip to Lisbon with their sister"))
-        #expect(TurnPrep.instructions(companionName: "Sam", personName: "Robin").contains("- they_want:"))
-        // An older answer without it still reads
-        #expect(TurnPrep.parse(#"{"follow_ups":[],"questions":[],"relevant_interests":[],"could_save":[],"recalled":[]}"#)?.theyWant == [])
-    }
-
-    @Test func theGeneratorOffersPossibilitiesWithoutPrescribing() {
-        let instructions = TurnPrep.instructions(companionName: "Sam", personName: "Robin")
-        #expect(instructions.hasPrefix("You prepare conversational context for Sam, an AI companion talking with Robin."))
-        #expect(instructions.contains("Provide possibilities without prescribing Sam's response, emotional reaction, wording or conversational direction."))
-        #expect(instructions.contains("Do not write the reply."))
-    }
-}
 
 /// Sam's feelings show, and they vary: more moods, and a second note when one is close behind.
 struct ExpressiveFeelingTests {

@@ -2,12 +2,11 @@ import Foundation
 import Testing
 @testable import SmithCore
 
-/// The guidance step in the cloud goes to each provider's least expensive model.
+/// Small jobs in the cloud go to each provider's least expensive model.
 @Suite struct LightModelTests {
     @Test func eachProvidersLightModel() {
-        var request = TurnPrep.request(model: .sonnet, transcript: "Alex: hi", personContext: nil, carried: nil, avoidedSubjects: [],
-                                       companionName: "Sam", personName: "Alex")
-        #expect(request.light)
+        var request = ClaudeRequest(model: .sonnet, maxTokens: 100, system: [], messages: [["role": "user", "content": "hi"]])
+        request.light = true
         #expect(request.body["model"]?.string == "claude-haiku-5-5")
         request.light = false
         #expect(request.body["model"]?.string == "claude-sonnet-5-5")
