@@ -357,7 +357,7 @@ final class SmithBrain {
         // Exactly what goes with a message, as a reply builds it: how Sam is feeling (as at the start of a
         // conversation), then the guidance block, here with today's circumstances and "…" where a reply has its own
         let momentNote = smithContext.momentNote(state: smithContext.engine.initialState(for: smithContext.personality), previousMessageAt: nil)
-        let example = ReplyGuidance(today: smithContext.today, personMood: PersonMood(pleasure: -0.4, arousal: 0.4, latestFeeling: .annoyance),
+        let example = ReplyGuidance(today: smithContext.today, personMood: nil,
                                     keyThings: smithContext.overview?.keyThingsText(), lastConversation: (when: "…", about: "…"),
                                     likes: ["…"], recalled: ["…"], prep: TurnPrep(followUps: ["…"], questions: ["…"]),
                                     reachingFor: Aspirations.text(store.snapshot, today: smithContext.today),
