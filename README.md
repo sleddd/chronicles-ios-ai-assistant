@@ -9,6 +9,13 @@ Not signed up for chronicles life dashboard yet? Head over to [mydailychronicles
 <img width="560" height="auto" alt="Screenshot 2026-12-10 at 7 11 59 PM" src="https://github.com/user-attachments/assets/f3a8e946-077b-48ed-a47a-08244cf37011" />
 
 ##
+> [!CAUTION]
+> **Smith is being redeveloped, and the Mac and iPad app may not be available while that work is under way.**
+>
+> The assistant (Sam) is moving out of this app and into [Chronicles](https://github.com/sleddd/chronicles) as one shared conversation harness that every app uses: Chronicles on the web and desktop, and later this app on Mac, iPad and iPhone. Its memories, conversations, letters and daily summary will be stored in Chronicles, encrypted on your device as the journal is, and only if you choose the Extended assistant; the default assistant has no access to Chronicles and no memory.
+>
+> When the harness is ready, this app will be rebuilt as a frontend only: the chat, voice and your Mac and iPad, with Sam itself shared, so the assistant and chat work the same everywhere. Until then, testing and refining the assistant happen through the Chronicles app. The plan is in [docs/SAM_HARNESS_PLAN.md](docs/SAM_HARNESS_PLAN.md).
+
 > [!WARNING]
 > **Smith is under active development and is not ready for beta.** Expect missing pieces, breaking changes and data you may have to re-import. Don't rely on it for anything important yet.
 >
@@ -133,7 +140,8 @@ Smith is an AI. It isn't a therapist or a crisis service and can't contact anyon
   - `Stores/`, `Services/` (Chronicles, the companion, voice, safety, storage, weather), `Platform/` (Mac, Siri, notifications)
 - `docs/ARCHITECTURE.md` — the layers, the rules for each, and the refactoring still to do.
 - `project.yml` — the XcodeGen project definition.
-- `docs/PLAN.md` — the full design.
+- `docs/PLAN.md` — the full design (the current app).
+- `docs/SAM_HARNESS_PLAN.md` — the redevelopment: Sam as a shared harness in Chronicles, and this app as a frontend.
 
 ## Tests
 
@@ -151,3 +159,9 @@ The privacy tests run Smith's briefing, chat, wrap-up and letters over a sample 
 ## Status
 
 Under active development, not yet in beta. Expect missing features, rough edges and breaking changes. Work happens alongside [Chronicles](https://github.com/sleddd/chronicles), and the two need to be updated together.
+
+**Redevelopment under way.** The assistant is being rebuilt inside Chronicles as a shared harness ([docs/SAM_HARNESS_PLAN.md](docs/SAM_HARNESS_PLAN.md)):
+
+1. **Now, in Chronicles:** an AI store separate from the journal (memories, conversations with their turns and summaries, letters, one daily summary of you), the Sam library that builds each turn and calls your chosen AI provider, the assistant at the top of the Chronicles header, and a view titled with your assistant's name where everything Sam has stored can be read and edited. Two modes: **Standard** (the default: no access to Chronicles and no memory) and **Extended** (your choice: memory and full access, with topics you mark Don't share with AI still hidden). Journal changes Sam proposes wait for your tap on **Approve**.
+2. **Meanwhile, here:** this app may not be available, and isn't being updated. The assistant is tested and refined through the Chronicles app.
+3. **Then:** this app is rebuilt as a cleaner, smaller frontend for Mac, iPad and iPhone that runs the same Sam. The chat, voice and anything that needs the device itself stay here; Sam's logic and storage don't.
