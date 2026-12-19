@@ -114,4 +114,12 @@ public struct PersonMood: Codable, Sendable, Equatable {
         arousal >= Self.highEnergy ? EngineTexts.personEnergyHigh : arousal <= Self.lowEnergy ? EngineTexts.personEnergyLow : EngineTexts.personEnergySteady
     }
 
+    /// Its line in the guidance for the reply, with the names filled in.
+    public func guidanceLine(companionName: String, personName: String?) -> String {
+        let lines = EngineTexts.personMoodGuidanceLine
+            .replacingOccurrences(of: "{feeling}", with: feelingWord)
+            .replacingOccurrences(of: "{mood}", with: moodWord)
+            .replacingOccurrences(of: "{energy}", with: energyWord)
+        return EngineTexts.filled(lines, companion: companionName, person: EngineTexts.personName(personName))
+    }
 }

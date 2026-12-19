@@ -44,6 +44,16 @@ public enum LinguisticPrompt {
         return (points, structure)
     }
 
+    /// A one-line reminder of the voice, last in each reply's guidance: in a long conversation the
+    /// voice section at the top of the instructions weighs less with every turn.
+    public static func reminder(_ profile: LinguisticLibrary.Profile) -> String {
+        // The written voice's opening description, else the first sentence of its anchor
+        let written = profile.prompt?.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { line in !line.isEmpty && !line.hasPrefix("#") }
+        let description = written ?? (profile.verbal.anchor.components(separatedBy: ". ").first.map { $0.hasSuffix(".") ? $0 : $0 + "." } ?? "")
+        return "Voice for this reply: stay in the \(profile.name) voice. \(description)"
+    }
+
     /// One example with its situation: what the reply was doing, what the person said, the reply.
     /// An example whose situation isn't in the library is left out rather than shown without it.
     static func render(_ example: LinguisticLibrary.Example, library: LinguisticLibrary) -> String? {

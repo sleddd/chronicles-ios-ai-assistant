@@ -358,11 +358,12 @@ final class SmithBrain {
                                     keyThings: smithContext.overview?.keyThingsText(), lastConversation: (when: "…", about: "…"),
                                     likes: ["…"], recalled: ["…"], prep: TurnPrep(followUps: ["…"], questions: ["…"]),
                                     reachingFor: Aspirations.text(store.snapshot, today: smithContext.today))
-        moment += "\n\nWith each reply, after how Sam is feeling, the rest of the current context (information only, no "
-            + "instructions): how they seem, read on this device from their words; their circumstances from Chronicles (not in a "
-            + "time of crisis); their aspirations; their health; and, as the memory settings allow, the recent conversation, how they "
-            + "like Sam to be and the relevant memories; then the possible conversation threads and what could be saved, from the "
-            + "guidance step (below). For example, with today's circumstances as they stand:\n"
+        moment += "\n\nWith each reply, after how Sam is feeling, the guidance for it: Sam's role; how they seem, read on this "
+            + "device from their words, and how to meet them; the key things happening now (not in a time of crisis); what they're "
+            + "reaching for; their health; and, as the memory settings allow, the last conversation, how they like Sam to be and what "
+            + "was recalled; then the topics or questions from the guidance step (below) and how to take them up, what could be saved "
+            + "and how to offer it, a pep talk when they're down, who leads this reply, and the voice. For example, with today's "
+            + "circumstances as they stand:\n"
             + example.text(companionName: CompanionName.resolved(store.settings.name), personName: SmithContext.userName(store.snapshot))
         for rule in safety.extraRules { moment += "\n\n" + rule.text }
         if ChatSafety.baselineSent, !safety.safeMode {
@@ -669,7 +670,7 @@ final class SmithBrain {
         engineState = CompanionEngine(companionName: CompanionName.fallback).initialState(for: .default)
         lastPersonMessageAt = nil
         appraisedLineID = nil
-        conversationMemory = nil; conversationMemoryRead = false; conversationLastTalk = nil; conversationLikes = []; conversationSpokeToday = false
+        conversationMemory = nil; conversationMemoryRead = false; conversationLastTalk = nil; conversationLikes = []; conversationSpokeToday = false; leadsOpened = []
         memoryShown = nil; conversationNotes = []
         messageRecall = nil; recallShown = []; turnPrep = nil; turnPrepLineID = nil; turnPrepPreparedFrom = nil; turnPrepChosen = []
         saveOfferedLastTurn = false
@@ -701,6 +702,8 @@ final class SmithBrain {
     @ObservationIgnored private var conversationLastTalk: (when: String, about: String)?
     @ObservationIgnored private var conversationLikes: [String] = []
     @ObservationIgnored private var conversationSpokeToday = false
+    /// What Sam was given to open in this conversation, so the same thing isn't handed over twice.
+    @ObservationIgnored private var leadsOpened: Set<String> = []
     /// Chats that couldn't be saved when they closed are being saved now (`savePendingChats`).
     @ObservationIgnored var savingPendingChats = false
     /// Each conversation's entry in Saved Chats, once saved (recorded by every save, so one finishing after
@@ -865,14 +868,24 @@ final class SmithBrain {
         let readableMessage = latestMessageText.split(whereSeparator: \.isWhitespace).count >= Self.wordsToReadMood
         // …and only when the on-device model read it: the rough fallback hears only good or bad, and
         // is never passed on as how they feel
+        // A message that gives little to go on: Sam leads, with one thing chosen here (not one already
+        // opened in this conversation), or something of its own when there is nothing left to open
+        var lead: ReplyGuidance.Lead?
+        if turnInstruction == nil, !inCrisis, ReplyGuidance.givesLittle(latestMessageText) {
+            let thing = ReplyGuidance.leadCandidates(prep: preparedForReply, lastConversation: conversationLastTalk, overview: smithContext.overview)
+                .first { candidate in !leadsOpened.contains(candidate) }
+            if let thing { leadsOpened.insert(thing) }
+            lead = ReplyGuidance.Lead(thing: thing)
+        }
         let replyGuidance = ReplyGuidance(today: smithContext.today, personMood: readableMessage && moodReadByModel ? engineState.personMood : nil,
                                           keyThings: inCrisis ? nil : smithContext.overview?.keyThingsText(),
                                           lastConversation: conversationLastTalk, likes: conversationLikes,
                                           recalled: recalled.map { hit in RecallIndex.briefLine(hit.item, today: smithContext.today) },
-                                          prep: preparedForReply, spokeToday: conversationSpokeToday,
+                                          prep: preparedForReply, spokeToday: conversationSpokeToday, lead: lead,
                                           reachingFor: Aspirations.text(store.snapshot, today: smithContext.today),
                                           health: HealthDataTool.recent(WellnessDay.oneADay(store.snapshot?.wellness ?? []),
-                                                                        entries: healthRecords.entries, topics: healthRecords.topics))
+                                                                        entries: healthRecords.entries, topics: healthRecords.topics),
+                                          voiceReminder: LinguisticLibrary.bundled?.profile(id: smithContext.linguisticProfileID).map(LinguisticPrompt.reminder))
         let guidanceText = replyGuidance.text(companionName: CompanionName.resolved(store.settings.name),
                                               personName: SmithContext.userName(store.snapshot))
         let currentMoment = currentMomentBlock(momentNote: momentNote, turnInstruction: turnInstruction, guidance: guidanceText)
