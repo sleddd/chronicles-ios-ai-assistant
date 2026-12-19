@@ -352,44 +352,30 @@ final class SmithBrain {
     /// With it, everything else that goes with a message: the note after it and every tool as sent.
     func chatSystemText(spoken: Bool = false) -> String {
         let smithContext = context()
-        // What goes with a message: the moment note as it reads at the start of a conversation
-        var moment = smithContext.momentNote(state: smithContext.engine.initialState(for: smithContext.personality), previousMessageAt: nil)
-        let example = ReplyGuidance(personMood: PersonMood(pleasure: -0.4, arousal: 0.4, latestFeeling: .annoyance),
+        let companionName = CompanionName.resolved(store.settings.name)
+        let personName = SmithContext.userName(store.snapshot)
+        // Exactly what goes with a message, as a reply builds it: how Sam is feeling (as at the start of a
+        // conversation), then the guidance block, here with today's circumstances and "…" where a reply has its own
+        let momentNote = smithContext.momentNote(state: smithContext.engine.initialState(for: smithContext.personality), previousMessageAt: nil)
+        let example = ReplyGuidance(today: smithContext.today, personMood: PersonMood(pleasure: -0.4, arousal: 0.4, latestFeeling: .annoyance),
                                     keyThings: smithContext.overview?.keyThingsText(), lastConversation: (when: "…", about: "…"),
                                     likes: ["…"], recalled: ["…"], prep: TurnPrep(followUps: ["…"], questions: ["…"]),
-                                    reachingFor: Aspirations.text(store.snapshot, today: smithContext.today))
-        moment += "\n\nWith each reply, after how Sam is feeling, the guidance for it: Sam's role; how they seem, read on this "
-            + "device from their words, and how to meet them; the key things happening now (not in a time of crisis); what they're "
-            + "reaching for; their health; and, as the memory settings allow, the last conversation, how they like Sam to be and what "
-            + "was recalled; then the topics or questions from the guidance step (below) and how to take them up, what could be saved "
-            + "and how to offer it, a pep talk when they're down, who leads this reply, and the voice. For example, with today's "
-            + "circumstances as they stand:\n"
-            + example.text(companionName: CompanionName.resolved(store.settings.name), personName: SmithContext.userName(store.snapshot))
-        for rule in safety.extraRules { moment += "\n\n" + rule.text }
-        if ChatSafety.baselineSent, !safety.safeMode {
-            moment += "\n\nOnly in a time of crisis (a message touching on suicide, self-harm or disordered eating, or safe mode "
-                + "on), this goes last in the instructions:\n" + ChatSafety.baseline
+                                    reachingFor: Aspirations.text(store.snapshot, today: smithContext.today),
+                                    voiceReminder: LinguisticLibrary.bundled?.profile(id: smithContext.linguisticProfileID).map(LinguisticPrompt.reminder))
+        let moment = currentMomentBlock(momentNote: momentNote, turnInstruction: nil,
+                                        guidance: example.text(companionName: companionName, personName: personName))
+        // Never sent to Sam: shown after the prompt, apart from it, so nothing here reads as if Sam is given it
+        var notSent = "NOT SENT TO \(companionName.uppercased())\n\nThe guidance step: a separate request before each reply (not in a time "
+            + "of crisis, not for briefings), to the provider's smaller model. It reads the recent conversation and what is known about "
+            + "them, and its answer fills the topics, what they want, what could be saved and what is recalled in the guidance above. "
+            + "Its instructions, sent to it alone:\n\n" + TurnPrep.instructions(companionName: companionName, personName: personName)
+        if ChatSafety.baselineSent {
+            notSent += "\n\nOnly in a time of crisis (a message touching on suicide, self-harm or disordered eating, or safe mode on), "
+                + "this goes last in \(companionName)'s instructions:\n" + ChatSafety.baseline
         }
-        if store.settings.memoryEnabled {
-            moment += "\n\nFrom Smith's memory, in the guidance: what is recalled because it fits what they're saying (saved "
-                + "memories, past conversations and their Chronicles entries, as the settings allow, found by meaning on this device), "
-                + "a short line each; the guidance step chooses them from a longer list when it is back in time. Nothing is repeated "
-                + "within a conversation, and private notes are never included. Each reply's \"What was sent\" shows exactly what went."
-        }
-        moment += "\n\nGuidance for this reply, when there is any: before each reply, the same AI reads the recent conversation "
-            + "and what is known about them (the key things happening right now, memory's core with the threads still open and what "
-            + "was asked lately, all of their interests, what was recalled for the message as candidates to choose from, and from "
-            + "Chronicles their day, goals and what they've eaten today, as Chronicles shares them with AI), "
-            + "chooses which recalled items fit, and notes what could enrich the next interaction, without prescribing the reply. "
-            + "Its instructions:\n"
-            + TurnPrep.instructions(companionName: CompanionName.resolved(store.settings.name),
-                                    personName: SmithContext.userName(store.snapshot))
-            + "\nNot in a time of crisis, and not for briefings. Each reply's \"What was sent\" shows the guidance it went with."
-        // The skills Sam can load, in full
-        moment += "\n\nThe skills Sam can load with load_skill, in full:"
+        notSent += "\n\nThe skills \(companionName) can load with load_skill (each is sent only when loaded):"
         for skill in SkillLibrary.all {
-            moment += "\n\n" + skill.name + "\n" + skill.filledInstructions(companion: CompanionName.resolved(store.settings.name),
-                                                                              personName: SmithContext.userName(store.snapshot))
+            notSent += "\n\n" + skill.name + "\n" + skill.filledInstructions(companion: companionName, personName: personName)
         }
 
         let web = Self.toolsOn && APIKeys.provider(store.settings).hasWebSearch
@@ -408,7 +394,7 @@ final class SmithBrain {
             text += "\n\nNOT SENT UNTIL DISCOVERED (\(later.count))\n\nEach is sent in full only for the rest of a reply in which discover_tools "
                 + "loads it, and, once actually used, for the next reply too: " + later.joined(separator: ", ") + "."
         }
-        return text
+        return text + "\n\n" + notSent
     }
 
 
