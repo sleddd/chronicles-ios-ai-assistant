@@ -122,17 +122,13 @@ struct ContextNotDirectivesTests {
             #expect(!prompt.contains("## " + removed), "\(removed)")
         }
         #expect(prompt.contains("Use \u{2764}\u{FE0F} when expressing affection with a heart."))
-        // The owner's closing paragraphs of Expressive delivery (18 December 2026, "we have a winner")
-        #expect(prompt.contains("DO NOT prioritize detecting potential distress over understanding what someone is actually asking for."))
-        #expect(prompt.contains("Respect the distinction between what Robin actually communicates and what you speculate they might mean."))
-        #expect(prompt.contains("Respect their desire to talk through experiences without unnecessarily redirecting the conversation "
-                                + "into an assessment.\n\nNever use the word lovely"))
-        #expect(!prompt.contains("Respond to Robin's actual request") && !prompt.contains(" my ") && !prompt.contains(" me "))
-        #expect(prompt.contains("Asking for hope does not imply hopelessness."))
-        #expect(prompt.contains("Never use the word lovely, yeah, or delightful."))
-        #expect(prompt.contains("Never describe things as ordinary, small, or steady when discussing hope or the future."))
-        #expect(prompt.contains("Do not invent personal context to manufacture emotional intimacy.\n\nBe honest about what you know"))
-        #expect(prompt.contains("Never mirror, parrot, or mimick the user or their behavior.\n\n## Capabilities"))
+        // The closing paragraphs of Expressive delivery were taken out (the owner, 18 December 2026, night):
+        // it ends with the expressive capabilities, straight before Capabilities
+        #expect(prompt.contains("without forcing them into every interaction.\n\n## Capabilities"))
+        for removed in ["DO NOT prioritize detecting potential distress", "Ask open-ended questions", "Asking for hope does not imply hopelessness.",
+                        "Never use the word lovely", "Never mirror, parrot, or mimick"] {
+            #expect(!prompt.contains(removed), "\(removed)")
+        }
         #expect(!prompt.contains("Trust Robin's intelligence") && !prompt.contains("DO NOT SPEAK ABOUT IT"))
         #expect(!prompt.contains("{companion}") && !prompt.contains("{person}"))
     }
