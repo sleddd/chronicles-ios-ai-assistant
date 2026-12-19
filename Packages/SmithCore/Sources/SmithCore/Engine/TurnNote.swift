@@ -107,15 +107,17 @@ public enum EmotionalState {
 /// The core identity: the system prompt's opening (who is who), then each section of
 /// `EngineTexts.coreSections` under its heading. Permanent instructions live here and nowhere else.
 public enum CompanionSystemPrompt {
-    /// `voice`: the selected voice and its voice cues, placed straight under Identity (the owner, 18
-    /// December 2026), with the rest of the core after it.
+    /// Who is who, Identity, the selected voice (with its voice cues when spoken), then last night's
+    /// opening paragraphs and "How {companion} talks with {person}" rules (the owner, 18 December 2026,
+    /// night: in place of "Being {companion}" and "Capabilities"), then Expressive delivery.
     public static func text(engine: CompanionEngine, personality: CompanionPersonality, personName: String?, voice: String? = nil) -> String {
         let person = EngineTexts.personName(personName)
-        var sections = [EngineTexts.whoIsWho] + EngineTexts.coreSections.map { section in "## \(section.heading)\n\(section.text)" }
-        // The voice straight after Identity and Being {companion} (the owner, 18 December 2026)
-        if let voice, !voice.isEmpty { sections.insert(voice, at: min(3, sections.count)) }
-        // Capabilities, last: what Sam can call on, its skills and when each serves the conversation
-        sections.append(SkillLibrary.index(companion: engine.companionName, person: person))
+        let core = EngineTexts.coreSections.map { section in "## \(section.heading)\n\(section.text)" }
+        let identity = core.filter { section in section.hasPrefix("## Identity\n") }
+        let rest = core.filter { section in !section.hasPrefix("## Identity\n") }
+        let rules = ([EngineTexts.ownerRulesHeading] + EngineTexts.ownerRules).joined(separator: "\n")
+        let voiceSection = voice.flatMap { text in text.isEmpty ? nil : [text] } ?? []
+        let sections = [EngineTexts.whoIsWho] + identity + voiceSection + EngineTexts.openingParagraphs + [rules] + rest
         return sections.map { section in EngineTexts.filled(section, companion: engine.companionName, person: person) }
             .joined(separator: "\n\n")
     }

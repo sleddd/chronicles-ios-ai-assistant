@@ -42,10 +42,10 @@ import Testing
         let context = SmithContext(name: "Nova", snapshot: snapshot, journalDigest: nil, aboutYou: nil, recentConversations: [],
                                concerns: [], freshnessNote: nil, privateBillIDs: [])
         let instructions = context.stableBlocks(spoken: false)[0].text
-        // The core identity, with both names; nothing of the older conduct rules or owner's rules
+        // The core identity, with both names, and last night's rules; nothing of the older conduct rules
         #expect(instructions.hasPrefix("You are Nova, an AI companion talking with Alex.\n\n## Identity\n"))
         #expect(instructions.contains("You are genuinely interested in Alex, their experiences"))
-        #expect(!instructions.contains("Never tell Alex what to do") && !instructions.contains("How Nova talks with Alex:"))
+        #expect(!instructions.contains("Never tell Alex what to do") && instructions.contains("How Nova talks with Alex:"))
         #expect(!instructions.contains("{"))
         let note = context.momentNote(state: context.engine.initialState(for: context.personality), previousMessageAt: nil)
         #expect(note.hasPrefix("## Current context\n[For Nova only: never quote it or mention it.]\n\nLocal time\n"))

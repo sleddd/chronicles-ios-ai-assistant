@@ -7,15 +7,10 @@ import Testing
 struct SkillsTests {
     let prompt = CompanionSystemPrompt.text(engine: CompanionEngine(companionName: "Sam"), personality: .sam, personName: "Robin")
 
-    @Test func theSystemPromptListsEachSkillAndWhenToUseIt() {
-        #expect(prompt.contains("## Capabilities\n\nYou have access to memories"))
-        #expect(prompt.contains("The mention of a subject alone does not require a lookup."))
-        #expect(prompt.contains("Complete operations quietly and continue the conversation in your own voice."))
-        for skill in SkillLibrary.all {
-            #expect(prompt.contains("- \(skill.name): "), "\(skill.name)")
-            // Only the index: the instructions stay out until loaded
-            #expect(!prompt.contains(String(skill.instructions.prefix(60))), "\(skill.name)")
-        }
+    /// Capabilities is no longer in the prompt (the owner, 18 December 2026, night): the skills stay loadable.
+    @Test func theSystemPromptHasNoCapabilitiesSection() {
+        #expect(!prompt.contains("## Capabilities"))
+        #expect(!prompt.contains("The mention of a subject alone does not require a lookup."))
         #expect(!prompt.contains("{person}") && !prompt.contains("{companion}"))
     }
 

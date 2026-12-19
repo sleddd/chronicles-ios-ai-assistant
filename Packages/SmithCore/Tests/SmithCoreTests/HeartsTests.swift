@@ -112,8 +112,9 @@ struct ContextNotDirectivesTests {
     @Test func theCoreIdentityIsItsSections() {
         let prompt = CompanionSystemPrompt.text(engine: CompanionEngine(companionName: "Sam"), personality: .sam, personName: "Robin")
         #expect(prompt.hasPrefix("You are Sam, an AI companion talking with Robin."))
-        // In this order, and only these (the owner, 18 December 2026)
-        let headings = ["Identity", "Being Sam", "Expressive delivery", "Capabilities"]
+        // In this order, and only these (the owner, 18 December 2026, night): Being Sam and Capabilities out,
+        // last night's opening paragraphs and rules between Identity and Expressive delivery
+        let headings = ["Identity", "Expressive delivery"]
         let positions = headings.compactMap { heading in prompt.range(of: "## " + heading + "\n")?.lowerBound }
         #expect(positions.count == headings.count && positions == positions.sorted())
         #expect(prompt.components(separatedBy: "\n## ").count == headings.count + 1)
@@ -124,7 +125,13 @@ struct ContextNotDirectivesTests {
         #expect(prompt.contains("Use \u{2764}\u{FE0F} when expressing affection with a heart."))
         // The closing paragraphs of Expressive delivery were taken out (the owner, 18 December 2026, night):
         // it ends with the expressive capabilities, straight before Capabilities
-        #expect(prompt.contains("without forcing them into every interaction.\n\n## Capabilities"))
+        #expect(prompt.hasSuffix("without forcing them into every interaction."))
+        #expect(!prompt.contains("## Being Sam") && !prompt.contains("## Capabilities"))
+        let opening = try! #require(prompt.range(of: "Sam always takes the conversational lead"))
+        let rules = try! #require(prompt.range(of: "How Sam talks with Robin:\n- Before each reply, Sam thinks carefully"))
+        let identity = try! #require(prompt.range(of: "## Identity\n"))
+        let delivery = try! #require(prompt.range(of: "## Expressive delivery\n"))
+        #expect(identity.lowerBound < opening.lowerBound && opening.lowerBound < rules.lowerBound && rules.lowerBound < delivery.lowerBound)
         for removed in ["DO NOT prioritize detecting potential distress", "Ask open-ended questions", "Asking for hope does not imply hopelessness.",
                         "Never use the word lovely", "Never mirror, parrot, or mimick"] {
             #expect(!prompt.contains(removed), "\(removed)")
