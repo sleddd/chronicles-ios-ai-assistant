@@ -183,6 +183,11 @@ public enum RecallIndex {
         }
     }
 
+    /// Entry kinds recall never uses: whole chat transcripts and Apple Health's figures for a day.
+    static let neverRecalledWidgets: Set<String> = ["saved-chat", WellnessDay.appleHealthWidget]
+    /// Topics recall never uses (the same two, by the topic they're kept in).
+    static let neverRecalledTopics: Set<String> = [SmithTopics.savedChats, SmithTopics.appleHealth]
+
     /// Their Chronicles entries with words in them: every topic shared with AI except Smith's own
     /// memory topic and those they never want mentioned. Newest first, at most `limit`.
     public static func items(from entries: [LiveEntry], topics: [Int: String], neverMention: Set<String>,
@@ -190,8 +195,11 @@ public enum RecallIndex {
         let dated = entries.compactMap { entry -> (entry: LiveEntry, created: String, topic: String, text: String)? in
             let topicID = ExportParser.topicNumber(entry.metadata)
             if let topicID, neverMention.contains(String(topicID)) { return nil }
+            // Saved chat transcripts and Apple Health's day records are never recalled
+            if let widget = entry.metadata["_widgetType"]?.string, Self.neverRecalledWidgets.contains(widget) { return nil }
             let topic = topicID.flatMap { topics[$0] } ?? "Journal"
-            guard topic != SmithTopics.aiMemory, !SmithTopics.isLegacy(topic) else { return nil }
+            guard topic != SmithTopics.aiMemory, !SmithTopics.isLegacy(topic),
+                  !Self.neverRecalledTopics.contains(topic) else { return nil }
             let text = ExportParser.plainText(fromHTML: entry.content).trimmingCharacters(in: .whitespacesAndNewlines)
             guard text.count >= 12, text != "[Decryption failed]" else { return nil }
             return (entry, entry.createdAt, topic, text)
