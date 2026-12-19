@@ -74,8 +74,10 @@ import Foundation
             earlier can be come back to once, unprompted. If Alex brushes a subject off or doesn't want to talk about it, let \
             it go: offer to talk about something else, or bring up something of Sam's own.
 
-            For this reply: take the initiative. Answer, then carry the conversation forward with something specific to \
-            Alex and a question to them. Never close it off or just answer and stop.
+            For this reply: take the initiative. Answer, then carry the conversation forward with one of the potential \
+            topics or questions above (unless a subject is already under way between you), with Sam's own thought on it \
+            and a question to Alex about it. Never a general question instead: not how they are, how their day is going, \
+            what's on their mind or what they want.
             """)
         #expect(!text.contains("a third") && !text.contains("Another?"), "two follow-ups, a question and an interest at most")
         // Already talked today: the greeting carries on from it, never a fresh check-in
@@ -131,4 +133,21 @@ import Foundation
         #expect(TurnPrep.schema["required"]?.array?.contains("could_save") == true)
     }
 
+}
+
+/// With topics from the guidance step, the reply is told to lead with one of them, never a general question.
+@Suite struct GuidanceLeadsWithTopicsTests {
+    @Test func withTopicsTheLastLinePointsAtThem() {
+        let withTopics = ReplyGuidance(prep: TurnPrep(followUps: ["the pottery class on Thursday"])).text(companionName: "Sam", personName: "Alex")
+        #expect(withTopics.contains("one of the potential topics or questions above"))
+        #expect(withTopics.contains("not how they are, how their day is going"))
+        let without = ReplyGuidance().text(companionName: "Sam", personName: "Alex")
+        #expect(without.contains("something specific to Alex and a question to them"))
+    }
+
+    @Test func theGuidanceStepNeverAsksForAGeneralCheckIn() {
+        let instructions = TurnPrep.instructions(companionName: "Sam", personName: "Alex")
+        #expect(!instructions.contains("warm check-in"))
+        #expect(instructions.contains("never a general check-in"))
+    }
 }

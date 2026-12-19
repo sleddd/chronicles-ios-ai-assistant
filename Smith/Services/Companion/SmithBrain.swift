@@ -743,9 +743,9 @@ final class SmithBrain {
     /// The longest the on-device topic reading may take before the word matching alone is used.
     static let topicSpottingDeadline: Duration = .milliseconds(1500)
     /// The longest a reply waits for the pre-turn assessment before going without it (last turn's notes instead).
-    static let turnPrepDeadline: Duration = .milliseconds(2500)
+    static let turnPrepDeadline: Duration = .seconds(10)
     /// With no earlier notes to fall back on (a conversation's first message, a greeting), it waits longer.
-    static let firstTurnPrepDeadline: Duration = .milliseconds(4500)
+    static let firstTurnPrepDeadline: Duration = .seconds(12)
     /// Notes and summaries from memory already put in front of him in this conversation.
     /// nil: the conversation's opening memory block hasn't gone yet.
     @ObservationIgnored private var memoryShown: Set<UUID>?

@@ -104,7 +104,7 @@ public struct TurnPrep: Codable, Sendable, Equatable {
         if !avoidedSubjects.isEmpty {
             sections.append("Subjects \(person) would rather not talk about (never include): " + avoidedSubjects.joined(separator: ", ") + ".")
         }
-        var request = ClaudeRequest(model: model, maxTokens: 600, effort: "low",
+        var request = ClaudeRequest(model: model, maxTokens: 1500, effort: "low",
                                     system: [SystemBlock(instructions(companionName: companionName, personName: personName))],
                                     messages: [["role": "user", "content": .string(sections.joined(separator: "\n\n"))]],
                                     jsonSchema: schema)
@@ -295,7 +295,7 @@ public struct ReplyGuidance: Sendable {
             sections.append(lead.thing.map { thing in EngineTexts.leadLine.replacingOccurrences(of: "{thing}", with: thing) } ?? EngineTexts.leadOwnLine)
         } else {
             // Every reply takes the initiative, not only when their message says little
-            sections.append(EngineTexts.keepGoingLine)
+            sections.append(topics.isEmpty ? EngineTexts.keepGoingLine : EngineTexts.keepGoingWithTopicsLine)
         }
         // The voice, very last: the nearest reminder of how to say it
         if let voiceReminder { sections.append(voiceReminder) }
