@@ -303,3 +303,39 @@ public struct ReplyGuidance: Sendable {
     }
 }
 
+
+/// What is recent, for the guidance step (the owner, 18 December 2026, night: it went back to things
+/// from almost a week ago and missed what they wrote and talked about lately): their last few
+/// conversations with the companion and their Chronicles entries from the last few days, newest first.
+public enum RecentForGuidance {
+    /// How many past conversations, and how much of each.
+    public static let conversationCount = 3
+    static let conversationLength = 400
+    /// How many days of entries, how many at most, and how much of each.
+    public static let entryDays = 3
+    public static let entryCount = 15
+    static let entryLength = 300
+
+    /// Their last few conversations, newest first, each with when it was ("yesterday", "3 days ago"). nil with none.
+    public static func conversations(_ summaries: [ConversationSummary], today: String, companionName: String = CompanionName.fallback) -> String? {
+        let newest = summaries.sorted { first, second in (first.day, first.updatedAt) > (second.day, second.updatedAt) }
+            .prefix(conversationCount)
+        guard !newest.isEmpty else { return nil }
+        return "Their latest conversations with \(companionName), newest first:\n" + newest.map { summary in
+            "- " + Day.ago(summary.day, today: today) + ": " + MemoryDigest.endedAtSentence(summary.text, within: conversationLength)
+        }.joined(separator: "\n")
+    }
+
+    /// Their entries from the last few days, newest first, each with its topic and when. nil with none.
+    public static func entries(_ items: [RecallItem], today: String) -> String? {
+        let recent = items.filter { item in
+            guard item.source == .chroniclesEntry, let date = item.date else { return false }
+            return Day.daysBetween(Day.key(for: date), today) < entryDays
+        }
+        .sorted { first, second in (first.date ?? .distantPast) > (second.date ?? .distantPast) }
+        .prefix(entryCount)
+        guard !recent.isEmpty else { return nil }
+        return "Their Chronicles entries from the last \(entryDays) days, newest first:\n"
+            + recent.map { item in "- " + RecallIndex.briefLine(item, today: today, maxLength: entryLength) }.joined(separator: "\n")
+    }
+}

@@ -119,6 +119,9 @@ public enum EngineTexts {
         mentioned that are worth following up, events in their life coming up or just past, questions about their \
         life and interests that would show genuine interest, and their interests that connect to this moment. Keep \
         each item short and concrete. Questions are about {person} and their world, never quiz or trivia questions. \
+        What is recent comes first: their latest conversations with {companion} and their Chronicles entries from the \
+        last few days are where things stand now, and they matter more than older threads and memories. Bring up \
+        something older only when it connects to what is going on now. \
         Leave out anything about subjects they'd rather not talk about. When {person} only greets {companion} or \
         the conversation is just starting, the first question is about something specific in {person}'s life, never \
         a general check-in (how they are, how their day is going, what's on their mind, what they want), and the \

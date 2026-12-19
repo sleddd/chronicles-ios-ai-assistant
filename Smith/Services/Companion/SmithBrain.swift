@@ -1015,6 +1015,12 @@ final class SmithBrain {
         }
         // What they're reaching for: their vision and goals, for what they want and hope for
         if let reaching = Aspirations.text(store.snapshot, today: smithContext.today) { known.append("What they're reaching for:\n" + reaching) }
+        // What is recent comes first: their last few conversations (as the memory settings allow)
+        if store.settings.memoryEnabled, store.settings.referenceChatHistory,
+           let recentTalks = RecentForGuidance.conversations(MemoryDigest.visibleSummaries(store.conversations, store: store.aboutYou),
+                                                             today: smithContext.today, companionName: companionName) {
+            known.insert(recentTalks, at: 0)
+        }
         let readTools = tools(smithContext, actions: false)
         // Chronicles as read for the assessment a moment ago, while still fresh: re-reading (and
         // syncing) with every message made it miss its deadline
@@ -1035,7 +1041,13 @@ final class SmithBrain {
             if let cachedChronicles {
                 chronicles = cachedChronicles
             } else {
-                chronicles = await Self.chroniclesForTurnPrep(tools: readTools, today: today)
+                var read = await Self.chroniclesForTurnPrep(tools: readTools, today: today)
+                // …and their entries from the last few days, newest first (shared with AI, as the settings allow)
+                if let recentEntries = await self?.recall.recentEntries(limit: 200),
+                   let recent = RecentForGuidance.entries(recentEntries, today: today) {
+                    read.insert(recent, at: 0)
+                }
+                chronicles = read
                 self?.turnPrepChronicles = (Date(), chronicles)
             }
             let personContext = (known + chronicles).joined(separator: "\n\n")
