@@ -104,12 +104,19 @@ final class SpeechListener {
         var status = SFSpeechRecognizer.authorizationStatus()
         if status == .notDetermined {
             guard mayAsk else { throw Problem(message: "Smith hasn't asked to use speech recognition yet.") }
-            status = await withCheckedContinuation { continuation in
-                SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
-            }
+            status = await Self.askSpeechPermission()
         }
         guard status == .authorized else {
             throw Problem(message: "Speech recognition is off for Smith. You can turn it on in Settings, Privacy & Security, Speech Recognition.")
+        }
+    }
+
+    /// Asks for speech recognition. Not on the main actor: Apple calls the answer back on a
+    /// background queue, and a callback made inside a main-actor method is checked to be on the
+    /// main thread, which stopped the app the first time the microphone was used (19 Dec 2026).
+    private nonisolated static func askSpeechPermission() async -> SFSpeechRecognizerAuthorizationStatus {
+        await withCheckedContinuation { continuation in
+            SFSpeechRecognizer.requestAuthorization { @Sendable status in continuation.resume(returning: status) }
         }
     }
 

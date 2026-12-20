@@ -106,13 +106,21 @@ final class HealthReader {
             HKCategoryType(.sleepAnalysis), HKObjectType.workoutType(), HKObjectType.medicationDoseEventType(),
         ]
         for sampleType in observedTypes {
-            let query = HKObserverQuery(sampleType: sampleType, predicate: nil) { [weak self] _, completionHandler, error in
-                completionHandler()
-                guard error == nil else { return }
+            let query = Self.observerQuery(for: sampleType) { [weak self] in
                 Task { @MainActor in self?.noteChange() }
             }
             store.execute(query)
             observerQueries.append(query)
+        }
+    }
+
+    /// The observer query, made off the main actor: HealthKit calls its handler on a background
+    /// queue, and a handler made inside a main-actor method is checked to be on the main thread,
+    /// which stops the app (as the speech permission callback did, 19 Dec 2026).
+    private nonisolated static func observerQuery(for sampleType: HKSampleType, changed: @escaping @Sendable () -> Void) -> HKObserverQuery {
+        HKObserverQuery(sampleType: sampleType, predicate: nil) { @Sendable _, completionHandler, error in
+            completionHandler()
+            if error == nil { changed() }
         }
     }
 
