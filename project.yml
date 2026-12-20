@@ -53,11 +53,16 @@ targets:
       properties:
         CFBundleDisplayName: Smith
         LSApplicationCategoryType: public.app-category.productivity
-        # The Chronicles server the app's /api calls go to; the launch argument
-        # -ChroniclesServerURL <url> overrides it while developing
-        ChroniclesServerURL: http://localhost:3001
-        # SHA-256 of the server's public key (SPKI, base64); required for https in release builds
-        ChroniclesServerPins: []
+        # The Chronicles server the app's /api calls go to (CHRONICLES_SERVER_URL below): the live
+        # server on a real iPhone or iPad and in release builds; the Mac's own localhost only for
+        # the simulator and Mac debug builds. The dev server is never exposed to the network.
+        ChroniclesServerURL: $(CHRONICLES_SERVER_URL)
+        # SHA-256 of a public key (SPKI, base64) in the server's certificate chain; any one must match.
+        # Google Trust Services WE1 (the issuing intermediate) and GTS Root R4, so the site's own
+        # certificate can renew without an app update. Read with: openssl s_client -showcerts …
+        ChroniclesServerPins:
+          - kIdp6NNEd8wsugYyyIYFsi1ylMCED3hZbSR8ZFsa/A4=
+          - mEflZT5enoR1FuXLgYYGqnVEoZvmf9c2bVBpiOjYQ0c=
         NSMicrophoneUsageDescription: Smith listens when you speak to Sam or dictate an entry.
         NSSpeechRecognitionUsageDescription: Your speech is turned into text on this device.
         NSFaceIDUsageDescription: Face ID unlocks Chronicles without typing your password each time.
@@ -93,6 +98,12 @@ targets:
         ENABLE_USER_SCRIPT_SANDBOXING: NO
         # iOS and iPadOS: Apple Health (HealthKit doesn't run on the Mac, which keeps its sandbox entitlements)
         "CODE_SIGN_ENTITLEMENTS[sdk=iphone*]": Smith/Resources/Smith-iOS.entitlements
+        CHRONICLES_SERVER_URL: https://mydailychronicles.com
+      configs:
+        Debug:
+          # The local dev server, reached only from this Mac (simulator and Mac debug builds)
+          "CHRONICLES_SERVER_URL[sdk=iphonesimulator*]": http://localhost:3001
+          "CHRONICLES_SERVER_URL[sdk=macosx*]": http://localhost:3001
   # Unit tests for the native logic (Health day aggregation, reminder selection, bridge routing).
   # Hosted by the app:  xcodebuild test -scheme Smith -destination 'platform=iOS Simulator,name=iPhone 17'
   SmithTests:
@@ -122,7 +133,6 @@ schemes:
     run:
       config: Debug
       commandLineArguments:
-        "-ChroniclesServerURL http://192.168.1.10:3001": false
         "-selftest": false
         "-selftestExit": false
         "-forwardConsole": false

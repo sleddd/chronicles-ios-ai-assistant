@@ -140,6 +140,10 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             return
         }
         let params = body["params"] as? [String: Any] ?? [:]
+        #if DEBUG
+        // The method's name only, never what was sent with it
+        if method != "diag.console" { ShellLog.info("Bridge: \(method)") }
+        #endif
         Task {
             do {
                 let result = try await handle(method: method, params: params)
