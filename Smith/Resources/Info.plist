@@ -21,9 +21,12 @@
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>ChroniclesServerPins</key>
-	<array/>
+	<array>
+		<string>kIdp6NNEd8wsugYyyIYFsi1ylMCED3hZbSR8ZFsa/A4=</string>
+		<string>mEflZT5enoR1FuXLgYYGqnVEoZvmf9c2bVBpiOjYQ0c=</string>
+	</array>
 	<key>ChroniclesServerURL</key>
-	<string>http://localhost:3001</string>
+	<string>$(CHRONICLES_SERVER_URL)</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.productivity</string>
 	<key>NSAppTransportSecurity</key>
