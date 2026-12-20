@@ -18,6 +18,10 @@ final class WebShell: NSObject {
     private(set) var pageColorScheme: ColorScheme?
     /// The person's accent as the page draws it in this theme; nil until known.
     private(set) var pageAccent: Color?
+    /// The assistant's name, for the Sam tab ("Sam" until the client says).
+    private(set) var assistantName = "Sam"
+    /// The assistant's avatar picture in the bundled client; nil: the standard drawn orb.
+    private(set) var assistantArt: URL?
 
     @ObservationIgnored let webView: WKWebView
     @ObservationIgnored private let schemeHandler: SchemeHandler
@@ -62,6 +66,12 @@ final class WebShell: NSObject {
         bridge.onLookChange = { [weak self] theme, accent in
             self?.pageColorScheme = theme == "dark" ? .dark : theme == "light" ? .light : nil
             self?.pageAccent = PageColor.parse(accent)
+        }
+        bridge.onAssistantChange = { [weak self] name, artPath in
+            self?.assistantName = name
+            self?.assistantArt = artPath.flatMap { path in
+                SchemeHandler.appRoot?.appendingPathComponent(String(path.drop(while: { $0 == "/" })))
+            }
         }
         webView.navigationDelegate = self
         webView.uiDelegate = self

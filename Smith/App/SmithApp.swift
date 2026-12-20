@@ -44,7 +44,8 @@ struct ShellRootView: View {
                 // Under the status bar: the client pads with env(safe-area-inset-top)
                 WebViewContainer(webView: shell.webView)
                     .ignoresSafeArea(.container, edges: .top)
-                PhoneTabBar(currentRoute: shell.currentRoute, accent: shell.pageAccent) { shell.go(to: $0) }
+                PhoneTabBar(currentRoute: shell.currentRoute, accent: shell.pageAccent,
+                            assistantName: shell.assistantName, assistantArt: shell.assistantArt) { shell.go(to: $0) }
                     // The page's theme, never forced on the window: the page's own "follow the
                     // system" setting must keep seeing the system's
                     .environment(\.colorScheme, shell.pageColorScheme ?? systemColorScheme)

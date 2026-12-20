@@ -1,4 +1,9 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+#else
+import AppKit
+#endif
 
 /// iPhone's native tab bar, under the web view (never over it). Tapping a tab sends `nav.go`;
 /// the highlighted tab follows the route the client reports with `nav.setRoute`.
@@ -29,10 +34,15 @@ struct PhoneTabBar: View {
     let currentRoute: String
     /// The page's accent; nil: Chronicles' default.
     var accent: Color?
+    /// The assistant's name and avatar, as chosen in Chronicles: the Sam tab shows them.
+    var assistantName = "Sam"
+    var assistantArt: URL?
     let select: (String) -> Void
 
     /// The tab whose route the current one is, or is under; none for the rest
     /// (sign-in, or before the client has reported where it is).
+    static let assistantRoute = "/assistant"
+
     static func selectedRoute(for route: String) -> String? {
         let path = route.split(separator: "?").first.map(String.init) ?? route
         return tabs.first { path == $0.route || path.hasPrefix($0.route + "/") }?.route
@@ -47,11 +57,16 @@ struct PhoneTabBar: View {
                     select(tab.route)
                 } label: {
                     VStack(spacing: 4) {
-                        Image(systemName: tab.systemImage)
-                            .symbolVariant(isSelected ? .fill : .none)
-                            .font(.system(size: 21, weight: isSelected ? .semibold : .regular))
-                            .frame(height: 26)
-                        Text(tab.title)
+                        if tab.route == Self.assistantRoute {
+                            AssistantAvatar(art: assistantArt, isSelected: isSelected, ring: accent ?? Color("ChroniclesAccent"))
+                                .frame(height: 26)
+                        } else {
+                            Image(systemName: tab.systemImage)
+                                .symbolVariant(isSelected ? .fill : .none)
+                                .font(.system(size: 21, weight: isSelected ? .semibold : .regular))
+                                .frame(height: 26)
+                        }
+                        Text(tab.route == Self.assistantRoute ? assistantName : tab.title)
                             .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
                     }
                     .frame(maxWidth: .infinity)
@@ -61,7 +76,7 @@ struct PhoneTabBar: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(tab.title)
+                .accessibilityLabel(tab.route == Self.assistantRoute ? assistantName : tab.title)
                 .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
             }
         }
@@ -72,5 +87,52 @@ struct PhoneTabBar: View {
                 .frame(height: 0.5)
         }
         .sensoryFeedback(.selection, trigger: selected)
+    }
+}
+
+/// The Sam tab's icon: the avatar chosen in Chronicles (its picture from the bundled client),
+/// or, for the standard look, the drawn teal-to-violet orb (Chronicles' ChatOrb colours).
+/// A thin ring in the accent marks it when its tab is selected.
+private struct AssistantAvatar: View {
+    let art: URL?
+    let isSelected: Bool
+    let ring: Color
+
+    var body: some View {
+        avatar
+            .frame(width: 24, height: 24)
+            .overlay(Circle().strokeBorder(ring, lineWidth: isSelected ? 1.5 : 0).padding(-2.5))
+            .opacity(isSelected ? 1 : 0.85)
+    }
+
+    @ViewBuilder private var avatar: some View {
+        if let picture = art.flatMap(Self.picture) {
+            picture.resizable().scaledToFit()
+        } else {
+            Circle()
+                .fill(LinearGradient(colors: [Color(red: 0x33 / 255, green: 0xc7 / 255, blue: 0xb3 / 255),
+                                              Color(red: 0x7d / 255, green: 0x54 / 255, blue: 0xfa / 255)],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+                .overlay(eyes)
+        }
+    }
+
+    /// The standard orb's two dot eyes
+    private var eyes: some View {
+        HStack(spacing: 5) {
+            Circle().frame(width: 3, height: 3)
+            Circle().frame(width: 3, height: 3)
+        }
+        .foregroundStyle(Color(red: 8 / 255, green: 8 / 255, blue: 15 / 255).opacity(0.88))
+    }
+
+    private static func picture(at url: URL) -> Image? {
+        #if os(iOS)
+        guard let image = UIImage(contentsOfFile: url.path) else { return nil }
+        return Image(uiImage: image)
+        #else
+        guard let image = NSImage(contentsOf: url) else { return nil }
+        return Image(nsImage: image)
+        #endif
     }
 }

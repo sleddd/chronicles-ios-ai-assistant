@@ -19,6 +19,9 @@ final class Bridge: NSObject, WKScriptMessageHandler {
     /// The page's theme ("light" / "dark", or "" before it has one) and accent colour changed
     /// (`shell.look`, from Smith's own `lookWatcherScript`).
     var onLookChange: ((String, String) -> Void)?
+    /// The assistant's name and avatar picture changed (`nav.setAssistant`): the name, and the
+    /// picture's path inside the bundled client, or nil for the standard drawn orb.
+    var onAssistantChange: ((String, String?) -> Void)?
 
     let services: BridgeServices
 
@@ -165,6 +168,20 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             }
             onRouteChange?(route)
             return ["route": route]
+        case "nav.setAssistant":
+            let name = (params["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            // Only a picture inside the app's own assets: a plain path, no way out of the folder
+            var art: String?
+            if let path = params["art"] as? String {
+                let segments = path.split(separator: "/")
+                guard path.hasPrefix("/assets/"), !segments.contains(where: { $0 == "." || $0 == ".." }),
+                      [".webp", ".png", ".jpg"].contains(where: { path.lowercased().hasSuffix($0) }) else {
+                    throw BridgeError(message: "nav.setAssistant's art must be a picture under /assets/")
+                }
+                art = path
+            }
+            onAssistantChange?(name.isEmpty ? "Sam" : String(name.prefix(24)), art)
+            return ["noted": true]
         case "shell.look":
             onLookChange?(params["theme"] as? String ?? "", params["accent"] as? String ?? "")
             return ["noted": true]
