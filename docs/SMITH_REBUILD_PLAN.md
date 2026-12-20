@@ -6,7 +6,7 @@ Decided 19 December 2026.
 Smith becomes the Chronicles app for iPhone, iPad and Mac: every Chronicles view, feature and style, with Sam, laid out for each device. It is a native shell with the Chronicles client inside it. Native SwiftUI screens replace web ones gradually, over time, starting with whichever ones feel least native.
 
 ## What the app is
-- **A native SwiftUI app (iOS for iPhone and iPad, plus macOS) with one WKWebView** that runs the Chronicles client. The client is built into the app bundle, never downloaded, so the code is signed with the app and can't change underneath it. This also keeps Smith within App Store rules 2.5.2 and 4.2.
+- **A native app (iOS for iPhone and iPad, plus macOS) with one WKWebView** that runs the Chronicles client. iPhone and iPad host the web view in UIKit (a plain view controller); hosted inside SwiftUI, the app crashed in UIKit on a tap after typing. The Mac is a SwiftUI app. The client is built into the app bundle, never downloaded, so the code is signed with the app and can't change underneath it. This also keeps Smith within App Store rules 2.5.2 and 4.2.
 - **The client is served from a custom scheme** (for example `smith://app/`) by a `WKURLSchemeHandler`. The same handler proxies `/api/*` to the Chronicles server through URLSession, with the server's public key pinned. Because of that, the client is same-origin with its API and needs no CORS changes:
   - Chronicles' session cookie, CSRF header and CSP work as they do on the web.
   - Cookies live in the native jar and never reach JavaScript.
@@ -39,12 +39,15 @@ JavaScript calls `window.webkit.messageHandlers.smith.postMessage({ id, method, 
 | `health.status` / `health.authorize` | → `{ available, authorized }` |
 | `health.readDays` | `{ from, to }` (yyyy-mm-dd, inclusive, local days) → `[{ date, steps?, sleepMinutes?, bedTime?, wakeTime?, waterMl?, activeEnergyKcal?, workouts?: [{ kind, name?, minutes, kcal?, start? }], doses?: [{ name, status: 'taken' \| 'skipped', time?, scheduledTime?, dose? }], metrics?: { [label]: 'value unit' } }]`. Sleep is the night that ended that morning; times are `HH:MM`; `kind` is a Chronicles exercise type; Age, sex, blood type and skin type are never sent. `authorized` means the request has been made (HealthKit can't say more) |
 | `reminders.replaceAll` | `{ items: [{ id, title, body?, fireAt }] }` → `{ scheduled, permission }` |
-| `reminders.permission` | → `'granted' \| 'denied' \| 'notDetermined'` |
+| `reminders.permission` | → `'granted' \| 'denied' \| 'notDetermined'`. Never asks |
+| `reminders.requestPermission` | → the same, after asking iOS. Only from the person's tap on Allow in Settings; `replaceAll` never asks |
+| `audio.play` / `audio.stop` | `{ data }` (a spoken reply's MP3 as base64, up to 8 MB), played natively to its end; a new one stops the last |
 | `speech.start` / `speech.stop` | events `speech.partial` and `speech.final` `{ text }`, `speech.error` |
 | `haptics.play` | `{ style: 'light' \| 'medium' \| 'success' \| 'warning' }` |
 | `share.open` | `{ text?, url? }` |
 | `links.open` | `{ url }` |
 | `nav.setRoute` | `{ route }`: tells Smith the current route, so the tab bar shows it |
+| `nav.setAssistant` | `{ name, look, art }`: the assistant's name and avatar (its picture's path under `/assets/`, or null for the drawn orb), for the Sam tab |
 
 Events from Smith: `nav.go { route }` (a tab was tapped), `app.foreground`, `app.background`, `health.changed`.
 
@@ -60,3 +63,10 @@ Events from Smith: `nav.go { route }` (a tab was tapped), `app.foreground`, `app
 - Smith commits on `main` and Chronicles on `rebuild`; no other branches.
 - Every Chronicles change keeps the browser behaving exactly as now.
 - Zero-knowledge holds: nothing unsealed leaves the device, and Smith never sees journal plaintext except the Health figures it reads itself.
+
+## As built (19 December 2026)
+Phases 1 and 2 are done; the styling passes of phase 3 are still to come.
+- **Server:** every build talks to the live Chronicles server with its key pinned (Google Trust Services WE1 and GTS Root R4). The local dev server is never exposed to the network.
+- **Tabs on iPhone:** Home `/dashboard`, Journal `/journal`, Sam `/assistant`, More `/more` (a Chronicles page listing every section).
+- **Listening in the chat** (Audio first, Chronicles' `useChatListening`): on when the chat opens, words shown as they are said, a 2-second pause sends, carries on after the reply; always shown and turned off with a tap on the avatar or the microphone.
+- **Still open:** Face ID can't reopen the app once the server has ended the session (2 hours idle); photos from the person's R2 bucket and Google Calendar sign-in are untested inside the app; Chronicles' own top bar still shows above the page on iPhone.
