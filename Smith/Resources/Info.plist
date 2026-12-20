@@ -6,21 +6,6 @@
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
 	<string>Smith</string>
-	<key>CFBundleDocumentTypes</key>
-	<array>
-		<dict>
-			<key>CFBundleTypeName</key>
-			<string>Chronicles export</string>
-			<key>CFBundleTypeRole</key>
-			<string>Viewer</string>
-			<key>LSHandlerRank</key>
-			<string>Alternate</string>
-			<key>LSItemContentTypes</key>
-			<array>
-				<string>public.json</string>
-			</array>
-		</dict>
-	</array>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -35,20 +20,27 @@
 	<string>1.0</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
+	<key>ChroniclesServerPins</key>
+	<array/>
+	<key>ChroniclesServerURL</key>
+	<string>http://localhost:3001</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.productivity</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>Take a photo to add to an entry.</string>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Face ID unlocks Smith without typing your Chronicles password each time.</string>
+	<string>Face ID unlocks Chronicles without typing your password each time.</string>
 	<key>NSHealthShareUsageDescription</key>
-	<string>Smith reads your sleep, water, steps, workouts and medication doses from Apple Health and adds them to Chronicles, and shows your health figures.</string>
-	<key>NSLocationUsageDescription</key>
-	<string>Smith uses your approximate location for the weather.</string>
-	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Smith uses your approximate location for the weather.</string>
+	<string>Smith reads your steps, sleep, water, workouts, medication doses and the other figures you share from Apple Health, and adds them to the Apple Health topic in Chronicles.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Smith listens when you tap the orb or say "Hey Smith".</string>
+	<string>Smith listens when you speak to Sam or dictate an entry.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Your speech is turned into text on this device so Smith can answer.</string>
+	<string>Your speech is turned into text on this device.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
@@ -59,8 +51,10 @@
 		<key>UIColorName</key>
 		<string>LaunchBackground</string>
 	</dict>
-	<key>UIStatusBarHidden</key>
-	<true/>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+	</array>
 	<key>UISupportedInterfaceOrientations~ipad</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>

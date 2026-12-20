@@ -1,4 +1,8 @@
 # Generate the Xcode project with:  xcodegen generate
+#
+# Smith is the Chronicles app for iPhone, iPad and Mac (docs/SMITH_REBUILD_PLAN.md): a
+# native shell around the Chronicles client, served from smith://app, with Face ID,
+# Apple Health, reminders and on-device speech through the bridge.
 name: Smith
 options:
   bundleIdPrefix: com.fastandcurious
@@ -6,9 +10,6 @@ options:
     macOS: "26.0"
     iOS: "26.0"
   createIntermediateGroups: true
-packages:
-  SmithCore:
-    path: Packages/SmithCore
 settings:
   base:
     DEVELOPMENT_TEAM: BKCWUKBZ8J   # Personal Team (free Apple ID)
@@ -19,89 +20,36 @@ settings:
 targets:
   Smith:
     type: application
-    supportedDestinations: [macOS, iOS]
+    supportedDestinations: [iOS, macOS]
+    # Every build bundles the current Chronicles client: builds it when its sources changed,
+    # then copies it into Smith/ChroniclesApp/ (before Copy Bundle Resources picks it up)
+    preBuildScripts:
+      - name: Bundle the Chronicles client
+        script: |
+          "${SRCROOT}/scripts/sync-chronicles-app.sh"
+        basedOnDependencyAnalysis: false
+        showEnvVars: false
     sources:
       - path: Smith
-    dependencies:
-      - package: SmithCore
-    entitlements:
-      path: Smith/Resources/Smith.entitlements
-      properties:
-        com.apple.security.app-sandbox: true
-        com.apple.security.network.client: true
-        com.apple.security.files.user-selected.read-write: true
-        com.apple.security.device.audio-input: true
-        com.apple.security.personal-information.location: true
-        com.apple.security.print: true
-    info:
-      path: Smith/Resources/Info.plist
-      properties:
-        CFBundleDisplayName: Smith
-        LSApplicationCategoryType: public.app-category.productivity
-        NSMicrophoneUsageDescription: Smith listens when you tap the orb or say "Hey Smith".
-        NSFaceIDUsageDescription: Face ID unlocks Smith without typing your Chronicles password each time.
-        NSSpeechRecognitionUsageDescription: Your speech is turned into text on this device so Smith can answer.
-        NSLocationWhenInUseUsageDescription: Smith uses your approximate location for the weather.
-        NSLocationUsageDescription: Smith uses your approximate location for the weather.
-        NSHealthShareUsageDescription: Smith reads your sleep, water, steps, workouts and medication doses from Apple Health and adds them to Chronicles, and shows your health figures.
-        UILaunchScreen:
-          UIColorName: LaunchBackground
-        UIApplicationSceneManifest:
-          UIApplicationSupportsMultipleScenes: false
-        UISupportedInterfaceOrientations~ipad:
-          - UIInterfaceOrientationPortrait
-          - UIInterfaceOrientationPortraitUpsideDown
-          - UIInterfaceOrientationLandscapeLeft
-          - UIInterfaceOrientationLandscapeRight
-        UIStatusBarHidden: true
-        CFBundleDocumentTypes:
-          - CFBundleTypeName: Chronicles export
-            CFBundleTypeRole: Viewer
-            LSHandlerRank: Alternate
-            LSItemContentTypes: [public.json]
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.fastandcurious.smith
-        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
-        SWIFT_APPROACHABLE_CONCURRENCY: YES
-        TARGETED_DEVICE_FAMILY: "2"
-        SUPPORTS_MACCATALYST: NO
-        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
-        ENABLE_HARDENED_RUNTIME: YES
-        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        GENERATE_INFOPLIST_FILE: NO
-        # Apple Health on iPad only (HealthKit doesn't run on the Mac): the Mac keeps its own entitlements
-        "CODE_SIGN_ENTITLEMENTS[sdk=iphone*]": Smith/Resources/Smith-iOS.entitlements
-        "GENERATE_INFOPLIST_FILE[sdk=iphone*]": YES
-        "INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace[sdk=iphone*]": NO
-        INFOPLIST_KEY_LSUIElement: NO
-  # The rebuilt Smith (docs/SMITH_REBUILD_PLAN.md): a native shell around the
-  # Chronicles client, served from smith://app. Its own bundle id, so it never
-  # replaces the installed Smith while both exist
-  SmithShell:
-    type: application
-    supportedDestinations: [iOS, macOS]
-    sources:
-      - path: Shell
         excludes:
           - "ChroniclesApp/**"
           - "SelfTest/**"
       # The Chronicles client build (scripts/sync-chronicles-app.sh), copied as a folder
-      - path: Shell/ChroniclesApp
+      - path: Smith/ChroniclesApp
         type: folder
         buildPhase: resources
-      - path: Shell/SelfTest
+      - path: Smith/SelfTest
         type: folder
         buildPhase: resources
     entitlements:
-      path: Shell/Resources/SmithShell.entitlements
+      path: Smith/Resources/Smith.entitlements
       properties:
         com.apple.security.app-sandbox: true
         com.apple.security.network.client: true
         com.apple.security.files.user-selected.read-only: true
         com.apple.security.device.audio-input: true
     info:
-      path: Shell/Resources/Info.plist
+      path: Smith/Resources/Info.plist
       properties:
         CFBundleDisplayName: Smith
         LSApplicationCategoryType: public.app-category.productivity
@@ -114,9 +62,11 @@ targets:
         NSSpeechRecognitionUsageDescription: Your speech is turned into text on this device.
         NSFaceIDUsageDescription: Face ID unlocks Chronicles without typing your password each time.
         NSCameraUsageDescription: Take a photo to add to an entry.
+        NSHealthShareUsageDescription: Smith reads your steps, sleep, water, workouts, medication doses and the other figures you share from Apple Health, and adds them to the Apple Health topic in Chronicles.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
-        UILaunchScreen: {}
+        UILaunchScreen:
+          UIColorName: LaunchBackground
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         UISupportedInterfaceOrientations:
@@ -128,14 +78,55 @@ targets:
           - UIInterfaceOrientationLandscapeRight
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.fastandcurious.smith.shell
-        PRODUCT_NAME: SmithShell
+        # The owner's existing app id: this build replaces the old Smith on their devices
+        PRODUCT_BUNDLE_IDENTIFIER: com.fastandcurious.smith
+        PRODUCT_NAME: Smith
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
         SWIFT_APPROACHABLE_CONCURRENCY: YES
         TARGETED_DEVICE_FAMILY: "1,2"
         SUPPORTS_MACCATALYST: NO
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
         ENABLE_HARDENED_RUNTIME: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO
-        # iOS has no sandbox key: its own (empty for now; HealthKit arrives in phase 2)
-        "CODE_SIGN_ENTITLEMENTS[sdk=iphone*]": Shell/Resources/SmithShell-iOS.entitlements
+        # The Chronicles client script reads ../chronicles and writes Smith/ChroniclesApp/
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        # iOS and iPadOS: Apple Health (HealthKit doesn't run on the Mac, which keeps its sandbox entitlements)
+        "CODE_SIGN_ENTITLEMENTS[sdk=iphone*]": Smith/Resources/Smith-iOS.entitlements
+  # Unit tests for the native logic (Health day aggregation, reminder selection, bridge routing).
+  # Hosted by the app:  xcodebuild test -scheme Smith -destination 'platform=iOS Simulator,name=iPhone 17'
+  SmithTests:
+    type: bundle.unit-test
+    supportedDestinations: [iOS, macOS]
+    sources:
+      - path: SmithTests
+    dependencies:
+      - target: Smith
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.fastandcurious.smith.tests
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+        SWIFT_APPROACHABLE_CONCURRENCY: YES
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST[sdk=iphone*]: "$(BUILT_PRODUCTS_DIR)/Smith.app/Smith"
+        TEST_HOST[sdk=macosx*]: "$(BUILT_PRODUCTS_DIR)/Smith.app/Contents/MacOS/Smith"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+schemes:
+  Smith:
+    build:
+      targets:
+        Smith: all
+        SmithTests: [test]
+    # Cmd+R opens the real app. The arguments below are listed but off: tick one in
+    # Edit Scheme > Run > Arguments when it's wanted
+    run:
+      config: Debug
+      commandLineArguments:
+        "-ChroniclesServerURL http://192.168.1.10:3001": false
+        "-selftest": false
+        "-selftestExit": false
+        "-forwardConsole": false
+    test:
+      config: Debug
+      targets:
+        - SmithTests

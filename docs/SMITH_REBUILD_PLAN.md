@@ -37,7 +37,7 @@ JavaScript calls `window.webkit.messageHandlers.smith.postMessage({ id, method, 
 | `biometric.status` | → `{ available, kind: 'faceID' \| 'touchID' \| 'none', enrolled }` |
 | `biometric.saveSecret` / `biometric.readSecret` / `biometric.clear` | `{}` → `{ secret: base64 }` (32 random bytes made by Smith, behind biometrics) |
 | `health.status` / `health.authorize` | → `{ available, authorized }` |
-| `health.readDays` | `{ from, to }` (yyyy-mm-dd) → `[{ date, steps?, sleepMinutes?, waterMl?, activeEnergyKcal?, workouts?: [{ kind, minutes, kcal? }], doses?: [...] }]` |
+| `health.readDays` | `{ from, to }` (yyyy-mm-dd, inclusive, local days) → `[{ date, steps?, sleepMinutes?, bedTime?, wakeTime?, waterMl?, activeEnergyKcal?, workouts?: [{ kind, name?, minutes, kcal?, start? }], doses?: [{ name, status: 'taken' \| 'skipped', time?, scheduledTime?, dose? }], metrics?: { [label]: 'value unit' } }]`. Sleep is the night that ended that morning; times are `HH:MM`; `kind` is a Chronicles exercise type; Age, sex, blood type and skin type are never sent. `authorized` means the request has been made (HealthKit can't say more) |
 | `reminders.replaceAll` | `{ items: [{ id, title, body?, fireAt }] }` → `{ scheduled, permission }` |
 | `reminders.permission` | → `'granted' \| 'denied' \| 'notDetermined'` |
 | `speech.start` / `speech.stop` | events `speech.partial` and `speech.final` `{ text }`, `speech.error` |
