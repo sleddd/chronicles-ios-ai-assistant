@@ -291,6 +291,15 @@
       return ['info', `speechSynthesis present, ${voices.length} voices listed now`];
     });
 
+    await check('Web Audio (AudioContext), for spoken replies', async () => {
+      const Ctor = window.AudioContext || window.webkitAudioContext;
+      if (!Ctor) return ['fail', `AudioContext ${typeof window.AudioContext}, webkitAudioContext ${typeof window.webkitAudioContext}`];
+      const context = new Ctor();
+      const state = context.state;
+      await context.close().catch(() => {});
+      return ['pass', `constructed; state ${state}`];
+    });
+
     await check('navigator.serviceWorker', async () => {
       const present = 'serviceWorker' in navigator;
       return ['info', present ? 'present (the app build must not register one)' : 'absent on this origin (the app build must not register one)'];
