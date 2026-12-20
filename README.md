@@ -6,7 +6,7 @@ Smith is the [Chronicles](https://github.com/sleddd/chronicles) app for iPhone, 
 
 | iPhone | iPad |
 |---|---|
-| <img src="docs/screenshots/iphone-sign-in.png" alt="Smith on iPhone: the Chronicles sign-in page above the native tab bar, with Sam's avatar as the Sam tab" width="260"> | <img src="docs/screenshots/ipad-sign-in.png" alt="Smith on iPad: the Chronicles sign-in page, edge to edge" width="420"> |
+| <img src="docs/screenshots/iphone-sign-in.png" alt="Smith on iPhone: the Chronicles sign-in page above the native tab bar, with Sam's avatar as the Sam tab" width="260"> | <img src="docs/screenshots/ipad-sign-in.png" alt="Smith on iPad: the Chronicles sign-in page above the native tab bar" width="420"> |
 
 The screenshots are from the simulators, signed out. The Mac shows Chronicles' desktop layout in a window.
 
@@ -43,7 +43,7 @@ The app carries its own copy of the Chronicles pages, so a page change shows aft
 - **On-device speech to text** for dictation and the chat's Audio first mode. Speech never leaves the device: a language without on-device recognition isn't recorded.
 - **Listening in the chat** (Audio first): opening the chat from Sam's avatar starts listening. The words show in the message box as they are said, a 2-second pause sends, and listening carries on after Sam's reply. It is always shown (rings around the avatar, a filled microphone button, a line over the message box), and a tap on the avatar or the microphone turns it off.
 - **Spoken replies are played natively**, so they are heard where the web view has no Web Audio (as under Lockdown Mode) and with the silent switch on.
-- **iPhone:** a native tab bar (Home, Journal, Sam, More) in Chronicles' colours, with Sam's own avatar and name on the Sam tab; haptics, the share sheet, outside links in Safari.
+- **iPhone and iPad:** a native tab bar (Home, Journal, Sam, More) in Chronicles' colours, with Sam's own avatar and name on the Sam tab; haptics, the share sheet, outside links in Safari. The Mac keeps Chronicles' desktop layout, with no tab bar.
 
 The bridge between the page and Smith, and the plan, are in [docs/SMITH_REBUILD_PLAN.md](docs/SMITH_REBUILD_PLAN.md). Sam's move into Chronicles is in [docs/SAM_HARNESS_PLAN.md](docs/SAM_HARNESS_PLAN.md).
 
@@ -52,7 +52,7 @@ The bridge between the page and Smith, and the plan, are in [docs/SMITH_REBUILD_
 - `Smith/App`: the app entry point and settings (`ShellConfig`). iPhone and iPad run on UIKit's app delegate with the web view in a plain view controller (hosted inside SwiftUI, the app crashed on a tap after typing); the Mac is a SwiftUI app.
 - `Smith/Web`: the web view, the `smith://` scheme handler, the `/api` proxy, the content policy and the bridge.
 - `Smith/Native`: Face ID / Touch ID (`Biometric`), Apple Health (`Health`), reminders (`Reminders`), speech (`Speech`) and playback of spoken replies (`Audio`).
-- `Smith/Views`: the iPhone and iPad screen (`ShellViewController`), the iPhone tab bar and the Mac's web view container.
+- `Smith/Views`: the iPhone and iPad screen (`ShellViewController`), the tab bar (`PhoneTabBar`, on iPhone and iPad) and the Mac's web view container.
 - `Smith/ChroniclesApp`: the bundled Chronicles client (filled by the build; not in git).
 - `Smith/SelfTest`: the self-test page.
 - `SmithTests`: unit tests.

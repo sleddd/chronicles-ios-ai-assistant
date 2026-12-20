@@ -5,7 +5,7 @@ import UIKit
 import AppKit
 #endif
 
-/// iPhone's native tab bar, under the web view (never over it). Tapping a tab sends `nav.go`;
+/// The native tab bar on iPhone and iPad, under the web view (never over it). Tapping a tab sends `nav.go`;
 /// the highlighted tab follows the route the client reports with `nav.setRoute`.
 ///
 /// It looks like Chronicles: the page's light or dark theme (the system's until the page has
@@ -83,6 +83,9 @@ struct PhoneTabBar: View {
                 .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
             }
         }
+        // On iPad the tabs stay together in the middle; the bar itself runs the screen's width
+        .frame(maxWidth: 640)
+        .frame(maxWidth: .infinity)
         .background(Color("TabBackground"))
         .overlay(alignment: .top) {
             Rectangle()

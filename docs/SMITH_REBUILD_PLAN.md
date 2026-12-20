@@ -67,6 +67,6 @@ Events from Smith: `nav.go { route }` (a tab was tapped), `app.foreground`, `app
 ## As built (19 December 2026)
 Phases 1 and 2 are done; the styling passes of phase 3 are still to come.
 - **Server:** every build talks to the live Chronicles server with its key pinned (Google Trust Services WE1 and GTS Root R4). The local dev server is never exposed to the network.
-- **Tabs on iPhone:** Home `/dashboard`, Journal `/journal`, Sam `/assistant`, More `/more` (a Chronicles page listing every section).
+- **Tabs on iPhone and iPad** (the owner asked for them on iPad too; the Mac has none): Home `/dashboard`, Journal `/journal`, Sam `/assistant`, More `/more` (a Chronicles page listing every section).
 - **Listening in the chat** (Audio first, Chronicles' `useChatListening`): on when the chat opens, words shown as they are said, a 2-second pause sends, carries on after the reply; always shown and turned off with a tap on the avatar or the microphone.
 - **Still open:** Face ID can't reopen the app once the server has ended the session (2 hours idle); photos from the person's R2 bucket and Google Calendar sign-in are untested inside the app; Chronicles' own top bar still shows above the page on iPhone.

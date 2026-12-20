@@ -51,8 +51,8 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             features.append("haptics")
             if healthAvailable { features.append("health") }
         }
-        // The native tab bar is on iPhone only
-        if platform == "ios" { features.append("tabs") }
+        // The native tab bar is on iPhone and iPad (the Mac has Chronicles' own desktop layout)
+        if platform == "ios" || platform == "ipados" { features.append("tabs") }
         return features
     }
 

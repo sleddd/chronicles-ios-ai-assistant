@@ -2,8 +2,8 @@
 import SwiftUI
 import UIKit
 
-/// The app's one screen on iPhone and iPad: the web view, and on iPhone the native tab bar
-/// under it (never over it). The web view is a plain subview here, outside any SwiftUI view.
+/// The app's one screen on iPhone and iPad: the web view, with the native tab bar under it
+/// (never over it). The web view is a plain subview here, outside any SwiftUI view.
 final class ShellViewController: UIViewController {
     private let shell: WebShell
 
@@ -29,7 +29,7 @@ final class ShellViewController: UIViewController {
             webView.topAnchor.constraint(equalTo: view.topAnchor),
         ]
 
-        if UIDevice.current.userInterfaceIdiom == .phone {
+        do {
             let tabBar = UIHostingController(rootView: PhoneTabBarHost(shell: shell))
             // The bar stays where it is when the keyboard comes up (the keyboard covers it)
             tabBar.safeAreaRegions = .container
@@ -46,9 +46,6 @@ final class ShellViewController: UIViewController {
                 tabBar.view.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -PhoneTabBar.height),
                 webView.bottomAnchor.constraint(equalTo: tabBar.view.topAnchor),
             ]
-        } else {
-            // iPad: Chronicles' own layout, edge to edge
-            constraints.append(webView.bottomAnchor.constraint(equalTo: view.bottomAnchor))
         }
         NSLayoutConstraint.activate(constraints)
     }

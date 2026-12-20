@@ -329,11 +329,11 @@
       const features = info.features || [];
       const expected = ['biometric', 'reminders', 'share', 'links', 'audio'];
       if (!isMac) expected.push('haptics');
-      if (info.platform === 'ios') expected.push('tabs');
+      if (info.platform === 'ios' || info.platform === 'ipados') expected.push('tabs');
       const missing = expected.filter((name) => !features.includes(name));
       const wrong = [];
       if (isMac && features.includes('health')) wrong.push('health on the Mac');
-      if (info.platform !== 'ios' && features.includes('tabs')) wrong.push('tabs off iPhone');
+      if (info.platform === 'macos' && features.includes('tabs')) wrong.push('tabs on the Mac');
       return [missing.length === 0 && wrong.length === 0 ? 'pass' : 'fail',
         `${features.join(', ')}${missing.length ? `; missing ${missing.join(', ')}` : ''}${wrong.length ? `; ${wrong.join(', ')}` : ''}`];
     });
