@@ -43,6 +43,8 @@ struct PhoneTabBar: View {
     /// The tab whose route the current one is, or is under; none for the rest
     /// (sign-in, or before the client has reported where it is).
     static let assistantRoute = "/assistant"
+    /// The bar's height above the home indicator (ShellViewController lays the web view out above it).
+    static let height: CGFloat = 56
 
     static func selectedRoute(for route: String) -> String? {
         let path = route.split(separator: "?").first.map(String.init) ?? route

@@ -1,14 +1,9 @@
+#if os(macOS)
 import SwiftUI
 import WebKit
 
-/// Puts the shell's one web view into SwiftUI.
-#if os(iOS)
-struct WebViewContainer: UIViewRepresentable {
-    let webView: WKWebView
-    func makeUIView(context: Context) -> WKWebView { webView }
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
-}
-#else
+/// Puts the shell's one web view into the Mac's SwiftUI window. (iPhone and iPad host it in
+/// UIKit: ShellViewController.)
 struct WebViewContainer: NSViewRepresentable {
     let webView: WKWebView
     func makeNSView(context: Context) -> WKWebView { webView }

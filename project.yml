@@ -116,6 +116,19 @@ targets:
         TEST_HOST[sdk=iphone*]: "$(BUILT_PRODUCTS_DIR)/Smith.app/Smith"
         TEST_HOST[sdk=macosx*]: "$(BUILT_PRODUCTS_DIR)/Smith.app/Contents/MacOS/Smith"
         BUNDLE_LOADER: "$(TEST_HOST)"
+  # UI tests: drive the app as a person would (tapping Sign in on iPad and iPhone)
+  SmithUITests:
+    type: bundle.ui-testing
+    supportedDestinations: [iOS]
+    sources:
+      - path: SmithUITests
+    dependencies:
+      - target: Smith
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.fastandcurious.smith.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Smith
 schemes:
   Smith:
     build:
@@ -134,3 +147,12 @@ schemes:
       config: Debug
       targets:
         - SmithTests
+  SmithUITests:
+    build:
+      targets:
+        Smith: all
+        SmithUITests: [test]
+    test:
+      config: Debug
+      targets:
+        - SmithUITests
