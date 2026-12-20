@@ -37,6 +37,7 @@ struct PhoneTabBar: View {
     /// The assistant's name and avatar, as chosen in Chronicles: the Sam tab shows them.
     var assistantName = "Sam"
     var assistantArt: URL?
+    var assistantLook = ""
     let select: (String) -> Void
 
     /// The tab whose route the current one is, or is under; none for the rest
@@ -58,7 +59,7 @@ struct PhoneTabBar: View {
                 } label: {
                     VStack(spacing: 4) {
                         if tab.route == Self.assistantRoute {
-                            AssistantAvatar(art: assistantArt, isSelected: isSelected, ring: accent ?? Color("ChroniclesAccent"))
+                            AssistantAvatar(art: assistantArt, look: assistantLook, isSelected: isSelected, ring: accent ?? Color("ChroniclesAccent"))
                                 .frame(height: 26)
                         } else {
                             Image(systemName: tab.systemImage)
@@ -95,6 +96,8 @@ struct PhoneTabBar: View {
 /// A thin ring in the accent marks it when its tab is selected.
 private struct AssistantAvatar: View {
     let art: URL?
+    /// The look's id ("familiar_sculpted"): its character decides the eyes' colour, as in Chronicles' ChatOrb
+    let look: String
     let isSelected: Bool
     let ring: Color
 
@@ -108,22 +111,36 @@ private struct AssistantAvatar: View {
     @ViewBuilder private var avatar: some View {
         if let picture = art.flatMap(Self.picture) {
             picture.resizable().scaledToFit()
+                .overlay(eyes(color: Self.eyeColor(for: look)).offset(y: look == "familiar_sculpted" ? 1.5 : 0.5))
         } else {
             Circle()
                 .fill(LinearGradient(colors: [Color(red: 0x33 / 255, green: 0xc7 / 255, blue: 0xb3 / 255),
                                               Color(red: 0x7d / 255, green: 0x54 / 255, blue: 0xfa / 255)],
                                      startPoint: .topLeading, endPoint: .bottomTrailing))
-                .overlay(eyes)
+                .overlay(eyes(color: Self.ink))
         }
     }
 
-    /// The standard orb's two dot eyes
-    private var eyes: some View {
-        HStack(spacing: 5) {
-            Circle().frame(width: 3, height: 3)
-            Circle().frame(width: 3, height: 3)
+    /// Chronicles' near-black ink for the eyes (rgba(8, 8, 15, 0.88))
+    private static let ink = Color(red: 8 / 255, green: 8 / 255, blue: 15 / 255).opacity(0.88)
+
+    /// The eyes' colour per character (Chronicles' orbAvatars FEATURE)
+    private static func eyeColor(for look: String) -> Color {
+        switch look.split(separator: "_").first.map(String.init) ?? "" {
+        case "analytical": Color(red: 0x7f / 255, green: 0xe8 / 255, blue: 0xff / 255)
+        case "wry": Color(red: 0xff / 255, green: 0xf1 / 255, blue: 0xe0 / 255)
+        case "imaginative": Color(red: 0xe6 / 255, green: 0xde / 255, blue: 0xff / 255)
+        default: ink
         }
-        .foregroundStyle(Color(red: 8 / 255, green: 8 / 255, blue: 15 / 255).opacity(0.88))
+    }
+
+    /// Two small eyes, as the face Chronicles draws over every look reads at this size
+    private func eyes(color: Color) -> some View {
+        HStack(spacing: 5) {
+            Capsule().frame(width: 3, height: 3.8)
+            Capsule().frame(width: 3, height: 3.8)
+        }
+        .foregroundStyle(color)
     }
 
     private static func picture(at url: URL) -> Image? {

@@ -22,6 +22,8 @@ final class WebShell: NSObject {
     private(set) var assistantName = "Sam"
     /// The assistant's avatar picture in the bundled client; nil: the standard drawn orb.
     private(set) var assistantArt: URL?
+    /// The avatar's look id (e.g. familiar_sculpted), for the face drawn over its picture.
+    private(set) var assistantLook = ""
 
     @ObservationIgnored let webView: WKWebView
     @ObservationIgnored private let schemeHandler: SchemeHandler
@@ -67,8 +69,9 @@ final class WebShell: NSObject {
             self?.pageColorScheme = theme == "dark" ? .dark : theme == "light" ? .light : nil
             self?.pageAccent = PageColor.parse(accent)
         }
-        bridge.onAssistantChange = { [weak self] name, artPath in
+        bridge.onAssistantChange = { [weak self] name, artPath, look in
             self?.assistantName = name
+            self?.assistantLook = look
             self?.assistantArt = artPath.flatMap { path in
                 SchemeHandler.appRoot?.appendingPathComponent(String(path.drop(while: { $0 == "/" })))
             }

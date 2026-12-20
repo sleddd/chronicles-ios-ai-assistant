@@ -21,7 +21,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
     var onLookChange: ((String, String) -> Void)?
     /// The assistant's name and avatar picture changed (`nav.setAssistant`): the name, and the
     /// picture's path inside the bundled client, or nil for the standard drawn orb.
-    var onAssistantChange: ((String, String?) -> Void)?
+    var onAssistantChange: ((String, String?, String) -> Void)?
 
     let services: BridgeServices
 
@@ -180,7 +180,8 @@ final class Bridge: NSObject, WKScriptMessageHandler {
                 }
                 art = path
             }
-            onAssistantChange?(name.isEmpty ? "Sam" : String(name.prefix(24)), art)
+            let look = (params["look"] as? String ?? "").filter { $0.isLetter || $0 == "_" }
+            onAssistantChange?(name.isEmpty ? "Sam" : String(name.prefix(24)), art, String(look.prefix(40)))
             return ["noted": true]
         case "shell.look":
             onLookChange?(params["theme"] as? String ?? "", params["accent"] as? String ?? "")
