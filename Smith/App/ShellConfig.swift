@@ -46,6 +46,11 @@ nonisolated enum ShellConfig {
     }()
 
     /// Debug builds launched with `-forwardConsole` print the page's console errors.
+    /// Debug builds launched with `-previewTabBar` show the tab bar without signing in (for looking
+    /// at it in the simulator); `-previewAssistantState listening` sets what its avatar shows.
+    static let previewsTabBar = isDebugBuild && ProcessInfo.processInfo.arguments.contains("-previewTabBar")
+    static let previewAssistantState: String? = isDebugBuild ? UserDefaults.standard.string(forKey: "previewAssistantState") : nil
+
     static let forwardsConsole = isDebugBuild && ProcessInfo.processInfo.arguments.contains("-forwardConsole")
 
     static var appVersion: String {

@@ -43,7 +43,7 @@ The app carries its own copy of the Chronicles pages, so a page change shows aft
 - **On-device speech to text** for dictation and the chat's Audio first mode. Speech never leaves the device: a language without on-device recognition isn't recorded.
 - **Listening in the chat** (Audio first): opening the chat from Sam's avatar starts listening. The words show in the message box as they are said, a 2-second pause sends, and listening carries on after Sam's reply. It is always shown (rings around the avatar, a filled microphone button, a line over the message box), and a tap on the avatar or the microphone turns it off.
 - **Spoken replies are played natively**, so they are heard where the web view has no Web Audio (as under Lockdown Mode) and with the silent switch on.
-- **iPhone and iPad:** a native tab bar (Home, Journal, Sam, More) in Chronicles' colours, with Sam's own avatar and name on the Sam tab; haptics, the share sheet, outside links in Safari. The Mac keeps Chronicles' desktop layout, with no tab bar.
+- **iPhone and iPad:** a native tab bar in Chronicles' colours, shown once signed in: Home, Journal, a circled plus for a new entry, Sam and More. The Sam tab is Sam's own avatar, animated: tapping it opens the chat and listens, its rings show while he listens, and tapping again turns listening off. Sam isn't in the top bar inside the app; his settings are under More; haptics, the share sheet, outside links in Safari. The Mac keeps Chronicles' desktop layout, with no tab bar.
 
 The bridge between the page and Smith, and the plan, are in [docs/SMITH_REBUILD_PLAN.md](docs/SMITH_REBUILD_PLAN.md). Sam's move into Chronicles is in [docs/SAM_HARNESS_PLAN.md](docs/SAM_HARNESS_PLAN.md).
 

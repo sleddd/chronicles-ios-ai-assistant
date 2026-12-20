@@ -24,6 +24,12 @@ final class WebShell: NSObject {
     private(set) var assistantArt: URL?
     /// The avatar's look id (e.g. familiar_sculpted), for the face drawn over its picture.
     private(set) var assistantLook = ""
+    /// What the assistant is doing: "idle", "listening" (the microphone is open) or "thinking".
+    private(set) var assistantState = "idle"
+    /// Listening is switched on (also while a reply is on its way).
+    private(set) var assistantListeningOn = false
+    /// The journal is open (signed in and unlocked): the tab bar shows only then.
+    private(set) var signedIn = false
 
     @ObservationIgnored let webView: WKWebView
     @ObservationIgnored private let schemeHandler: SchemeHandler
@@ -76,6 +82,11 @@ final class WebShell: NSObject {
                 SchemeHandler.appRoot?.appendingPathComponent(String(path.drop(while: { $0 == "/" })))
             }
         }
+        bridge.onAssistantActivity = { [weak self] state, listeningOn in
+            self?.assistantState = ShellConfig.previewAssistantState ?? state
+            self?.assistantListeningOn = listeningOn
+        }
+        bridge.onSignedInChange = { [weak self] signedIn in self?.signedIn = signedIn || ShellConfig.previewsTabBar }
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = false
@@ -99,8 +110,26 @@ final class WebShell: NSObject {
     /// A tab was tapped: the client moves there (`nav.go`). Before the client
     /// listens for events, the route is loaded directly.
     func go(to route: String) {
+        // The plus: a new entry. The assistant's tab: the chat opens and listens (with the chat
+        // open, listening goes on or off). Neither is a page of its own
+        if route == PhoneTabBar.newEntryRoute {
+            sendTabEvent("entry.new", otherwiseLoad: "/journal")
+            return
+        }
+        if route == PhoneTabBar.assistantRoute {
+            sendTabEvent("assistant.tap", otherwiseLoad: PhoneTabBar.assistantRoute)
+            return
+        }
         currentRoute = route
         bridge.sendEvent("nav.go", payload: ["route": route]) { [weak self] delivered in
+            guard !delivered, let self, let url = URL(string: "\(ShellConfig.origin)\(route)") else { return }
+            self.webView.load(URLRequest(url: url))
+        }
+    }
+
+    /// Sends a tab's event; before the client listens for events, its page is loaded instead.
+    private func sendTabEvent(_ name: String, otherwiseLoad route: String) {
+        bridge.sendEvent(name) { [weak self] delivered in
             guard !delivered, let self, let url = URL(string: "\(ShellConfig.origin)\(route)") else { return }
             self.webView.load(URLRequest(url: url))
         }

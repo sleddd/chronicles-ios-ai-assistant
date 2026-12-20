@@ -22,6 +22,11 @@ final class Bridge: NSObject, WKScriptMessageHandler {
     /// The assistant's name and avatar picture changed (`nav.setAssistant`): the name, and the
     /// picture's path inside the bundled client, or nil for the standard drawn orb.
     var onAssistantChange: ((String, String?, String) -> Void)?
+    /// What the assistant is doing ("idle", "listening" or "thinking") and whether listening is
+    /// switched on, for the tab's avatar (`nav.setAssistant`).
+    var onAssistantActivity: ((String, Bool) -> Void)?
+    /// The journal is open, or not (`nav.setSignedIn`): the tab bar shows only while it is.
+    var onSignedInChange: ((Bool) -> Void)?
 
     let services: BridgeServices
     /// Spoken replies, played natively (audio.play / audio.stop).
@@ -188,6 +193,11 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             }
             let look = (params["look"] as? String ?? "").filter { $0.isLetter || $0 == "_" }
             onAssistantChange?(name.isEmpty ? "Sam" : String(name.prefix(24)), art, String(look.prefix(40)))
+            let state = params["state"] as? String ?? "idle"
+            onAssistantActivity?(["listening", "thinking"].contains(state) ? state : "idle", params["listeningOn"] as? Bool ?? false)
+            return ["noted": true]
+        case "nav.setSignedIn":
+            onSignedInChange?(params["signedIn"] as? Bool ?? false)
             return ["noted": true]
         case "shell.look":
             onLookChange?(params["theme"] as? String ?? "", params["accent"] as? String ?? "")

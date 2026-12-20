@@ -1,4 +1,5 @@
 #if os(iOS)
+import Observation
 import SwiftUI
 import UIKit
 
@@ -6,6 +7,9 @@ import UIKit
 /// (never over it). The web view is a plain subview here, outside any SwiftUI view.
 final class ShellViewController: UIViewController {
     private let shell: WebShell
+    private var tabBarView: UIView?
+    private var webViewAboveTabBar: NSLayoutConstraint?
+    private var webViewToScreenEdge: NSLayoutConstraint?
 
     init(shell: WebShell) {
         self.shell = shell
@@ -29,25 +33,40 @@ final class ShellViewController: UIViewController {
             webView.topAnchor.constraint(equalTo: view.topAnchor),
         ]
 
-        do {
-            let tabBar = UIHostingController(rootView: PhoneTabBarHost(shell: shell))
-            // The bar stays where it is when the keyboard comes up (the keyboard covers it)
-            tabBar.safeAreaRegions = .container
-            tabBar.view.backgroundColor = .clear
-            tabBar.view.translatesAutoresizingMaskIntoConstraints = false
-            addChild(tabBar)
-            view.addSubview(tabBar.view)
-            tabBar.didMove(toParent: self)
-            constraints += [
-                tabBar.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-                tabBar.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-                // Down to the screen's edge: the bar's colour fills the home indicator's strip
-                tabBar.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-                tabBar.view.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -PhoneTabBar.height),
-                webView.bottomAnchor.constraint(equalTo: tabBar.view.topAnchor),
-            ]
-        }
+        let tabBar = UIHostingController(rootView: PhoneTabBarHost(shell: shell))
+        // The bar stays where it is when the keyboard comes up (the keyboard covers it)
+        tabBar.safeAreaRegions = .container
+        tabBar.view.backgroundColor = .clear
+        tabBar.view.translatesAutoresizingMaskIntoConstraints = false
+        addChild(tabBar)
+        view.addSubview(tabBar.view)
+        tabBar.didMove(toParent: self)
+        tabBarView = tabBar.view
+        constraints += [
+            tabBar.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            tabBar.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            // Down to the screen's edge: the bar's colour fills the home indicator's strip
+            tabBar.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            tabBar.view.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -PhoneTabBar.height),
+        ]
+        // Signed in: the page ends above the bar. Signed out (the sign-in and lock screens):
+        // no bar, and the page runs to the screen's edge
+        webViewAboveTabBar = webView.bottomAnchor.constraint(equalTo: tabBar.view.topAnchor)
+        webViewToScreenEdge = webView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         NSLayoutConstraint.activate(constraints)
+        showTabBarWhileSignedIn()
+    }
+}
+
+extension ShellViewController {
+    /// Shows the tab bar while the journal is open and hides it otherwise, now and at every change.
+    fileprivate func showTabBarWhileSignedIn() {
+        let signedIn = withObservationTracking { shell.signedIn } onChange: { [weak self] in
+            Task { @MainActor in self?.showTabBarWhileSignedIn() }
+        }
+        tabBarView?.isHidden = !signedIn
+        webViewToScreenEdge?.isActive = !signedIn
+        webViewAboveTabBar?.isActive = signedIn
     }
 }
 
@@ -61,7 +80,8 @@ private struct PhoneTabBarHost: View {
     var body: some View {
         PhoneTabBar(currentRoute: shell.currentRoute, accent: shell.pageAccent,
                     assistantName: shell.assistantName, assistantArt: shell.assistantArt,
-                    assistantLook: shell.assistantLook) { shell.go(to: $0) }
+                    assistantLook: shell.assistantLook, assistantState: shell.assistantState,
+                    assistantListeningOn: shell.assistantListeningOn) { shell.go(to: $0) }
             .frame(height: PhoneTabBar.height)
             .frame(maxHeight: .infinity, alignment: .top)
             .background(Color("TabBackground"))
