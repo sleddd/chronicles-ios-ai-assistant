@@ -24,6 +24,8 @@ final class Bridge: NSObject, WKScriptMessageHandler {
     var onAssistantChange: ((String, String?, String) -> Void)?
 
     let services: BridgeServices
+    /// Spoken replies, played natively (audio.play / audio.stop).
+    private let audioPlayback = AudioPlayback()
 
     init(services: BridgeServices) {
         self.services = services
@@ -44,7 +46,7 @@ final class Bridge: NSObject, WKScriptMessageHandler {
     static func features(platform: String, healthAvailable: Bool, speechSupported: Bool) -> [String] {
         var features = ["biometric", "reminders"]
         if speechSupported { features.append("speech") }
-        features += ["share", "links"]
+        features += ["share", "links", "audio"]
         if platform == "ios" || platform == "ipados" {
             features.append("haptics")
             if healthAvailable { features.append("health") }
@@ -240,6 +242,17 @@ final class Bridge: NSObject, WKScriptMessageHandler {
             return ["listening": true]
         case "speech.stop":
             return ["stopped": true, "text": services.stopSpeech()]
+        // A spoken reply's audio (MP3, base64), played natively to its end
+        case "audio.play":
+            guard let encoded = params["data"] as? String, let audio = Data(base64Encoded: encoded), !audio.isEmpty,
+                  audio.count <= 8_000_000 else {
+                throw BridgeError(message: "audio.play needs data: the audio as base64 (up to 8 MB)")
+            }
+            try await audioPlayback.play(audio)
+            return ["played": true]
+        case "audio.stop":
+            audioPlayback.stop()
+            return ["stopped": true]
         default:
             throw BridgeError(message: "Unknown method \(method)")
         }

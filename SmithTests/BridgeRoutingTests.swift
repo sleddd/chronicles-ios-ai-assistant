@@ -145,7 +145,7 @@ struct BridgeRoutingTests {
 
     @Test func featuresPerPlatform() {
         let phone = Bridge.features(platform: "ios", healthAvailable: true, speechSupported: true)
-        #expect(Set(phone) == ["biometric", "reminders", "speech", "share", "links", "haptics", "health", "tabs"])
+        #expect(Set(phone) == ["biometric", "reminders", "speech", "share", "links", "audio", "haptics", "health", "tabs"])
         let pad = Bridge.features(platform: "ipados", healthAvailable: true, speechSupported: true)
         #expect(!pad.contains("tabs"))
         #expect(pad.contains("health"))

@@ -327,7 +327,7 @@
 
     await check('bridge: features list what this platform offers', async () => {
       const features = info.features || [];
-      const expected = ['biometric', 'reminders', 'share', 'links'];
+      const expected = ['biometric', 'reminders', 'share', 'links', 'audio'];
       if (!isMac) expected.push('haptics');
       if (info.platform === 'ios') expected.push('tabs');
       const missing = expected.filter((name) => !features.includes(name));
