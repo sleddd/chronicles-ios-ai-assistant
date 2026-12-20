@@ -32,6 +32,7 @@ final class FakeBridgeServices: BridgeServices {
         return [["date": from, "steps": 100.0]]
     }
     func reminderPermission() async -> String { calls.append("reminderPermission"); return "notDetermined" }
+    func requestReminderPermission() async -> String { calls.append("requestReminderPermission"); return "granted" }
     func replaceReminders(_ reminders: [NativeReminder]) async -> [String: Any] {
         calls.append("replaceReminders")
         receivedReminders = reminders

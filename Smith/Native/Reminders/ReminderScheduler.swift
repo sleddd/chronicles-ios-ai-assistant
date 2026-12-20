@@ -96,8 +96,20 @@ final class ReminderScheduler: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    /// Asks iOS for permission (the system prompt), then answers it as it stands. Only ever
+    /// called from the person's tap on Allow in Settings: a prompt that appeared on its own,
+    /// right after sign-in and possibly mid-touch, crashed the iPad (19 Dec 2026).
+    func askPermission() async -> String {
+        let center = UNUserNotificationCenter.current()
+        if await center.notificationSettings().authorizationStatus == .notDetermined {
+            _ = try? await center.requestAuthorization(options: [.alert, .sound])
+        }
+        return await permission()
+    }
+
     /// Replaces every pending Smith notification with these; returns how many were scheduled
-    /// and the permission as it stands after (asked here the first time, when there is something to schedule).
+    /// and the permission as it stands. Never asks: until notifications are allowed (Settings →
+    /// Allow), nothing is scheduled.
     func replaceAll(_ reminders: [NativeReminder]) async -> (scheduled: Int, permission: String) {
         // One at a time, in the order asked
         let previous = running
@@ -117,12 +129,7 @@ final class ReminderScheduler: NSObject, UNUserNotificationCenterDelegate {
         let ownIdentifiers = pending.map(\.identifier).filter { $0.hasPrefix(ReminderPlan.replacedPrefix) }
         center.removePendingNotificationRequests(withIdentifiers: ownIdentifiers)
 
-        var status = await center.notificationSettings().authorizationStatus
-        if status == .notDetermined, !selected.isEmpty {
-            _ = try? await center.requestAuthorization(options: [.alert, .sound])
-            status = await center.notificationSettings().authorizationStatus
-        }
-        let permission = permissionName(status)
+        let permission = permissionName(await center.notificationSettings().authorizationStatus)
         guard permission == "granted" else { return (0, permission) }
 
         var scheduled = 0

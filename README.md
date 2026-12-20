@@ -4,14 +4,13 @@ Smith is the [Chronicles](https://github.com/sleddd/chronicles) app for iPhone, 
 
 ## Run it
 
-1. **Start the Chronicles dev server** (in the `chronicles` repo, beside this one): the API must answer on `http://localhost:3001`.
-2. **Generate the project:** `xcodegen generate` (install XcodeGen with `brew install xcodegen`).
-3. **Open it:** `open Smith.xcodeproj`.
-4. **Pick the scheme `Smith`** and a simulator (iPhone or iPad) or **My Mac**, then press **Cmd+R**.
+1. **Generate the project:** `xcodegen generate` (install XcodeGen with `brew install xcodegen`).
+2. **Open it:** `open Smith.xcodeproj`.
+3. **Pick the scheme `Smith`** and a simulator (iPhone or iPad) or **My Mac**, then press **Cmd+R**.
 
 Each build runs `scripts/sync-chronicles-app.sh` first: it builds the Chronicles client (`npm run build:app -w client`) when its sources changed and copies it into the app. Chronicles must sit beside Smith (`../chronicles`), or set `CHRONICLES_DIR`. Node.js is found in Homebrew, `/usr/local/bin`, nvm, Volta or your `PATH`.
 
-**On a real iPhone or iPad** (sideloaded), the app talks to the live Chronicles server, `https://mydailychronicles.com`, with its key pinned. The simulator and Mac debug builds use the local dev server at `http://localhost:3001`, which is reached only from this Mac. Never expose the dev server to the network for device testing.
+Every build, on a sideloaded iPhone or iPad, the simulator and the Mac, talks to the live Chronicles server, `https://mydailychronicles.com`, with its key pinned. Never expose the local dev server to the network for device testing.
 
 > [!CAUTION]
 > **Mac builds are always signed** with the team in `project.yml`. An unsigned Mac build overwrites the installed app with one that has lost its entitlements, and the microphone stops working until a signed build replaces it. Never pass `CODE_SIGNING_ALLOWED=NO` for macOS.

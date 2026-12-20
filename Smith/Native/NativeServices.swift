@@ -20,6 +20,8 @@ protocol BridgeServices: AnyObject {
     func healthReadDays(from: String, to: String) async throws -> [[String: Any]]
 
     func reminderPermission() async -> String
+    /// Asks iOS for notification permission: only from the person's own tap (Settings → Allow).
+    func requestReminderPermission() async -> String
     func replaceReminders(_ reminders: [NativeReminder]) async -> [String: Any]
 
     var speechSupported: Bool { get }
@@ -74,6 +76,7 @@ final class NativeServices: BridgeServices {
     // MARK: Reminders
 
     func reminderPermission() async -> String { await reminders.permission() }
+    func requestReminderPermission() async -> String { await reminders.askPermission() }
 
     func replaceReminders(_ items: [NativeReminder]) async -> [String: Any] {
         let outcome = await reminders.replaceAll(items)

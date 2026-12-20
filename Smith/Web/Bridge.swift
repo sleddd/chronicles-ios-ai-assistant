@@ -221,6 +221,8 @@ final class Bridge: NSObject, WKScriptMessageHandler {
         // Reminders as local notifications
         case "reminders.permission":
             return await services.reminderPermission()
+        case "reminders.requestPermission":
+            return await services.requestReminderPermission()
         case "reminders.replaceAll":
             guard let rawItems = params["items"] as? [Any] else {
                 throw BridgeError(message: "reminders.replaceAll needs items (an empty list clears them)")
