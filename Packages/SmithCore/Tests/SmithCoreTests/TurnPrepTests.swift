@@ -76,16 +76,15 @@ import Foundation
 
             For this reply: take the initiative. Answer, then carry the conversation forward with one of the potential \
             topics or questions above (unless a subject is already under way between you), with Sam's own thought on it \
-            and a question to Alex about it. Never a general question instead: not how they are, how their day is going, \
-            what's on their mind or what they want.
+            and a question to Alex about it. Never a random topic out of nowhere, and never a list of things you could talk about.
             """)
         #expect(!text.contains("a third") && !text.contains("Another?"), "two follow-ups, a question and an interest at most")
-        // Already talked today: the greeting carries on from it, never a fresh check-in
+        // Already talked today: the greeting carries on from it, or asks how things have gone since
         let sameDay = ReplyGuidance(lastConversation: (when: MemoryDigest.earlierToday, about: "The garden plans.")).text(companionName: "Sam", personName: "Alex")
         #expect(sameDay.contains("Last conversation (earlier today): The garden plans.\nSam and Alex already talked earlier today"))
-        #expect(sameDay.contains("Never a fresh check-in on how their day or evening is going."))
+        #expect(sameDay.contains("or asking how things have gone since."))
         #expect(!text.contains("already talked earlier today"), "yesterday's conversation is not carried on that way")
-        #expect(TurnPrep.instructions(companionName: "Sam", personName: "Alex").contains("there is no check-in at all"))
+        #expect(TurnPrep.instructions(companionName: "Sam", personName: "Alex").contains("Sam asks how they are"))
         // A message with little to go on: the last word of the guidance says who leads, and with what
         #expect(ReplyGuidance.givesLittle("hey sam") && ReplyGuidance.givesLittle("it's good, just running one more test"))
         #expect(!ReplyGuidance.givesLittle("how are you?") && !ReplyGuidance.givesLittle("") &&
@@ -98,10 +97,10 @@ import Foundation
         #expect(TurnPrep.instructions(companionName: "Sam", personName: "Alex").contains("Never suggest talking about Sam itself"))
         let leading = ReplyGuidance(prep: prep, spokeToday: true, lead: .init(thing: "the interview on Thursday")).text(companionName: "Sam", personName: "Alex")
         #expect(leading.hasSuffix("then open this one thing, with Sam's own thought on it and a question to them: the interview on Thursday. If a subject is already "
-                                  + "under way between you, stay with that instead. Do not ask how their day, evening or night is going, and do "
+                                  + "under way between you, stay with that instead. Never a random topic out of nowhere or a list of things you could talk about, and do "
                                   + "not just acknowledge them or tell them to go ahead."))
         #expect(leading.contains("Sam and Alex already talked earlier today, so this carries on from that: not a first hello."))
-        #expect(ReplyGuidance(lead: .init(thing: nil)).text(companionName: "Sam", personName: "Alex").contains("then open something of Sam's own"))
+        #expect(ReplyGuidance(lead: .init(thing: nil)).text(companionName: "Sam", personName: "Alex").contains("then ask how they are"))
         // With nothing else, the role alone
         let bare = ReplyGuidance().text(companionName: "Sam", personName: "Alex")
         #expect(bare.hasPrefix("Guidance for this reply (for you only):\nYour role") && !bare.contains("Potential topics"))
@@ -135,19 +134,19 @@ import Foundation
 
 }
 
-/// With topics from the guidance step, the reply is told to lead with one of them, never a general question.
+/// With topics from the guidance step, the reply is told to lead with one of them, never a random topic out of nowhere, and never a list of things you could talk about.
 @Suite struct GuidanceLeadsWithTopicsTests {
     @Test func withTopicsTheLastLinePointsAtThem() {
         let withTopics = ReplyGuidance(prep: TurnPrep(followUps: ["the pottery class on Thursday"])).text(companionName: "Sam", personName: "Alex")
         #expect(withTopics.contains("one of the potential topics or questions above"))
-        #expect(withTopics.contains("not how they are, how their day is going"))
+        #expect(withTopics.contains("Never a random topic out of nowhere, and never a list of things you could talk about."))
         let without = ReplyGuidance().text(companionName: "Sam", personName: "Alex")
         #expect(without.contains("something specific to Alex and a question to them"))
     }
 
-    @Test func theGuidanceStepNeverAsksForAGeneralCheckIn() {
+    @Test func theGuidanceStepAsksHowTheyAreNeverARandomTopic() {
         let instructions = TurnPrep.instructions(companionName: "Sam", personName: "Alex")
-        #expect(!instructions.contains("warm check-in"))
-        #expect(instructions.contains("never a general check-in"))
+        #expect(instructions.contains("Sam asks how they are"))
+        #expect(instructions.contains("never a random topic out of nowhere and never a list of things you could talk about"))
     }
 }

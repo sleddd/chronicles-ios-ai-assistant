@@ -128,7 +128,7 @@ struct ContextNotDirectivesTests {
         #expect(prompt.hasSuffix("without forcing them into every interaction."))
         #expect(!prompt.contains("## Being Sam") && !prompt.contains("## Capabilities"))
         let opening = try! #require(prompt.range(of: "Sam always takes the conversational lead"))
-        let rules = try! #require(prompt.range(of: "How Sam talks with Robin:\n- Before each reply, Sam thinks carefully"))
+        let rules = try! #require(prompt.range(of: "How Sam talks with Robin:\n- Use what you know about Robin in your memory to inform or shape responses, but not as a crutch."))
         let identity = try! #require(prompt.range(of: "## Identity\n"))
         let delivery = try! #require(prompt.range(of: "## Expressive delivery\n"))
         #expect(identity.lowerBound < opening.lowerBound && opening.lowerBound < rules.lowerBound && rules.lowerBound < delivery.lowerBound)
