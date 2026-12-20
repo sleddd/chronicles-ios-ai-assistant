@@ -1,0 +1,218 @@
+import Foundation
+import Observation
+import WebKit
+#if os(iOS)
+import UIKit
+#else
+import AppKit
+#endif
+
+/// The one web view that runs the Chronicles client, with its scheme handler,
+/// bridge and delegates. The app keeps one for its whole life.
+@Observable
+final class WebShell: NSObject {
+    /// The client's current route, as `nav.setRoute` last reported it.
+    private(set) var currentRoute = "/"
+
+    @ObservationIgnored let webView: WKWebView
+    @ObservationIgnored private let schemeHandler: SchemeHandler
+    @ObservationIgnored private let bridge: Bridge
+
+    static let startURL: URL = {
+        let path = ShellConfig.isSelfTest
+            ? (ShellConfig.selfTestUsesMicrophone ? "/__selftest?mic=1" : "/__selftest")
+            : ShellConfig.startRoute
+        return URL(string: "\(ShellConfig.origin)\(path)")!
+    }()
+
+    override init() {
+        let schemeHandler = SchemeHandler()
+        let bridge = Bridge()
+        let configuration = WKWebViewConfiguration()
+        configuration.setURLSchemeHandler(schemeHandler, forURLScheme: ShellConfig.scheme)
+        configuration.websiteDataStore = .default()
+        configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+        configuration.mediaTypesRequiringUserActionForPlayback = []
+        #if os(iOS)
+        configuration.allowsInlineMediaPlayback = true
+        #endif
+        let controller = configuration.userContentController
+        controller.addUserScript(WKUserScript(source: Bridge.injectionScript(), injectionTime: .atDocumentStart,
+                                              forMainFrameOnly: true))
+        if ShellConfig.forwardsConsole {
+            controller.addUserScript(WKUserScript(source: Bridge.consoleForwardingScript, injectionTime: .atDocumentStart,
+                                                  forMainFrameOnly: true))
+        }
+        controller.add(bridge, name: Bridge.handlerName)
+
+        webView = WKWebView(frame: .zero, configuration: configuration)
+        self.schemeHandler = schemeHandler
+        self.bridge = bridge
+        super.init()
+
+        bridge.webView = webView
+        bridge.onRouteChange = { [weak self] route in self?.currentRoute = route }
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+        webView.allowsBackForwardNavigationGestures = false
+        #if DEBUG
+        webView.isInspectable = true
+        #endif
+        #if os(iOS)
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
+        webView.isOpaque = false
+        webView.backgroundColor = .systemBackground
+        #else
+        webView.setValue(false, forKey: "drawsBackground")
+        #endif
+
+        ShellLog.info("Loading \(Self.startURL.absoluteString); API server \(ShellConfig.serverURL.absoluteString)")
+        webView.load(URLRequest(url: Self.startURL))
+    }
+
+    // MARK: Native → page
+
+    /// A tab was tapped: the client moves there (`nav.go`). Before the client
+    /// listens for events, the route is loaded directly.
+    func go(to route: String) {
+        currentRoute = route
+        bridge.sendEvent("nav.go", payload: ["route": route]) { [weak self] delivered in
+            guard !delivered, let self, let url = URL(string: "\(ShellConfig.origin)\(route)") else { return }
+            self.webView.load(URLRequest(url: url))
+        }
+    }
+
+    func appCameToForeground() { bridge.sendEvent("app.foreground") }
+    func appWentToBackground() { bridge.sendEvent("app.background") }
+
+    static func isAppURL(_ url: URL?) -> Bool {
+        url?.scheme?.lowercased() == ShellConfig.scheme && url?.host?.lowercased() == ShellConfig.host
+    }
+}
+
+// MARK: - Navigation: the app stays on smith://app; everything else opens outside
+
+extension WebShell: WKNavigationDelegate {
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        let url = navigationAction.request.url
+        if Self.isAppURL(url) || url?.scheme == "about" || url?.scheme == "blob" || url?.scheme == "data" {
+            decisionHandler(.allow)
+            return
+        }
+        if let url, navigationAction.targetFrame?.isMainFrame ?? true {
+            Bridge.openOutside(url)
+        }
+        decisionHandler(.cancel)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        ShellLog.info("The web content process ended; reloading")
+        webView.reload()
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        ShellLog.info("Navigation failed: \(error.localizedDescription)")
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        ShellLog.info("Navigation failed to start: \(error.localizedDescription)")
+    }
+}
+
+// MARK: - Pop-ups, permissions, dialogs and file pickers
+
+extension WebShell: WKUIDelegate {
+    /// `target="_blank"` and `window.open`: opened outside, never a second web view.
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if let url = navigationAction.request.url, !Self.isAppURL(url) { Bridge.openOutside(url) }
+        return nil
+    }
+
+    /// The microphone (and camera) for the app's own page only.
+    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+                 initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+                 decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) {
+        let isApp = origin.protocol == ShellConfig.scheme && origin.host == ShellConfig.host && frame.isMainFrame
+        decisionHandler(isApp ? .grant : .deny)
+    }
+
+    #if os(iOS)
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor () -> Void) {
+        let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler() })
+        present(alert, from: webView, otherwise: completionHandler)
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (Bool) -> Void) {
+        let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in completionHandler(false) })
+        alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler(true) })
+        present(alert, from: webView) { completionHandler(false) }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (String?) -> Void) {
+        let alert = UIAlertController(title: nil, message: prompt, preferredStyle: .alert)
+        alert.addTextField { $0.text = defaultText }
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in completionHandler(nil) })
+        alert.addAction(UIAlertAction(title: "OK", style: .default) { [weak alert] _ in
+            completionHandler(alert?.textFields?.first?.text ?? "")
+        })
+        present(alert, from: webView) { completionHandler(nil) }
+    }
+
+    private func present(_ alert: UIAlertController, from webView: WKWebView, otherwise: @escaping () -> Void) {
+        guard let presenter = Bridge.topViewController(from: webView.window?.rootViewController) else {
+            otherwise()
+            return
+        }
+        presenter.present(alert, animated: true)
+    }
+    #else
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor () -> Void) {
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.addButton(withTitle: "OK")
+        alert.runModal()
+        completionHandler()
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (Bool) -> Void) {
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Cancel")
+        completionHandler(alert.runModal() == .alertFirstButtonReturn)
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (String?) -> Void) {
+        let alert = NSAlert()
+        alert.messageText = prompt
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.stringValue = defaultText ?? ""
+        alert.accessoryView = field
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Cancel")
+        completionHandler(alert.runModal() == .alertFirstButtonReturn ? field.stringValue : nil)
+    }
+
+    /// `<input type="file">` (photos for entries) on the Mac.
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor ([URL]?) -> Void) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = parameters.allowsDirectories
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        panel.begin { response in
+            completionHandler(response == .OK ? panel.urls : nil)
+        }
+    }
+    #endif
+}

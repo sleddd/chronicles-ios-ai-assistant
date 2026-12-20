@@ -75,3 +75,67 @@ targets:
         "GENERATE_INFOPLIST_FILE[sdk=iphone*]": YES
         "INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace[sdk=iphone*]": NO
         INFOPLIST_KEY_LSUIElement: NO
+  # The rebuilt Smith (docs/SMITH_REBUILD_PLAN.md): a native shell around the
+  # Chronicles client, served from smith://app. Its own bundle id, so it never
+  # replaces the installed Smith while both exist
+  SmithShell:
+    type: application
+    supportedDestinations: [iOS, macOS]
+    sources:
+      - path: Shell
+        excludes:
+          - "ChroniclesApp/**"
+          - "SelfTest/**"
+      # The Chronicles client build (scripts/sync-chronicles-app.sh), copied as a folder
+      - path: Shell/ChroniclesApp
+        type: folder
+        buildPhase: resources
+      - path: Shell/SelfTest
+        type: folder
+        buildPhase: resources
+    entitlements:
+      path: Shell/Resources/SmithShell.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.network.client: true
+        com.apple.security.files.user-selected.read-only: true
+        com.apple.security.device.audio-input: true
+    info:
+      path: Shell/Resources/Info.plist
+      properties:
+        CFBundleDisplayName: Smith
+        LSApplicationCategoryType: public.app-category.productivity
+        # The Chronicles server the app's /api calls go to; the launch argument
+        # -ChroniclesServerURL <url> overrides it while developing
+        ChroniclesServerURL: http://localhost:3001
+        # SHA-256 of the server's public key (SPKI, base64); required for https in release builds
+        ChroniclesServerPins: []
+        NSMicrophoneUsageDescription: Smith listens when you speak to Sam or dictate an entry.
+        NSSpeechRecognitionUsageDescription: Your speech is turned into text on this device.
+        NSFaceIDUsageDescription: Face ID unlocks Chronicles without typing your password each time.
+        NSCameraUsageDescription: Take a photo to add to an entry.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.fastandcurious.smith.shell
+        PRODUCT_NAME: SmithShell
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+        SWIFT_APPROACHABLE_CONCURRENCY: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        ENABLE_HARDENED_RUNTIME: YES
+        GENERATE_INFOPLIST_FILE: NO
+        # iOS has no sandbox key: its own (empty for now; HealthKit arrives in phase 2)
+        "CODE_SIGN_ENTITLEMENTS[sdk=iphone*]": Shell/Resources/SmithShell-iOS.entitlements

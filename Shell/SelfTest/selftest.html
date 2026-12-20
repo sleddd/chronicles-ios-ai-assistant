@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Smith self-test</title>
+  <style>
+    body { margin: 0; padding: calc(env(safe-area-inset-top) + 16px) 16px 16px; font: 13px ui-monospace, Menlo, monospace;
+           background: #0f1720; color: #e6edf3; }
+    .pass { color: #5eead4; } .fail { color: #f87171; } .info { color: #fbbf24; }
+    li { margin: 4px 0; word-break: break-word; }
+  </style>
+  <!-- Must be blocked by the page policy (script-src 'self'): the test checks it never ran -->
+  <script>window.__inlineScriptRan = true;</script>
+  <script src="/__selftest/selftest.js" defer></script>
+</head>
+<body>
+  <h1>Smith self-test</h1>
+  <ul id="results"></ul>
+</body>
+</html>

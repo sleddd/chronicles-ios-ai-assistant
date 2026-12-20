@@ -8,3 +8,7 @@ xcuserdata/
 Smith.xcodeproj/
 *.smithdata
 chronicles-export-*.json
+
+# The Chronicles client built into the app (scripts/sync-chronicles-app.sh copies it from chronicles/client/dist-app)
+Shell/ChroniclesApp/*
+!Shell/ChroniclesApp/.gitkeep
